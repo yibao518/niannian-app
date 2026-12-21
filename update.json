@@ -1,1 +1,1 @@
-{"versionCode": 11, "versionName": "2.0", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v2.0：新增「实验室」预留功能页（DSH角色迁移/语音通话/图片识别/学习监督开关、数据导入导出）；每只小猫新增独立长期记忆；模型调用层与界面分离。API Key 永不导出、不上传。"}
+{"versionCode": 12, "versionName": "2.1", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v2.1：通讯录改成微信式（新的朋友/群聊/标签+字母索引，不显示聊天记录，点联系人进主页）；首页加号深色菜单（发起群聊/添加朋友可新建角色/扫一扫/收付款）；朋友圈下拉刷新、滑动出现顶部栏、图片点开大图、可发链接；聊天表情面板大扩充，可导入自己的表情图；从联系人主页进朋友圈只看它自己发的。"}
