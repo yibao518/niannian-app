@@ -1781,6 +1781,7 @@ public class MainActivity extends Activity {
                     .putString("api_key" + suffix, key.getText().toString().trim())
                     .putString("model" + suffix, model.getText().toString().trim())
                     .putString("extra_prompt" + suffix, extra.getText().toString().trim())
+                    .putString("memory_note" + suffix, memory.getText().toString().trim())
                     .apply();
             status.setText(key.getText().toString().trim().isEmpty()
                     ? "已保存。没填 Key，先用本地小猫陪你聊。"
