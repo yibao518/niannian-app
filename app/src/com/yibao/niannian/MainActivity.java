@@ -82,9 +82,9 @@ public class MainActivity extends Activity {
     private boolean themed() { return themeId() > 0; }
     private String themeName() {
         switch (themeId()) {
-            case 1: return "星星小兔 ☆";
+            case 1: return "星星小兔";
             case 2: return "灰猫波点";
-            case 3: return "星星翅膀 ★";
+            case 3: return "星星翅膀";
             default: return "默认";
         }
     }
@@ -137,21 +137,6 @@ public class MainActivity extends Activity {
             case 3: return tile(R.drawable.theme_wing_top);
             default: return new ColorDrawable(BAR);
         }
-    }
-    private ImageView themeSticker(int heightDp) {
-        int res = themeId() == 1 ? R.drawable.theme_bunny
-                : themeId() == 2 ? R.drawable.sticker_cat
-                : themeId() == 3 ? R.drawable.sticker_wings : 0;
-        if (res == 0) return null;
-        ImageView iv = new ImageView(this);
-        iv.setImageResource(res);
-        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        iv.setAlpha(0.92f);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp));
-        lp.setMargins(dp(70), dp(6), dp(70), dp(6));
-        iv.setLayoutParams(lp);
-        return iv;
     }
 
     private SharedPreferences prefs;
@@ -255,9 +240,7 @@ public class MainActivity extends Activity {
         left.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         if (back) left.setOnClickListener(v -> goBack());
         bar.addView(left);
-        String deco = themeId()==1 ? "☆ " : themeId()==3 ? "★ " : themeId()==2 ? "· " : "";
-        String decoR = themeId()==1 ? " ☆" : themeId()==3 ? " ★" : themeId()==2 ? " ·" : "";
-        TextView t = tv(deco + title + decoR, 18, TEXT, true);
+        TextView t = tv(title, 18, TEXT, true);
         t.setGravity(Gravity.CENTER);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.addView(t);
@@ -361,7 +344,6 @@ public class MainActivity extends Activity {
             search.setLayoutParams(sp);
             search.setOnClickListener(v -> toast("小猫们都在下面啦，点一个就能聊"));
             root.addView(search);
-            if (themed()) { ImageView st = themeSticker(themeId()==3 ? 70 : 100); if (st != null) root.addView(st); }
 
             ScrollView scroll = new ScrollView(this);
             scroll.setLayoutParams(new LinearLayout.LayoutParams(
@@ -460,22 +442,11 @@ public class MainActivity extends Activity {
             me.addView(names);
             box.addView(me);
 
-            if (themed()) {
-                ImageView banner = new ImageView(this);
-                banner.setImageResource(themeId()==2 ? R.drawable.sticker_cat
-                        : themeId()==3 ? R.drawable.sticker_wings : R.drawable.theme_bunny);
-                banner.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                LinearLayout.LayoutParams bp2 = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(150));
-                bp2.topMargin = dp(10);
-                banner.setLayoutParams(bp2);
-                box.addView(banner);
-            }
             box.addView(menuRow("主题", themeName(),
                     v -> showThemePicker()));
             box.addView(menuRow("API 设置", hasApi() ? "已接入 · " + prefs.getString("model", "") : "还没接入，点这里填",
                     v -> showSettings()));
-            box.addView(menuRow("检查更新", "v2.5", v -> showSettings()));
+            box.addView(menuRow("检查更新", "v2.6", v -> showSettings()));
             box.addView(menuRow("实验室 · 预留功能", "DSH迁移/语音/识图/监督", v -> showLab()));
             boolean anyDeleted = false;
             for (Contact c : contacts) if (prefs.getBoolean("deleted_" + c.id, false)) anyDeleted = true;
@@ -489,7 +460,7 @@ public class MainActivity extends Activity {
                 }));
             }
             box.addView(menuRow("清空全部聊天记录", "", v -> confirmClear()));
-            box.addView(menuRow("关于念念", "v2.5", v -> toast("念念是独立的小猫聊天 App，不是 Muse 本人哦")));
+            box.addView(menuRow("关于念念", "v2.6", v -> toast("念念是独立的小猫聊天 App，不是 Muse 本人哦")));
             root.addView(box);
         }
 
@@ -498,7 +469,7 @@ public class MainActivity extends Activity {
     }
 
     private void showThemePicker() {
-        String[] names = {"默认主题", "星星小兔主题 ☆", "灰猫波点主题", "星星翅膀主题 ★"};
+        String[] names = {"默认主题", "星星小兔主题", "灰猫波点主题", "星星翅膀主题"};
         new AlertDialog.Builder(this)
                 .setTitle("选择主题")
                 .setSingleChoiceItems(names, themeId(), (d, which) -> {
@@ -585,8 +556,10 @@ public class MainActivity extends Activity {
             boolean selected = item[0].equals(active);
             int color = selected ? TEXT : GREY;
             ImageView icon = new ImageView(this);
-            int resId = getResources().getIdentifier(
-                    "tab_" + item[1] + (selected ? "_on" : "_off"), "drawable", getPackageName());
+            String iconName = themed()
+                    ? "tab_t" + themeId() + "_" + item[1] + (selected ? "_on" : "_off")
+                    : "tab_" + item[1] + (selected ? "_on" : "_off");
+            int resId = getResources().getIdentifier(iconName, "drawable", getPackageName());
             icon.setImageResource(resId);
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(27), dp(27));
             ip.gravity = Gravity.CENTER_HORIZONTAL;
@@ -1269,7 +1242,6 @@ public class MainActivity extends Activity {
         msgBox.setPadding(dp(10), dp(10), dp(10), dp(10));
         msgScroll.addView(msgBox);
         root.addView(msgScroll);
-        if (themed()) { ImageView st = themeSticker(themeId()==3 ? 90 : 130); if (st != null) msgBox.addView(st); }
 
         JSONArray h = history(c.id);
         if (h.length() == 0) {
@@ -1382,7 +1354,7 @@ public class MainActivity extends Activity {
             return tv("", 1, TEXT, false);
         }
         TextView bubble = tv(text, 16, TEXT, false);
-        bubble.setBackground(round(mine ? BUBBLE_ME : (themeId()==3 ? Color.rgb(238,238,238) : Color.WHITE), themeId()==2 ? 14 : 8));
+        bubble.setBackground(round(mine ? BUBBLE_ME : (themeId()==3 ? Color.rgb(238,238,238) : Color.WHITE), 8));
         bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
         bubble.setMaxWidth(dp(250));
         if (typing) bubble.setTextColor(GREY);
@@ -1819,7 +1791,7 @@ public class MainActivity extends Activity {
         TextView updateTitle = tv("软件更新", 17, TEXT, true);
         updateTitle.setPadding(0, dp(24), 0, 0);
         box.addView(updateTitle);
-        TextView updateIntro = tv("当前版本 v2.5。以后 Muse 改好新版，会把新版放到一个固定地址；你把更新地址填在这里保存一次，之后点「检查更新」就能在 App 里下载并覆盖安装，聊天记录和 API 设置都不会丢。", 14, GREY, false);
+        TextView updateIntro = tv("当前版本 v2.6。以后 Muse 改好新版，会把新版放到一个固定地址；你把更新地址填在这里保存一次，之后点「检查更新」就能在 App 里下载并覆盖安装，聊天记录和 API 设置都不会丢。", 14, GREY, false);
         updateIntro.setLineSpacing(dp(3), 1f);
         updateIntro.setPadding(0, dp(6), 0, 0);
         box.addView(updateIntro);
