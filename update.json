@@ -1,1 +1,1 @@
-{"versionCode": 10, "versionName": "1.9", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v1.9：每个联系人可以单独接一个 API（地址、Key、模型、补充人设各自独立），在聊天信息里点 API 设置，或在 API 设置页顶部切换联系人；没单独设置的用全部默认。"}
+{"versionCode": 11, "versionName": "2.0", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v2.0：新增「实验室」预留功能页（DSH角色迁移/语音通话/图片识别/学习监督开关、数据导入导出）；每只小猫新增独立长期记忆；模型调用层与界面分离。API Key 永不导出、不上传。"}

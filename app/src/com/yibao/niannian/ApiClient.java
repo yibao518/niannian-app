@@ -1,0 +1,95 @@
+package com.yibao.niannian;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * 模型调用层，与 UI 分离。
+ * 支持 OpenAI 兼容接口（OpenAI / DeepSeek / Gemini 等），
+ * Base URL、API Key、模型名由设置页传入，本类不保存任何密钥。
+ */
+public class ApiClient {
+
+    public static String normalizeBase(String base) {
+        String b = base == null ? "" : base.trim();
+        while (b.endsWith("/")) b = b.substring(0, b.length() - 1);
+        return b;
+    }
+
+    /** 测试连接：GET {base}/models，返回 HTTP 状态码。 */
+    public static int testConnection(String base, String key) throws Exception {
+        String url = normalizeBase(base);
+        if (url.endsWith("/chat/completions"))
+            url = url.substring(0, url.length() - "/chat/completions".length());
+        HttpURLConnection conn = (HttpURLConnection) new URL(url + "/models").openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(15000);
+        conn.setRequestProperty("Authorization", "Bearer " + key);
+        int code = conn.getResponseCode();
+        conn.disconnect();
+        return code;
+    }
+
+    /** 发送一轮对话，返回模型回复文本。history 为 [{role, content}] 数组。 */
+    public static String chat(String base, String key, String model,
+                              String systemPrompt, JSONArray history) throws Exception {
+        String b = normalizeBase(base);
+        String url = b.endsWith("/chat/completions") ? b : b + "/chat/completions";
+        if (model == null || model.trim().isEmpty()) model = "gpt-4o-mini";
+
+        JSONArray messages = new JSONArray();
+        messages.put(new JSONObject().put("role", "system").put("content", systemPrompt));
+        int start = Math.max(0, history.length() - 20);
+        for (int i = start; i < history.length(); i++) {
+            JSONObject o = history.optJSONObject(i);
+            if (o == null) continue;
+            messages.put(new JSONObject()
+                    .put("role", o.optString("role", "user"))
+                    .put("content", o.optString("content", "")));
+        }
+        JSONObject body = new JSONObject();
+        body.put("model", model.trim());
+        body.put("messages", messages);
+        body.put("temperature", 0.8);
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(60000);
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        conn.setRequestProperty("Authorization", "Bearer " + key);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        int code = conn.getResponseCode();
+        InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (is != null) {
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+            }
+        }
+        conn.disconnect();
+        if (code < 200 || code >= 300)
+            throw new Exception("HTTP " + code + " " + sb.toString());
+        JSONObject resp = new JSONObject(sb.toString());
+        JSONArray choices = resp.optJSONArray("choices");
+        if (choices == null || choices.length() == 0)
+            throw new Exception("接口没返回内容");
+        String content = choices.optJSONObject(0).optJSONObject("message")
+                .optString("content", "").trim();
+        if (content.isEmpty()) throw new Exception("接口返回了空内容");
+        return content;
+    }
+}
