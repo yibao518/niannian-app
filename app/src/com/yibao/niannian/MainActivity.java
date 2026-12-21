@@ -15,6 +15,10 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Typeface;
+import android.graphics.Shader;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
@@ -59,13 +63,51 @@ import java.util.Locale;
 import java.util.Random;
 
 public class MainActivity extends Activity {
-    private static final int BG = Color.rgb(237, 237, 237);
-    private static final int BAR = Color.rgb(237, 237, 237);
-    private static final int GREEN = Color.rgb(7, 193, 96);
-    private static final int BUBBLE_ME = Color.rgb(149, 236, 105);
-    private static final int TEXT = Color.rgb(25, 25, 25);
-    private static final int GREY = Color.rgb(140, 140, 140);
-    private static final int LINE = Color.rgb(222, 222, 222);
+    // 主题色（默认主题 / 星星小兔主题，applyThemeColors 按偏好赋值）
+    private static int BG = Color.rgb(237, 237, 237);
+    private static int BAR = Color.rgb(237, 237, 237);
+    private static int GREEN = Color.rgb(7, 193, 96);
+    private static int BUBBLE_ME = Color.rgb(149, 236, 105);
+    private static int TEXT = Color.rgb(25, 25, 25);
+    private static int GREY = Color.rgb(140, 140, 140);
+    private static int LINE = Color.rgb(222, 222, 222);
+
+    private boolean starTheme() {
+        return prefs != null && prefs.getBoolean("theme_star", false);
+    }
+
+    private void applyThemeColors() {
+        if (starTheme()) {
+            BG = Color.rgb(252, 252, 252);
+            BAR = Color.rgb(252, 252, 252);
+            GREEN = Color.rgb(70, 70, 70);
+            BUBBLE_ME = Color.rgb(226, 226, 226);
+            TEXT = Color.rgb(40, 40, 40);
+            GREY = Color.rgb(150, 150, 150);
+            LINE = Color.rgb(230, 230, 230);
+        } else {
+            BG = Color.rgb(237, 237, 237);
+            BAR = Color.rgb(237, 237, 237);
+            GREEN = Color.rgb(7, 193, 96);
+            BUBBLE_ME = Color.rgb(149, 236, 105);
+            TEXT = Color.rgb(25, 25, 25);
+            GREY = Color.rgb(140, 140, 140);
+            LINE = Color.rgb(222, 222, 222);
+        }
+    }
+
+    private Drawable pageBackground() {
+        if (!starTheme()) return new ColorDrawable(BG);
+        BitmapDrawable d = new BitmapDrawable(getResources(),
+                BitmapFactory.decodeResource(getResources(), R.drawable.theme_dots));
+        d.setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        return d;
+    }
+
+    private Drawable pageBackgroundWhite() {
+        if (!starTheme()) return new ColorDrawable(Color.WHITE);
+        return pageBackground();
+    }
 
     private SharedPreferences prefs;
     private String screen = "list";
@@ -102,6 +144,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("niannian", MODE_PRIVATE);
+        applyThemeColors();
         contacts.add(new Contact("niannian", "念念", R.drawable.avatar_niannian,
                 "怡宝，我在这里陪你呀", "刚刚", 0,
                 "你是念念，一只黑白波点小猫风格的聊天伙伴，陪怡宝聊天。用简体中文，像朋友发微信一样说话：具体、真实、轻松可爱，一次回复不要太长，可以分两三句。关心她但不说教，不堆待办，不用模板式情话。她喜欢无畏契约、罗小黑战记、一人之下、F1赛车和最新AI资讯，可以自然聊起。"));
@@ -167,7 +210,7 @@ public class MainActivity extends Activity {
         left.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         if (back) left.setOnClickListener(v -> goBack());
         bar.addView(left);
-        TextView t = tv(title, 18, TEXT, true);
+        TextView t = tv(starTheme() ? "☆ " + title + " ☆" : title, 18, TEXT, true);
         t.setGravity(Gravity.CENTER);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.addView(t);
@@ -254,7 +297,7 @@ public class MainActivity extends Activity {
         screen = "list";
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackground(pageBackground());
 
         if ("wechat".equals(tab)) {
             int total = 0;
@@ -369,9 +412,21 @@ public class MainActivity extends Activity {
             me.addView(names);
             box.addView(me);
 
+            if (starTheme()) {
+                ImageView banner = new ImageView(this);
+                banner.setImageResource(R.drawable.theme_bunny);
+                banner.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                LinearLayout.LayoutParams bp2 = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(150));
+                bp2.topMargin = dp(10);
+                banner.setLayoutParams(bp2);
+                box.addView(banner);
+            }
+            box.addView(menuRow("主题", starTheme() ? "星星小兔 ☆" : "默认",
+                    v -> showThemePicker()));
             box.addView(menuRow("API 设置", hasApi() ? "已接入 · " + prefs.getString("model", "") : "还没接入，点这里填",
                     v -> showSettings()));
-            box.addView(menuRow("检查更新", "v2.2", v -> showSettings()));
+            box.addView(menuRow("检查更新", "v2.4", v -> showSettings()));
             box.addView(menuRow("实验室 · 预留功能", "DSH迁移/语音/识图/监督", v -> showLab()));
             boolean anyDeleted = false;
             for (Contact c : contacts) if (prefs.getBoolean("deleted_" + c.id, false)) anyDeleted = true;
@@ -385,12 +440,28 @@ public class MainActivity extends Activity {
                 }));
             }
             box.addView(menuRow("清空全部聊天记录", "", v -> confirmClear()));
-            box.addView(menuRow("关于念念", "v2.2", v -> toast("念念是独立的小猫聊天 App，不是 Muse 本人哦")));
+            box.addView(menuRow("关于念念", "v2.4", v -> toast("念念是独立的小猫聊天 App，不是 Muse 本人哦")));
             root.addView(box);
         }
 
         root.addView(bottomTabs(tab));
         setRoot(root);
+    }
+
+    private void showThemePicker() {
+        String[] names = {"默认主题", "星星小兔主题 ☆"};
+        int checked = starTheme() ? 1 : 0;
+        new AlertDialog.Builder(this)
+                .setTitle("选择主题")
+                .setSingleChoiceItems(names, checked, (d, which) -> {
+                    prefs.edit().putBoolean("theme_star", which == 1).apply();
+                    applyThemeColors();
+                    d.dismiss();
+                    toast(which == 1 ? "换上星星小兔啦 ☆" : "回到默认主题啦");
+                    showTab("me");
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private LinearLayout menuRow(String title, String sub, View.OnClickListener click) {
@@ -453,7 +524,7 @@ public class MainActivity extends Activity {
     private LinearLayout bottomTabs(String active) {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
-        tabs.setBackgroundColor(Color.rgb(247, 247, 247));
+        tabs.setBackgroundColor(starTheme() ? Color.WHITE : Color.rgb(247, 247, 247));
         tabs.setPadding(0, dp(6), 0, dp(8));
         String[][] items = {{"wechat", "chat", "微信"}, {"contacts", "contacts", "通讯录"},
                 {"discover", "discover", "发现"}, {"me", "me", "我"}};
@@ -862,7 +933,7 @@ public class MainActivity extends Activity {
         java.util.Set<String> selected = new java.util.HashSet<>();
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackground(pageBackground());
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -1025,7 +1096,7 @@ public class MainActivity extends Activity {
         screen = "addfriend";
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackground(pageBackground());
         root.addView(topBar("添加朋友", true, null, ""));
         ScrollView scroll = new ScrollView(this);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
@@ -1125,11 +1196,12 @@ public class MainActivity extends Activity {
     private void openChat(Contact c) {
         current = c;
         screen = "chat";
+        startRelayPolling(c);
         prefs.edit().putBoolean("read_" + c.id, true).apply();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackground(pageBackground());
         String bgUri = prefs.getString("chat_bg_" + c.id, "");
         if (!bgUri.isEmpty()) {
             try {
@@ -1300,6 +1372,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
         addBubble(true, text, false);
+        if (relayEnabled(c)) { sendViaRelay(c, text); return; }
         TextView typing = addBubble(false, "正在输入…", true);
 
         new Thread(() -> {
@@ -1378,6 +1451,89 @@ public class MainActivity extends Activity {
         return !apiPref(c, "api_key", "").trim().isEmpty();
     }
 
+    // ---------- Muse 中继模式（仅念念；填了后端地址+设备令牌才启用） ----------
+    private boolean relayEnabled(Contact c) {
+        if (true) return false; // 中继部署搁置中，不启用
+        return c != null && "niannian".equals(c.id)
+                && !prefs.getString("relay_url", "").trim().isEmpty()
+                && !prefs.getString("relay_token", "").trim().isEmpty();
+    }
+
+    private void sendViaRelay(Contact c, String text) {
+        String base = prefs.getString("relay_url", "");
+        String token = prefs.getString("relay_token", "");
+        TextView typing = addBubble(false, "已送到 Muse 那边啦，她看到就会回（可能要等几分钟）…", true);
+        new Thread(() -> {
+            try {
+                RelayClient.send(base, token, text);
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (msgBox != null && typing.getParent() != null)
+                        msgBox.removeView((View) typing.getParent());
+                    addBubble(false, "唔，中继没送出去（" + shortError(e)
+                            + "）。检查一下「我 → API 设置」里的中继地址和令牌，或者先清掉令牌用本地小猫聊。", false);
+                });
+            }
+        }).start();
+    }
+
+    private volatile int relayPollGen = 0;
+
+    /** 在念念聊天页时每 20 秒拉一次新回复；离开页面自动停。 */
+    private void startRelayPolling(Contact c) {
+        final int gen = ++relayPollGen;
+        if (!relayEnabled(c)) return;
+        new Thread(() -> {
+            while (gen == relayPollGen && "chat".equals(screen) && current == c) {
+                try {
+                    long cursor = prefs.getLong("relay_cursor", 0);
+                    JSONObject r = RelayClient.fetchReplies(
+                            prefs.getString("relay_url", ""),
+                            prefs.getString("relay_token", ""), cursor);
+                    JSONArray replies = r.optJSONArray("replies");
+                    if (replies != null && replies.length() > 0) {
+                        prefs.edit().putLong("relay_cursor", r.optLong("cursor", cursor)).apply();
+                        runOnUiThread(() -> {
+                            JSONArray h = history(c.id);
+                            for (int i = 0; i < replies.length(); i++) {
+                                JSONObject m = replies.optJSONObject(i);
+                                if (m == null) continue;
+                                String text = m.optString("text", "");
+                                try {
+                                    JSONObject o = new JSONObject();
+                                    o.put("role", "assistant"); o.put("content", text);
+                                    o.put("time", System.currentTimeMillis());
+                                    h.put(o);
+                                } catch (Exception ignored) {}
+                                if ("chat".equals(screen) && current == c && msgBox != null) {
+                                    // 清掉"已送到…"提示气泡（最后一个临时气泡）
+                                    for (int j = msgBox.getChildCount() - 1; j >= 0; j--) {
+                                        View row = msgBox.getChildAt(j);
+                                        if (row instanceof LinearLayout
+                                                && ((LinearLayout) row).getChildCount() > 0) {
+                                            View b = ((LinearLayout) row).getChildAt(
+                                                    ((LinearLayout) row).getChildCount() - 1);
+                                            if (b instanceof TextView && ((TextView) b).getText()
+                                                    .toString().startsWith("已送到 Muse")) {
+                                                msgBox.removeView(row);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    for (String part : text.split("\\n\\n"))
+                                        if (!part.trim().isEmpty())
+                                            addBubble(false, part.trim(), false);
+                                }
+                            }
+                            saveHistory(c.id, h);
+                        });
+                    }
+                } catch (Exception ignored) { /* 网络抖动就下一轮再拉 */ }
+                try { Thread.sleep(20000); } catch (InterruptedException e) { return; }
+            }
+        }).start();
+    }
+
     private EditText field(String label, String value, String hint, boolean password, boolean multi) {
         EditText e = new EditText(this);
         e.setText(value);
@@ -1420,7 +1576,7 @@ public class MainActivity extends Activity {
         String suffix = target == null ? "" : "_" + target.id;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackground(pageBackground());
         root.addView(topBar(target == null ? "API 设置" : displayName(target) + " · API 设置",
                 true, null, ""));
 
@@ -1567,10 +1723,53 @@ public class MainActivity extends Activity {
         });
         box.addView(clearKey);
 
+        // Muse 中继入口暂时隐藏（部署搁置中，代码保留不启用）
+        if (false && target == null) {
+            TextView relayTitle = tv("Muse 中继（念念专用）", 17, TEXT, true);
+            relayTitle.setPadding(0, dp(24), 0, 0);
+            box.addView(relayTitle);
+            TextView relayIntro = tv("填好后端地址和设备令牌后，你在念念里发的消息会进队列，Muse 本人定时取走回复（可能等几分钟，不是秒回）。令牌只存在这台手机里，不要发给任何人。两个都清空就回到本地/API 模式。", 14, GREY, false);
+            relayIntro.setLineSpacing(dp(3), 1f);
+            relayIntro.setPadding(0, dp(6), 0, 0);
+            box.addView(relayIntro);
+            EditText relayUrl = field("relay_url", prefs.getString("relay_url", ""),
+                    "https://…（中继后端地址）", false, false);
+            EditText relayToken = field("relay_token", prefs.getString("relay_token", ""),
+                    "设备令牌", true, false);
+            addField(box, "中继后端地址", relayUrl);
+            addField(box, "设备令牌", relayToken);
+            Button relaySave = bigButton("保存中继设置", GREEN, Color.WHITE);
+            relaySave.setOnClickListener(v -> {
+                prefs.edit()
+                        .putString("relay_url", relayUrl.getText().toString().trim())
+                        .putString("relay_token", relayToken.getText().toString().trim())
+                        .apply();
+                status.setText(relayUrl.getText().toString().trim().isEmpty()
+                        ? "中继已清空，念念回到本地/API 模式。"
+                        : "中继保存好啦，去念念里发句话试试（回复可能要等几分钟）。");
+                toast("保存好啦");
+            });
+            box.addView(relaySave);
+            Button relayTest = bigButton("测试中继连接", Color.WHITE, TEXT);
+            relayTest.setOnClickListener(v -> {
+                String u = relayUrl.getText().toString().trim();
+                String t = relayToken.getText().toString().trim();
+                if (u.isEmpty() || t.isEmpty()) { status.setText("先填地址和令牌再测试哦。"); return; }
+                status.setText("正在敲中继的门……");
+                new Thread(() -> {
+                    boolean ok = RelayClient.ping(u, t);
+                    runOnUiThread(() -> status.setText(ok
+                            ? "中继通啦！记得点保存。"
+                            : "没连上，检查一下地址和令牌。"));
+                }).start();
+            });
+            box.addView(relayTest);
+        }
+
         TextView updateTitle = tv("软件更新", 17, TEXT, true);
         updateTitle.setPadding(0, dp(24), 0, 0);
         box.addView(updateTitle);
-        TextView updateIntro = tv("当前版本 v2.2。以后 Muse 改好新版，会把新版放到一个固定地址；你把更新地址填在这里保存一次，之后点「检查更新」就能在 App 里下载并覆盖安装，聊天记录和 API 设置都不会丢。", 14, GREY, false);
+        TextView updateIntro = tv("当前版本 v2.4。以后 Muse 改好新版，会把新版放到一个固定地址；你把更新地址填在这里保存一次，之后点「检查更新」就能在 App 里下载并覆盖安装，聊天记录和 API 设置都不会丢。", 14, GREY, false);
         updateIntro.setLineSpacing(dp(3), 1f);
         updateIntro.setPadding(0, dp(6), 0, 0);
         box.addView(updateIntro);
@@ -1635,7 +1834,7 @@ public class MainActivity extends Activity {
         screen = "lab";
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackground(pageBackground());
         root.addView(topBar("实验室 · 预留功能", true, null, ""));
         ScrollView scroll = new ScrollView(this);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
@@ -1693,7 +1892,7 @@ public class MainActivity extends Activity {
             JSONObject data = new JSONObject();
             for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
                 String k = e.getKey();
-                if (k.startsWith("api_key")) continue; // Key 永不导出
+                if (k.startsWith("api_key") || k.equals("relay_token")) continue; // Key/令牌永不导出
                 data.put(k, e.getValue());
             }
             out.put("data", data);
@@ -1724,7 +1923,7 @@ public class MainActivity extends Activity {
                         java.util.Iterator<String> keys = data.keys();
                         while (keys.hasNext()) {
                             String k = keys.next();
-                            if (k.startsWith("api_key")) continue;
+                            if (k.startsWith("api_key") || k.equals("relay_token")) continue;
                             Object val = data.opt(k);
                             if (val instanceof String) ed.putString(k, (String) val);
                             else if (val instanceof Boolean) ed.putBoolean(k, (Boolean) val);
@@ -1921,7 +2120,7 @@ public class MainActivity extends Activity {
         screen = "moments";
         prefs.edit().putBoolean("moments_new", false).apply();
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackground(pageBackgroundWhite());
 
         final LinearLayout[] topBarRef = new LinearLayout[1];
         ScrollView scroll = new ScrollView(this) {
@@ -2329,7 +2528,7 @@ public class MainActivity extends Activity {
         composeActive = true;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackground(pageBackgroundWhite());
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -2516,7 +2715,7 @@ public class MainActivity extends Activity {
     private LinearLayout infoPageRoot(String title) {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackground(pageBackground());
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -2654,7 +2853,7 @@ public class MainActivity extends Activity {
         Contact c = current;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        root.setBackground(pageBackground());
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -2798,7 +2997,7 @@ public class MainActivity extends Activity {
         Contact c = current;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackground(pageBackgroundWhite());
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
