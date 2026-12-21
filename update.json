@@ -1,1 +1,1 @@
-{"versionCode": 17, "versionName": "2.6", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v2.6：主题改回只换背景图、图标和配色，排版布局与原版完全一致，去掉了大贴纸、横幅和标题装饰；星星小兔、灰猫波点、星星翅膀三个主题在「我 → 主题」里切换，底栏图标随主题更换，位置大小不变；桌面图标保持放大铺满。"}
+{"versionCode": 18, "versionName": "2.7", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v2.7：主题波点星星图案重新做成等距无缝平铺，不再有半个点被切、间隔不均；打字时聊天背景不再被键盘压扁，只裁切底部；表情盘打开后点背景或面板外任意地方收起，点输入框收起表情盘并弹出键盘。"}

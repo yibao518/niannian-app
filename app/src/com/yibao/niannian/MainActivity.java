@@ -12,8 +12,12 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
@@ -30,6 +34,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -139,6 +144,38 @@ public class MainActivity extends Activity {
         }
     }
 
+    // 聊天背景：按宽度等比缩放、锚定顶部裁切。键盘弹出时容器变矮，
+    // 只裁掉底部，图片本身不纵向压缩变形。
+    private static class TopCropDrawable extends Drawable {
+        private final Bitmap bitmap;
+        private final int refWidth;
+        private final int refHeight;
+        private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        TopCropDrawable(Bitmap bitmap, int refWidth, int refHeight) {
+            this.bitmap = bitmap; this.refWidth = refWidth; this.refHeight = refHeight;
+        }
+        @Override public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (bitmap == null || b.width() <= 0 || b.height() <= 0) return;
+            // 缩放比按全屏尺寸定死，键盘弹出让容器变矮时只裁底部，不压扁。
+            float scale = Math.max((float) refWidth / bitmap.getWidth(),
+                    (float) refHeight / bitmap.getHeight());
+            float dw = bitmap.getWidth() * scale;
+            float dh = bitmap.getHeight() * scale;
+            float left = b.left + (b.width() - dw) / 2f;
+            RectF dst = new RectF(left, b.top, left + dw, b.top + dh);
+            canvas.save();
+            canvas.clipRect(b);
+            canvas.drawBitmap(bitmap, null, dst, paint);
+            canvas.restore();
+        }
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) {
+            paint.setColorFilter(cf);
+        }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.OPAQUE; }
+    }
+
     private SharedPreferences prefs;
     private String screen = "list";
     private Contact current;
@@ -157,6 +194,8 @@ public class MainActivity extends Activity {
     private Contact settingsContact = null;
     private Contact momentsFilter = null;
     private boolean emojiPanelOpen = false;
+    private View emojiPanelView;
+    private View emojiButtonView;
     private boolean lightboxFromMoments = false;
 
     private static class Contact {
@@ -257,8 +296,36 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
+    private boolean insideView(View v, float rawX, float rawY) {
+        if (v == null || !v.isShown()) return false;
+        int[] loc = new int[2];
+        v.getLocationOnScreen(loc);
+        return rawX >= loc[0] && rawX < loc[0] + v.getWidth()
+                && rawY >= loc[1] && rawY < loc[1] + v.getHeight();
+    }
+
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
+        // 表情盘打开时：点面板以外任何地方收起；点输入框则收起并弹键盘。
+        // 表情按钮本身放行，交给它自己的开关逻辑。
+        if ("chat".equals(screen) && emojiPanelOpen
+                && e.getAction() == MotionEvent.ACTION_DOWN
+                && !insideView(emojiPanelView, e.getRawX(), e.getRawY())
+                && !insideView(emojiButtonView, e.getRawX(), e.getRawY())) {
+            final boolean tapInput = insideView(input, e.getRawX(), e.getRawY());
+            emojiPanelOpen = false;
+            if (rootView != null) rootView.post(() -> {
+                if (!"chat".equals(screen) || current == null) return;
+                openChatKeepPanel(current);
+                if (tapInput && input != null) {
+                    input.requestFocus();
+                    InputMethodManager imm = (InputMethodManager)
+                            getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+                }
+            });
+            return true;
+        }
         if (("chat".equals(screen) || "settings".equals(screen)
                 || "moments".equals(screen) || "compose".equals(screen)
                 || "chatinfo".equals(screen) || "profile".equals(screen)
@@ -1228,8 +1295,10 @@ public class MainActivity extends Activity {
         if (!bgUri.isEmpty()) {
             try {
                 java.io.InputStream is = getContentResolver().openInputStream(Uri.parse(bgUri));
-                root.setBackground(new android.graphics.drawable.BitmapDrawable(
-                        getResources(), BitmapFactory.decodeStream(is)));
+                Bitmap bg = BitmapFactory.decodeStream(is);
+                if (bg != null) root.setBackground(new TopCropDrawable(bg,
+                        getResources().getDisplayMetrics().widthPixels,
+                        getResources().getDisplayMetrics().heightPixels));
             } catch (Exception ignored) {}
         }
         root.addView(topBar(displayName(c), true, v -> showChatInfo(), "···"));
@@ -1280,6 +1349,7 @@ public class MainActivity extends Activity {
         emoji.setPadding(dp(4), dp(4), dp(4), dp(4));
         emoji.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         emoji.setOnClickListener(v -> { emojiPanelOpen = !emojiPanelOpen; openChatKeepPanel(c); });
+        emojiButtonView = emoji;
         inputBar.addView(emoji);
 
         ImageView plus = new ImageView(this);
@@ -1308,7 +1378,11 @@ public class MainActivity extends Activity {
             public void afterTextChanged(Editable e) {}
         });
         root.addView(inputBar);
-        if (emojiPanelOpen) root.addView(emojiPanel(c));
+        emojiPanelView = null;
+        if (emojiPanelOpen) {
+            emojiPanelView = emojiPanel(c);
+            root.addView(emojiPanelView);
+        }
 
         setRoot(root);
         scrollBottom();
