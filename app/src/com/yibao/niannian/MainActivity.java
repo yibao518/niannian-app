@@ -72,41 +72,86 @@ public class MainActivity extends Activity {
     private static int GREY = Color.rgb(140, 140, 140);
     private static int LINE = Color.rgb(222, 222, 222);
 
-    private boolean starTheme() {
-        return prefs != null && prefs.getBoolean("theme_star", false);
+    private int themeId() {
+        if (prefs == null) return 0;
+        if (!prefs.contains("theme_id"))
+            return prefs.getBoolean("theme_star", false) ? 1 : 0;
+        return prefs.getInt("theme_id", 0);
     }
-
-    private void applyThemeColors() {
-        if (starTheme()) {
-            BG = Color.rgb(252, 252, 252);
-            BAR = Color.rgb(252, 252, 252);
-            GREEN = Color.rgb(70, 70, 70);
-            BUBBLE_ME = Color.rgb(226, 226, 226);
-            TEXT = Color.rgb(40, 40, 40);
-            GREY = Color.rgb(150, 150, 150);
-            LINE = Color.rgb(230, 230, 230);
-        } else {
-            BG = Color.rgb(237, 237, 237);
-            BAR = Color.rgb(237, 237, 237);
-            GREEN = Color.rgb(7, 193, 96);
-            BUBBLE_ME = Color.rgb(149, 236, 105);
-            TEXT = Color.rgb(25, 25, 25);
-            GREY = Color.rgb(140, 140, 140);
-            LINE = Color.rgb(222, 222, 222);
+    private boolean starTheme() { return themeId() == 1; }
+    private boolean themed() { return themeId() > 0; }
+    private String themeName() {
+        switch (themeId()) {
+            case 1: return "星星小兔 ☆";
+            case 2: return "灰猫波点";
+            case 3: return "星星翅膀 ★";
+            default: return "默认";
         }
     }
-
-    private Drawable pageBackground() {
-        if (!starTheme()) return new ColorDrawable(BG);
+    private int cardColor() {
+        return themed() ? Color.argb(215, 255, 255, 255) : Color.WHITE;
+    }
+    private void applyThemeColors() {
+        switch (themeId()) {
+            case 1:
+                BG = Color.rgb(252,252,252); BAR = Color.rgb(248,248,248);
+                GREEN = Color.rgb(70,70,70); BUBBLE_ME = Color.rgb(226,226,226);
+                TEXT = Color.rgb(40,40,40); GREY = Color.rgb(150,150,150); LINE = Color.rgb(230,230,230);
+                break;
+            case 2:
+                BG = Color.rgb(250,250,250); BAR = Color.rgb(255,255,255);
+                GREEN = Color.rgb(95,95,95); BUBBLE_ME = Color.rgb(233,233,233);
+                TEXT = Color.rgb(45,45,45); GREY = Color.rgb(155,155,155); LINE = Color.rgb(232,232,232);
+                break;
+            case 3:
+                BG = Color.rgb(222,222,222); BAR = Color.rgb(214,214,214);
+                GREEN = Color.rgb(75,75,75); BUBBLE_ME = Color.rgb(255,255,255);
+                TEXT = Color.rgb(42,42,42); GREY = Color.rgb(125,125,125); LINE = Color.rgb(205,205,205);
+                break;
+            default:
+                BG = Color.rgb(237,237,237); BAR = Color.rgb(237,237,237);
+                GREEN = Color.rgb(7,193,96); BUBBLE_ME = Color.rgb(149,236,105);
+                TEXT = Color.rgb(25,25,25); GREY = Color.rgb(140,140,140); LINE = Color.rgb(222,222,222);
+        }
+    }
+    private Drawable tile(int res) {
         BitmapDrawable d = new BitmapDrawable(getResources(),
-                BitmapFactory.decodeResource(getResources(), R.drawable.theme_dots));
+                BitmapFactory.decodeResource(getResources(), res));
         d.setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
         return d;
     }
-
+    private Drawable pageBackground() {
+        switch (themeId()) {
+            case 1: return tile(R.drawable.theme_dots);
+            case 2: return tile(R.drawable.theme_cat_dots);
+            case 3: return tile(R.drawable.theme_wing_dots);
+            default: return new ColorDrawable(BG);
+        }
+    }
     private Drawable pageBackgroundWhite() {
-        if (!starTheme()) return new ColorDrawable(Color.WHITE);
-        return pageBackground();
+        return themed() ? pageBackground() : new ColorDrawable(Color.WHITE);
+    }
+    private Drawable topBackground() {
+        switch (themeId()) {
+            case 1: case 2: return tile(R.drawable.theme_bunny_top);
+            case 3: return tile(R.drawable.theme_wing_top);
+            default: return new ColorDrawable(BAR);
+        }
+    }
+    private ImageView themeSticker(int heightDp) {
+        int res = themeId() == 1 ? R.drawable.theme_bunny
+                : themeId() == 2 ? R.drawable.sticker_cat
+                : themeId() == 3 ? R.drawable.sticker_wings : 0;
+        if (res == 0) return null;
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(res);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setAlpha(0.92f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp));
+        lp.setMargins(dp(70), dp(6), dp(70), dp(6));
+        iv.setLayoutParams(lp);
+        return iv;
     }
 
     private SharedPreferences prefs;
@@ -203,14 +248,16 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(BAR);
+        bar.setBackground(topBackground());
         bar.setPadding(dp(8), dp(10), dp(8), dp(10));
         TextView left = tv(back ? "‹" : "", 30, TEXT, false);
         left.setGravity(Gravity.CENTER);
         left.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         if (back) left.setOnClickListener(v -> goBack());
         bar.addView(left);
-        TextView t = tv(starTheme() ? "☆ " + title + " ☆" : title, 18, TEXT, true);
+        String deco = themeId()==1 ? "☆ " : themeId()==3 ? "★ " : themeId()==2 ? "· " : "";
+        String decoR = themeId()==1 ? " ☆" : themeId()==3 ? " ★" : themeId()==2 ? " ·" : "";
+        TextView t = tv(deco + title + decoR, 18, TEXT, true);
         t.setGravity(Gravity.CENTER);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.addView(t);
@@ -314,13 +361,14 @@ public class MainActivity extends Activity {
             search.setLayoutParams(sp);
             search.setOnClickListener(v -> toast("小猫们都在下面啦，点一个就能聊"));
             root.addView(search);
+            if (themed()) { ImageView st = themeSticker(themeId()==3 ? 70 : 100); if (st != null) root.addView(st); }
 
             ScrollView scroll = new ScrollView(this);
             scroll.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             LinearLayout list = new LinearLayout(this);
             list.setOrientation(LinearLayout.VERTICAL);
-            list.setBackgroundColor(Color.WHITE);
+            list.setBackgroundColor(cardColor());
             for (Contact c : visibleContacts()) list.addView(contactRow(c));
             scroll.addView(list);
             root.addView(scroll);
@@ -334,7 +382,7 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             LinearLayout list = new LinearLayout(this);
             list.setOrientation(LinearLayout.VERTICAL);
-            list.setBackgroundColor(Color.WHITE);
+            list.setBackgroundColor(cardColor());
             String[][] entries = {{"＋", "新的朋友"}, {"💬", "仅聊天的朋友"},
                     {"👥", "群聊"}, {"🏷", "标签"}};
             for (String[] e : entries) list.addView(contactEntryRow(e[0], e[1]));
@@ -399,7 +447,7 @@ public class MainActivity extends Activity {
             LinearLayout me = new LinearLayout(this);
             me.setOrientation(LinearLayout.HORIZONTAL);
             me.setGravity(Gravity.CENTER_VERTICAL);
-            me.setBackgroundColor(Color.WHITE);
+            me.setBackgroundColor(cardColor());
             me.setPadding(dp(16), dp(18), dp(16), dp(18));
             me.addView(avatarView(R.drawable.avatar_yibao, 64));
             LinearLayout names = new LinearLayout(this);
@@ -412,9 +460,10 @@ public class MainActivity extends Activity {
             me.addView(names);
             box.addView(me);
 
-            if (starTheme()) {
+            if (themed()) {
                 ImageView banner = new ImageView(this);
-                banner.setImageResource(R.drawable.theme_bunny);
+                banner.setImageResource(themeId()==2 ? R.drawable.sticker_cat
+                        : themeId()==3 ? R.drawable.sticker_wings : R.drawable.theme_bunny);
                 banner.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 LinearLayout.LayoutParams bp2 = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(150));
@@ -422,11 +471,11 @@ public class MainActivity extends Activity {
                 banner.setLayoutParams(bp2);
                 box.addView(banner);
             }
-            box.addView(menuRow("主题", starTheme() ? "星星小兔 ☆" : "默认",
+            box.addView(menuRow("主题", themeName(),
                     v -> showThemePicker()));
             box.addView(menuRow("API 设置", hasApi() ? "已接入 · " + prefs.getString("model", "") : "还没接入，点这里填",
                     v -> showSettings()));
-            box.addView(menuRow("检查更新", "v2.4", v -> showSettings()));
+            box.addView(menuRow("检查更新", "v2.5", v -> showSettings()));
             box.addView(menuRow("实验室 · 预留功能", "DSH迁移/语音/识图/监督", v -> showLab()));
             boolean anyDeleted = false;
             for (Contact c : contacts) if (prefs.getBoolean("deleted_" + c.id, false)) anyDeleted = true;
@@ -440,7 +489,7 @@ public class MainActivity extends Activity {
                 }));
             }
             box.addView(menuRow("清空全部聊天记录", "", v -> confirmClear()));
-            box.addView(menuRow("关于念念", "v2.4", v -> toast("念念是独立的小猫聊天 App，不是 Muse 本人哦")));
+            box.addView(menuRow("关于念念", "v2.5", v -> toast("念念是独立的小猫聊天 App，不是 Muse 本人哦")));
             root.addView(box);
         }
 
@@ -449,15 +498,15 @@ public class MainActivity extends Activity {
     }
 
     private void showThemePicker() {
-        String[] names = {"默认主题", "星星小兔主题 ☆"};
-        int checked = starTheme() ? 1 : 0;
+        String[] names = {"默认主题", "星星小兔主题 ☆", "灰猫波点主题", "星星翅膀主题 ★"};
         new AlertDialog.Builder(this)
                 .setTitle("选择主题")
-                .setSingleChoiceItems(names, checked, (d, which) -> {
-                    prefs.edit().putBoolean("theme_star", which == 1).apply();
+                .setSingleChoiceItems(names, themeId(), (d, which) -> {
+                    prefs.edit().putInt("theme_id", which)
+                            .putBoolean("theme_star", which == 1).apply();
                     applyThemeColors();
                     d.dismiss();
-                    toast(which == 1 ? "换上星星小兔啦 ☆" : "回到默认主题啦");
+                    toast("换上" + names[which] + "啦");
                     showTab("me");
                 })
                 .setNegativeButton("取消", null)
@@ -468,7 +517,7 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundColor(Color.WHITE);
+        row.setBackgroundColor(cardColor());
         row.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -524,7 +573,7 @@ public class MainActivity extends Activity {
     private LinearLayout bottomTabs(String active) {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
-        tabs.setBackgroundColor(starTheme() ? Color.WHITE : Color.rgb(247, 247, 247));
+        tabs.setBackground(themed() ? topBackground() : new ColorDrawable(Color.rgb(247,247,247)));
         tabs.setPadding(0, dp(6), 0, dp(8));
         String[][] items = {{"wechat", "chat", "微信"}, {"contacts", "contacts", "通讯录"},
                 {"discover", "discover", "发现"}, {"me", "me", "我"}};
@@ -962,7 +1011,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setBackgroundColor(Color.WHITE);
+        list.setBackgroundColor(cardColor());
         TextView search = tv("🔍  搜索", 15, GREY, false);
         search.setGravity(Gravity.CENTER);
         search.setBackground(round(Color.WHITE, 6));
@@ -1113,7 +1162,7 @@ public class MainActivity extends Activity {
         box.addView(search);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundColor(Color.WHITE);
+        card.setBackgroundColor(cardColor());
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
         card.addView(tv("新建一只小猫朋友", 16, TEXT, true));
         EditText name = new EditText(this);
@@ -1220,6 +1269,7 @@ public class MainActivity extends Activity {
         msgBox.setPadding(dp(10), dp(10), dp(10), dp(10));
         msgScroll.addView(msgBox);
         root.addView(msgScroll);
+        if (themed()) { ImageView st = themeSticker(themeId()==3 ? 90 : 130); if (st != null) msgBox.addView(st); }
 
         JSONArray h = history(c.id);
         if (h.length() == 0) {
@@ -1235,7 +1285,7 @@ public class MainActivity extends Activity {
         LinearLayout inputBar = new LinearLayout(this);
         inputBar.setOrientation(LinearLayout.HORIZONTAL);
         inputBar.setGravity(Gravity.CENTER_VERTICAL);
-        inputBar.setBackgroundColor(Color.rgb(247, 247, 247));
+        inputBar.setBackground(themed() ? topBackground() : new ColorDrawable(Color.rgb(247,247,247)));
         inputBar.setPadding(dp(8), dp(7), dp(8), dp(7));
 
         ImageView voice = new ImageView(this);
@@ -1332,7 +1382,7 @@ public class MainActivity extends Activity {
             return tv("", 1, TEXT, false);
         }
         TextView bubble = tv(text, 16, TEXT, false);
-        bubble.setBackground(round(mine ? BUBBLE_ME : Color.WHITE, 8));
+        bubble.setBackground(round(mine ? BUBBLE_ME : (themeId()==3 ? Color.rgb(238,238,238) : Color.WHITE), themeId()==2 ? 14 : 8));
         bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
         bubble.setMaxWidth(dp(250));
         if (typing) bubble.setTextColor(GREY);
@@ -1769,7 +1819,7 @@ public class MainActivity extends Activity {
         TextView updateTitle = tv("软件更新", 17, TEXT, true);
         updateTitle.setPadding(0, dp(24), 0, 0);
         box.addView(updateTitle);
-        TextView updateIntro = tv("当前版本 v2.4。以后 Muse 改好新版，会把新版放到一个固定地址；你把更新地址填在这里保存一次，之后点「检查更新」就能在 App 里下载并覆盖安装，聊天记录和 API 设置都不会丢。", 14, GREY, false);
+        TextView updateIntro = tv("当前版本 v2.5。以后 Muse 改好新版，会把新版放到一个固定地址；你把更新地址填在这里保存一次，之后点「检查更新」就能在 App 里下载并覆盖安装，聊天记录和 API 设置都不会丢。", 14, GREY, false);
         updateIntro.setLineSpacing(dp(3), 1f);
         updateIntro.setPadding(0, dp(6), 0, 0);
         box.addView(updateIntro);
@@ -2084,7 +2134,7 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundColor(Color.WHITE);
+        row.setBackgroundColor(cardColor());
         row.setPadding(dp(16), dp(15), dp(16), dp(15));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
@@ -2206,7 +2256,7 @@ public class MainActivity extends Activity {
         myName.setLayoutParams(np);
         header.addView(myName);
         ImageView myAvatar = avatarView(momentsFilter == null ? R.drawable.avatar_yibao : momentsFilter.avatar, 68);
-        myAvatar.setBackgroundColor(Color.WHITE);
+        myAvatar.setBackgroundColor(cardColor());
         myAvatar.setPadding(dp(3), dp(3), dp(3), dp(3));
         FrameLayout.LayoutParams map = new FrameLayout.LayoutParams(dp(68), dp(68));
         map.gravity = Gravity.BOTTOM | Gravity.END;
@@ -2672,7 +2722,7 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundColor(Color.WHITE);
+        row.setBackgroundColor(cardColor());
         row.setPadding(dp(18), dp(17), dp(18), dp(17));
         TextView t = tv(title, 16, TEXT, false);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -2692,7 +2742,7 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundColor(Color.WHITE);
+        row.setBackgroundColor(cardColor());
         row.setPadding(dp(18), dp(10), dp(18), dp(10));
         TextView t = tv(title, 16, TEXT, false);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -2755,7 +2805,7 @@ public class MainActivity extends Activity {
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setBackgroundColor(Color.WHITE);
+        head.setBackgroundColor(cardColor());
         head.setPadding(dp(18), dp(18), dp(18), dp(18));
         LinearLayout person = new LinearLayout(this);
         person.setOrientation(LinearLayout.VERTICAL);
@@ -2857,7 +2907,7 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Color.WHITE);
+        bar.setBackgroundColor(cardColor());
         bar.setPadding(dp(8), dp(8), dp(12), dp(8));
         TextView back = tv("‹", 30, TEXT, false);
         back.setGravity(Gravity.CENTER);
@@ -2883,7 +2933,7 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setBackgroundColor(Color.WHITE);
+        head.setBackgroundColor(cardColor());
         head.setPadding(dp(20), dp(16), dp(20), dp(24));
         ImageView av = avatarView(c.avatar, 68);
         av.setLayoutParams(new LinearLayout.LayoutParams(dp(68), dp(68)));
@@ -2906,7 +2956,7 @@ public class MainActivity extends Activity {
         String tag = prefs.getString("tag_" + c.id, "");
         LinearLayout tagRow = new LinearLayout(this);
         tagRow.setOrientation(LinearLayout.HORIZONTAL);
-        tagRow.setBackgroundColor(Color.WHITE);
+        tagRow.setBackgroundColor(cardColor());
         tagRow.setPadding(dp(18), dp(6), dp(18), dp(16));
         TextView tagLabel = tv("标签", 15, GREY, false);
         tagLabel.setLayoutParams(new LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -2918,7 +2968,7 @@ public class MainActivity extends Activity {
         LinearLayout momentsRow = new LinearLayout(this);
         momentsRow.setOrientation(LinearLayout.HORIZONTAL);
         momentsRow.setGravity(Gravity.CENTER_VERTICAL);
-        momentsRow.setBackgroundColor(Color.WHITE);
+        momentsRow.setBackgroundColor(cardColor());
         momentsRow.setPadding(dp(18), dp(16), dp(18), dp(16));
         TextView mt = tv("朋友圈", 16, TEXT, false);
         mt.setLayoutParams(new LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -2943,13 +2993,13 @@ public class MainActivity extends Activity {
 
         TextView sendMsg = tv("💬  发消息", 17, Color.rgb(70, 90, 120), false);
         sendMsg.setGravity(Gravity.CENTER);
-        sendMsg.setBackgroundColor(Color.WHITE);
+        sendMsg.setBackgroundColor(cardColor());
         sendMsg.setPadding(0, dp(17), 0, dp(17));
         sendMsg.setOnClickListener(v -> openChat(c));
         box.addView(sendMsg);
         TextView call = tv("📞  音视频通话", 17, Color.rgb(70, 90, 120), false);
         call.setGravity(Gravity.CENTER);
-        call.setBackgroundColor(Color.WHITE);
+        call.setBackgroundColor(cardColor());
         call.setPadding(0, dp(17), 0, dp(17));
         call.setOnClickListener(v -> toast("小猫还不会打电话，先发消息嘛"));
         box.addView(call);
@@ -2976,7 +3026,7 @@ public class MainActivity extends Activity {
         box.addView(sectionGap());
         TextView delete = tv("删除", 16, Color.rgb(230, 60, 60), false);
         delete.setGravity(Gravity.CENTER);
-        delete.setBackgroundColor(Color.WHITE);
+        delete.setBackgroundColor(cardColor());
         delete.setPadding(0, dp(17), 0, dp(17));
         delete.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setMessage("确定删除" + displayName(c) + "吗？可以在「我」里把小猫找回来。")
