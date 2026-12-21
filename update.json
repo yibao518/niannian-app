@@ -1,1 +1,1 @@
-{"versionCode": 12, "versionName": "2.1", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v2.1：通讯录改成微信式（新的朋友/群聊/标签+字母索引，不显示聊天记录，点联系人进主页）；首页加号深色菜单（发起群聊/添加朋友可新建角色/扫一扫/收付款）；朋友圈下拉刷新、滑动出现顶部栏、图片点开大图、可发链接；聊天表情面板大扩充，可导入自己的表情图；从联系人主页进朋友圈只看它自己发的。"}
+{"versionCode": 13, "versionName": "2.2", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v2.2：发起群聊改成微信式选择页（勾选小猫、完成建群）；添加朋友改成完整页面；朋友圈图片点开全屏大图修复。"}
