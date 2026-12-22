@@ -2213,6 +2213,8 @@ public class MainActivity extends Activity {
 
     // 每个联系人自由选择走哪条：chatgpt（Plus套餐）/ apikey / local；没单独选的跟随全部默认
     private String providerFor(Contact c) {
+        if (c == null) return prefs.getString("provider",
+                chatGpt().connected() ? "chatgpt" : "apikey");
         String own = prefs.getString("provider_" + c.id, "");
         if (!own.isEmpty()) return own;
         return prefs.getString("provider", chatGpt().connected() ? "chatgpt" : "apikey");
@@ -2222,6 +2224,7 @@ public class MainActivity extends Activity {
         String provider = providerFor(c);
         if ("chatgpt".equals(provider)) return chatGpt().connected();
         if ("local".equals(provider)) return false;
+        if (c == null) return !prefs.getString("api_key", "").trim().isEmpty();
         return !apiPref(c, "api_key", "").trim().isEmpty();
     }
 
