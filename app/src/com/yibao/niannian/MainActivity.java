@@ -212,6 +212,7 @@ public class MainActivity extends Activity {
     private View emojiPanelView;
     private View emojiButtonView;
     private boolean lightboxFromMoments = false;
+    private volatile boolean memorySummaryRunning = false;
 
     private static class Contact {
         String id, name, last, time, persona;
@@ -258,6 +259,7 @@ public class MainActivity extends Activity {
         loadCustomContacts();
         migrateApiVendors();
         showList();
+        maybeWeeklyMemorySummary();
     }
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -448,7 +450,7 @@ public class MainActivity extends Activity {
 
     private boolean appForeground = true;
 
-    @Override protected void onResume() { super.onResume(); appForeground = true; }
+    @Override protected void onResume() { super.onResume(); appForeground = true; maybeWeeklyMemorySummary(); }
     @Override protected void onPause() { super.onPause(); appForeground = false; }
 
     private void notifyMessage(Contact c, String text) {
@@ -5062,7 +5064,8 @@ public class MainActivity extends Activity {
         if ("chatgpt".equals(providerFor(c))) {
             if (!chatGpt().connected())
                 throw new Exception("ChatGPT 还没连接，去「我 → API 设置」登录");
-            return chatGpt().chat(prefs.getString("siwc_model_" + c.id, chatGpt().model()), persona, history);
+            return chatGpt().chat(c == null ? chatGpt().model()
+                    : prefs.getString("siwc_model_" + c.id, chatGpt().model()), persona, history);
         }
         return ApiClient.chat(
                 apiPref(c, "base_url", "https://api.openai.com/v1"),
@@ -5655,6 +5658,24 @@ public class MainActivity extends Activity {
         addToggle(study, "作业节点提醒", "lab_study_homework");
         box.addView(study);
 
+        String lastSummary = prefs.getString("last_memory_summary_date", "");
+        String lastResult = prefs.getString("last_memory_summary_result", "");
+        LinearLayout memCard = labCard("长期记忆精简",
+                "每周日自动把所有小猫的长期记忆总结一遍：删重复和繁杂的，保留重要事实。"
+                + "精简前原文会备份在本机，太短的记忆不动。\n上次精简："
+                + (lastSummary.isEmpty() ? "还没精简过" : lastSummary
+                        + (lastResult.isEmpty() ? "" : "（" + lastResult + "）")));
+        Button memBtn = bigButton(memorySummaryRunning ? "正在精简……" : "立即精简长期记忆",
+                GREEN, Color.WHITE);
+        memBtn.setEnabled(!memorySummaryRunning);
+        memBtn.setOnClickListener(v -> {
+            toast("开始精简啦，后台慢慢整理，不耽误聊天");
+            runMemorySummary(true);
+            showLab();
+        });
+        memCard.addView(memBtn);
+        box.addView(memCard);
+
         LinearLayout data = labCard("数据导入 / 导出",
                 "导出聊天记录、人设和长期记忆（不含 API Key，Key 永远只留在这台手机里）。导出内容复制到剪贴板，可粘贴保存；导入时先把导出文本复制好，再点导入。");
         Button exportBtn = bigButton("导出数据（复制到剪贴板）", GREEN, Color.WHITE);
@@ -5678,7 +5699,8 @@ public class MainActivity extends Activity {
             JSONObject data = new JSONObject();
             for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
                 String k = e.getKey();
-                if (k.startsWith("api_key") || k.startsWith("siwc_") || k.equals("relay_token")) continue; // Key/令牌永不导出
+                if (k.startsWith("api_key") || k.startsWith("siwc_") || k.equals("relay_token")
+                        || k.startsWith("memory_note_backup")) continue; // Key/令牌/记忆备份永不导出
                 data.put(k, e.getValue());
             }
             out.put("data", data);
@@ -5709,7 +5731,8 @@ public class MainActivity extends Activity {
                         java.util.Iterator<String> keys = data.keys();
                         while (keys.hasNext()) {
                             String k = keys.next();
-                            if (k.startsWith("api_key") || k.startsWith("siwc_") || k.equals("relay_token")) continue;
+                            if (k.startsWith("api_key") || k.startsWith("siwc_") || k.equals("relay_token")
+                                    || k.startsWith("memory_note_backup")) continue;
                             Object val = data.opt(k);
                             if (val instanceof String) ed.putString(k, (String) val);
                             else if (val instanceof Boolean) ed.putBoolean(k, (Boolean) val);
@@ -5815,6 +5838,118 @@ public class MainActivity extends Activity {
         String reply = chatAny(c, persona, visionHistory(history));
         maybeAutoMemory(c, history);
         return reply;
+    }
+
+
+    // ---------- 每周日精简长期记忆：删重复繁杂，保留重要事实 ----------
+    private String currentWeekKey() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setFirstDayOfWeek(java.util.Calendar.MONDAY);
+        cal.setMinimalDaysInFirstWeek(4);
+        return cal.get(java.util.Calendar.YEAR) + "-W"
+                + cal.get(java.util.Calendar.WEEK_OF_YEAR);
+    }
+
+    private void maybeWeeklyMemorySummary() {
+        if (prefs == null || memorySummaryRunning) return;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        if (cal.get(java.util.Calendar.DAY_OF_WEEK) != java.util.Calendar.SUNDAY) return;
+        if (currentWeekKey().equals(prefs.getString("last_memory_summary_week", ""))) return;
+        runMemorySummary(false);
+    }
+
+    private Contact contactById(String id) {
+        for (Contact c : contacts) if (c.id.equals(id)) return c;
+        return null;
+    }
+
+    // manual=true 为实验室按钮手动触发；false 为周日自动
+    private void runMemorySummary(final boolean manual) {
+        if (memorySummaryRunning) return;
+        memorySummaryRunning = true;
+        new Thread(() -> {
+            int done = 0, skipped = 0, failed = 0;
+            try {
+                // 收集全部长期记忆条目：全部默认 + 每联系人（含自定义）
+                java.util.List<String> keys = new java.util.ArrayList<>();
+                for (String k : prefs.getAll().keySet()) {
+                    if (k.equals("memory_note")
+                            || (k.startsWith("memory_note_")
+                                    && !k.startsWith("memory_note_backup")))
+                        keys.add(k);
+                }
+                java.util.Collections.sort(keys);
+                for (String key : keys) {
+                    String original = prefs.getString(key, "");
+                    String trimmed = original.trim();
+                    if (trimmed.length() < 200) { skipped++; continue; }
+                    String suffix = key.substring("memory_note".length());
+                    Contact c = suffix.isEmpty() ? null
+                            : contactById(suffix.substring(1));
+                    // 本地小猫 / 没接模型：跳过保留原文
+                    if (!hasApi(c)) { skipped++; continue; }
+                    try {
+                        JSONArray h = new JSONArray();
+                        JSONObject ask = new JSONObject();
+                        ask.put("role", "user");
+                        ask.put("content",
+                                "下面是一份关于怡宝的长期记忆。请把它精简整理一遍："
+                                + "删去重复、过时、繁杂啰嗦的表述，合并同类内容；"
+                                + "保留全部重要事实，包括喜好、雷区、关系、重要日期、习惯和约定；"
+                                + "人名、数字、日期一个都不要丢，不要编造原文没有的信息；"
+                                + "条理化分行，每条一行，简短具体。"
+                                + "只输出精简后的记忆正文，不要解释，不要加标题，不要用代码块包裹。\n\n"
+                                + "长期记忆原文：\n" + trimmed);
+                        h.put(ask);
+                        String out = chatAny(c,
+                                "你负责整理长期记忆，只输出精简后的记忆正文。", h).trim();
+                        if (out.startsWith("```")) {
+                            out = out.replaceFirst("^```[a-zA-Z]*\\n?", "")
+                                     .replaceFirst("\\n?```$", "").trim();
+                        }
+                        // 安全校验：非空、不长于原文、不少于原文 20%（防模型抽风丢光）
+                        if (out.isEmpty() || out.length() > trimmed.length()
+                                || out.length() < trimmed.length() * 0.2) {
+                            failed++; continue;
+                        }
+                        // 精简期间记忆被改过（她手动编辑/边聊边记追加）：不覆盖新内容
+                        if (!original.equals(prefs.getString(key, ""))) {
+                            skipped++; continue;
+                        }
+                        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+                                .format(new Date());
+                        prefs.edit()
+                                .putString("memory_note_backup" + suffix, original)
+                                .putString("memory_note_backup_date" + suffix, today)
+                                .putString(key, out)
+                                .apply();
+                        done++;
+                    } catch (Exception e) {
+                        failed++; // 失败保留原文，下周再试
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                String when = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
+                        .format(new Date());
+                String result = "精简了 " + done + " 条"
+                        + (skipped > 0 ? "，跳过 " + skipped + " 条" : "")
+                        + (failed > 0 ? "，失败 " + failed + " 条" : "");
+                SharedPreferences.Editor ed = prefs.edit()
+                        .putString("last_memory_summary_date", when)
+                        .putString("last_memory_summary_result", result);
+                if (!manual) ed.putString("last_memory_summary_week", currentWeekKey());
+                ed.apply();
+                memorySummaryRunning = false;
+                if (manual) {
+                    final String msg = "长期记忆精简完啦：" + result;
+                    runOnUiThread(() -> {
+                        toast(msg);
+                        if ("lab".equals(screen)) showLab();
+                    });
+                }
+            }
+        }).start();
     }
 
     // 边聊边记：每 8 轮在后台提炼新事实，追加进这只小猫的长期记忆
