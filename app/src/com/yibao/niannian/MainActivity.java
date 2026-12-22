@@ -1774,6 +1774,21 @@ public class MainActivity extends Activity {
 
     private ChatGptAuth chatGpt() { return new ChatGptAuth(this, prefs); }
 
+    private void saveApiFields(String suffix, EditText base, EditText key, EditText model,
+                               EditText extra, EditText memory) {
+        SharedPreferences.Editor ed = prefs.edit();
+        String[][] pairs = {{"base_url", base.getText().toString().trim()},
+                {"api_key", key.getText().toString().trim()},
+                {"model", model.getText().toString().trim()},
+                {"extra_prompt", extra.getText().toString().trim()},
+                {"memory_note", memory.getText().toString().trim()}};
+        for (String[] pair : pairs) {
+            if (pair[1].isEmpty() && !suffix.isEmpty()) ed.remove(pair[0] + suffix);
+            else ed.putString(pair[0] + suffix, pair[1]);
+        }
+        ed.apply();
+    }
+
     // 每个联系人自由选择走哪条：chatgpt（Plus套餐）/ apikey / local；没单独选的跟随全部默认
     private String providerFor(Contact c) {
         String own = prefs.getString("provider_" + c.id, "");
@@ -1792,7 +1807,7 @@ public class MainActivity extends Activity {
         if ("chatgpt".equals(providerFor(c))) {
             if (!chatGpt().connected())
                 throw new Exception("ChatGPT 还没连接，去「我 → API 设置」登录");
-            return chatGpt().chat(chatGpt().model(), persona, history);
+            return chatGpt().chat(prefs.getString("siwc_model_" + c.id, chatGpt().model()), persona, history);
         }
         return ApiClient.chat(
                 apiPref(c, "base_url", "https://api.openai.com/v1"),
@@ -1984,7 +1999,8 @@ public class MainActivity extends Activity {
                         runOnUiThread(() -> new AlertDialog.Builder(this)
                                 .setTitle("选择模型")
                                 .setItems(names, (d, which) -> {
-                                    prefs.edit().putString("siwc_model", models.get(which)[0]).apply();
+                                    prefs.edit().putString(target == null ? "siwc_model"
+                                            : "siwc_model_" + target.id, models.get(which)[0]).apply();
                                     showSettingsFor(target);
                                 }).show());
                     } catch (Exception e) {
@@ -2006,14 +2022,20 @@ public class MainActivity extends Activity {
         box.addView(apiKeyTitle);
 
 
-        EditText base = field("base", apiPref(target, "base_url", "https://api.openai.com/v1"),
-                "https://api.openai.com/v1", false, false);
-        EditText key = field("key", apiPref(target, "api_key", ""), "sk-…", true, false);
-        EditText model = field("model", apiPref(target, "model", "gpt-4o-mini"),
-                "gpt-4o-mini", false, false);
-        EditText extra = field("extra", apiPref(target, "extra_prompt", ""),
+        // 每个联系人分开管理：单独页只显示它自己的设置，留空=跟随全部默认
+        java.util.function.Function<String, String> own = f ->
+                prefs.getString(f + suffix, target == null
+                        ? ("base_url".equals(f) ? "https://api.openai.com/v1"
+                        : "model".equals(f) ? "gpt-4o-mini" : "") : "");
+        EditText base = field("base", own.apply("base_url"),
+                target == null ? "https://api.openai.com/v1" : "留空跟随全部默认", false, false);
+        EditText key = field("key", own.apply("api_key"),
+                target == null ? "sk-…" : "留空跟随全部默认", true, false);
+        EditText model = field("model", own.apply("model"),
+                target == null ? "gpt-4o-mini" : "留空跟随全部默认", false, false);
+        EditText extra = field("extra", own.apply("extra_prompt"),
                 "比如：回复更短一点，多用颜文字", false, true);
-        EditText memory = field("memory", apiPref(target, "memory_note", ""),
+        EditText memory = field("memory", own.apply("memory_note"),
                 "比如：她生日12月29号，喜欢罗小黑，备考雅思", false, true);
 
         HorizontalScrollView chipScroll = new HorizontalScrollView(this);
@@ -2037,14 +2059,7 @@ public class MainActivity extends Activity {
             chipP.rightMargin = dp(8);
             chip.setLayoutParams(chipP);
             chip.setOnClickListener(v -> {
-                prefs.edit()
-                        .putString("base_url" + suffix, base.getText().toString().trim())
-                        .putString("api_key" + suffix, key.getText().toString().trim())
-                        .putString("model" + suffix, model.getText().toString().trim())
-                        .putString("extra_prompt" + suffix, extra.getText().toString().trim())
-                    .putString("memory_note" + suffix, memory.getText().toString().trim())
-                        .putString("memory_note" + suffix, memory.getText().toString().trim())
-                        .apply();
+                saveApiFields(suffix, base, key, model, extra, memory);
                 showSettingsFor(ct);
             });
             chips.addView(chip);
@@ -2127,13 +2142,7 @@ public class MainActivity extends Activity {
 
         Button save = bigButton("保存", GREEN, Color.WHITE);
         save.setOnClickListener(v -> {
-            prefs.edit()
-                    .putString("base_url" + suffix, base.getText().toString().trim())
-                    .putString("api_key" + suffix, key.getText().toString().trim())
-                    .putString("model" + suffix, model.getText().toString().trim())
-                    .putString("extra_prompt" + suffix, extra.getText().toString().trim())
-                    .putString("memory_note" + suffix, memory.getText().toString().trim())
-                    .apply();
+            saveApiFields(suffix, base, key, model, extra, memory);
             status.setText(key.getText().toString().trim().isEmpty()
                     ? "已保存。没填 Key，先用本地小猫陪你聊。"
                     : "已保存，去和" + (target == null ? "小猫" : displayName(target)) + "说句话试试吧。");
