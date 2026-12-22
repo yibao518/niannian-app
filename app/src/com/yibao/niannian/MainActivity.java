@@ -1946,7 +1946,8 @@ public class MainActivity extends Activity {
                 "把 DSH 里那个角色搬过来：人设、历史记忆、塔罗机制、主动消息。迁移时逐项确认，不会直接覆盖现在的小猫。");
         addToggle(dsh, "迁移人设", "lab_dsh_persona");
         addToggle(dsh, "迁移历史记忆", "lab_dsh_memory");
-        addToggle(dsh, "塔罗机制", "lab_dsh_tarot");
+        if (!prefs.contains("lab_dsh_tarot")) prefs.edit().putBoolean("lab_dsh_tarot", true).apply();
+        addToggle(dsh, "塔罗机制（回复前真抽牌定语气，不提牌名）", "lab_dsh_tarot");
         addToggle(dsh, "主动消息", "lab_dsh_proactive");
         Button dshBtn = bigButton("开始迁移（预留）", Color.WHITE, TEXT);
         dshBtn.setOnClickListener(v -> toast("迁移口子留好啦，等你把 DSH 的资料发我再接"));
@@ -2049,11 +2050,47 @@ public class MainActivity extends Activity {
         if (!extra.isEmpty()) persona += "\n" + extra;
         String memory = apiPref(c, "memory_note", "").trim();
         if (!memory.isEmpty()) persona += "\n你对怡宝的长期记忆（自然用上，不要汇报你在记）：" + memory;
+        if (prefs.getBoolean("lab_dsh_tarot", true)) {
+            persona += "\n" + tarotDraw(history);
+        }
         return ApiClient.chat(
                 apiPref(c, "base_url", "https://api.openai.com/v1"),
                 apiPref(c, "api_key", "").trim(),
                 apiPref(c, "model", "gpt-4o-mini"),
                 persona, history);
+    }
+
+    private String tarotDraw(JSONArray history) {
+        String[] major = {"愚者", "魔术师", "女祭司", "女皇", "皇帝", "教皇", "恋人", "战车",
+                "力量", "隐者", "命运之轮", "正义", "倒吊人", "死神", "节制", "恶魔",
+                "高塔", "星星", "月亮", "太阳", "审判", "世界"};
+        String[] suits = {"权杖", "圣杯", "宝剑", "星币"};
+        String[] ranks = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
+                "侍从", "骑士", "王后", "国王"};
+        java.util.List<String> deck = new java.util.ArrayList<>();
+        for (String m : major) deck.add(m);
+        for (String s : suits) for (String r : ranks) deck.add(s + r);
+        String lastUser = "";
+        try {
+            for (int i = history.length() - 1; i >= 0; i--) {
+                JSONObject o = history.getJSONObject(i);
+                if ("user".equals(o.optString("role"))) { lastUser = o.optString("content"); break; }
+            }
+        } catch (Exception ignored) {}
+        boolean question = lastUser.contains("?") || lastUser.contains("？")
+                || lastUser.contains("怎么办") || lastUser.contains("纠结")
+                || lastUser.contains("选哪个") || lastUser.contains("要不要");
+        int count = question ? 3 : 1;
+        java.util.Collections.shuffle(deck, new java.util.Random());
+        StringBuilder sb = new StringBuilder("（后台已为你抽好牌，只当潜意识背景定语气和态度：");
+        String[] pos = {"现状", "阻碍", "指引"};
+        for (int i = 0; i < count; i++) {
+            if (i > 0) sb.append("，");
+            if (count == 3) sb.append(pos[i]).append("=");
+            sb.append(deck.get(i)).append(new java.util.Random().nextBoolean() ? "正位" : "逆位");
+        }
+        sb.append("。绝不能提牌名、不能说抽牌感应、不能做动作，把牌意化进语气里。）");
+        return sb.toString();
     }
 
     private int currentVersionCode() {

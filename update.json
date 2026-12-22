@@ -1,1 +1,1 @@
-{"versionCode": 19, "versionName": "2.8", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v2.8：修复 API 设置里长期记忆填完保存不下来的问题，保存按钮现在会一起保存长期记忆。"}
+{"versionCode": 20, "versionName": "2.9", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v2.9：塔罗机制真抽牌，回复前随机抽牌定语气（日常1张、提问纠结3张现状阻碍指引），不提牌名；开关在 我→实验室，默认开。"}
