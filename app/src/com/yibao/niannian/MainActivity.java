@@ -5314,8 +5314,10 @@ public class MainActivity extends Activity {
         test.setOnClickListener(v -> {
             String b = base.getText().toString().trim();
             String k = key.getText().toString().trim();
-            if (k.isEmpty()) { status.setText("先填 Key 再测试哦。"); return; }
+            if (k.isEmpty()) { status.setText("先填 Key 再测试哦。"); toast("先填 Key 再测试哦"); return; }
             status.setText("正在敲门……");
+            test.setText("正在测试…");
+            test.setEnabled(false);
             new Thread(() -> {
                 String result;
                 try {
@@ -5327,7 +5329,17 @@ public class MainActivity extends Activity {
                     result = "没连上：" + shortError(e);
                 }
                 String r = result;
-                runOnUiThread(() -> status.setText(r));
+                runOnUiThread(() -> {
+                    status.setText(r);
+                    test.setText("测试连接");
+                    test.setEnabled(true);
+                    toast(r);
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle(r.startsWith("通啦") ? "连接成功" : "连接没成功")
+                            .setMessage(r)
+                            .setPositiveButton("知道啦", null)
+                            .show();
+                });
             }).start();
         });
         box.addView(test);
