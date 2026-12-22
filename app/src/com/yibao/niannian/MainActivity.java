@@ -801,6 +801,32 @@ public class MainActivity extends Activity {
     private TextView tdTv(String s, float size, int color, boolean display) {
         TextView t = tv(s, size, color, false);
         if (display) t.setTypeface(tdTypeface());
+        t.setIncludeFontPadding(false);
+        return t;
+    }
+
+    // 空间 CSS 行高（px≈dp）：text-xs 12/16、text-sm 14/20、text-lg 18/28 等，
+    // Android 默认行高+fontPadding 明显更松，逐处按空间 leading 钉住。
+    private TextView tdLine(TextView t, float leadingDp) {
+        t.setIncludeFontPadding(false);
+        if (android.os.Build.VERSION.SDK_INT >= 28) t.setLineHeight(dp(leadingDp));
+        else t.setLineSpacing(dp(leadingDp) - t.getTextSize() * 1.2f, 1f);
+        return t;
+    }
+
+    private TextView tdText(String s, float size, int color, boolean bold, float leading) {
+        return tdLine(tv(s, size, color, bold), leading);
+    }
+
+    // 空间徽章：rounded-full px-2.5 py-0.5 text-xs font-medium（12/16）
+    private TextView tdBadge(String label, int bg, int fg) {
+        TextView t = tdText(label, 12, fg, false, 16);
+        t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER);
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(999)); g.setColor(bg);
+        t.setBackground(g);
+        t.setPadding(dp(10), dp(2), dp(10), dp(2));
         return t;
     }
 
@@ -837,7 +863,34 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout tdCard(float radius, int shadowDp) {
-        LinearLayout card = new LinearLayout(this);
+        return tdCardStar(radius, shadowDp, 0, 0, 0, 0, 0);
+    }
+
+    // sticker 卡 + 半调星装饰（画在卡底之上、内容之下，同空间 absolute 星 + relative 内容）
+    private LinearLayout tdCardStar(float radius, int shadowDp, final int starSize,
+                                    final int starX, final int starY,
+                                    final float starRot, final int starAlpha) {
+        LinearLayout card = new LinearLayout(this) {
+            @Override protected void dispatchDraw(Canvas c) {
+                if (starSize > 0) {
+                    try {
+                        android.graphics.Bitmap bmp = android.graphics.BitmapFactory
+                                .decodeResource(getResources(), R.drawable.td_halftone_star);
+                        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                        paint.setAlpha(starAlpha);
+                        float sx = starX <= -10000 ? dp(starX + 10000)
+                                : starX < 0 ? getWidth() - dp(shadowDp) + dp(starX) : dp(starX);
+                        c.save();
+                        c.rotate(starRot, sx + dp(starSize / 2f), dp(starY + starSize / 2f));
+                        c.clipRect(0, 0, getWidth() - dp(shadowDp), getHeight() - dp(shadowDp));
+                        c.drawBitmap(bmp, null, new android.graphics.RectF(
+                                sx, dp(starY), sx + dp(starSize), dp(starY + starSize)), paint);
+                        c.restore();
+                    } catch (Exception ignored) {}
+                }
+                super.dispatchDraw(c);
+            }
+        };
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(tdStickerBg(radius, shadowDp));
         int pad = dp(16) + dp(shadowDp);
@@ -858,7 +911,7 @@ public class MainActivity extends Activity {
     }
 
     private TextView tdChip(String label, boolean active, View.OnClickListener click) {
-        TextView t = tv(label, 14, active ? Color.WHITE : TD_DIM, true);
+        TextView t = tdText(label, 14, active ? Color.WHITE : TD_DIM, false, 20);
         t.setSingleLine(true);
         t.setGravity(Gravity.CENTER);
         GradientDrawable g = new GradientDrawable();
@@ -876,13 +929,13 @@ public class MainActivity extends Activity {
     }
 
     private TextView tdPill(String label, int bg, int fg) {
-        TextView t = tv(label, 11, fg, true);
+        TextView t = tdText(label, 11, fg, false, 15);
         t.setSingleLine(true);
         t.setGravity(Gravity.CENTER);
         GradientDrawable g = new GradientDrawable();
         g.setCornerRadius(dp(999)); g.setColor(bg);
         t.setBackground(g);
-        t.setPadding(dp(10), dp(3), dp(10), dp(3));
+        t.setPadding(dp(8), dp(2), dp(8), dp(2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);
@@ -895,6 +948,8 @@ public class MainActivity extends Activity {
         e.setHint(hint);
         e.setText(value == null ? "" : value);
         e.setTextSize(15);
+        e.setIncludeFontPadding(false);
+        if (android.os.Build.VERSION.SDK_INT >= 28) e.setLineHeight(dp(22));
         e.setTextColor(TD_INK);
         e.setHintTextColor(TD_DIM);
         GradientDrawable g = new GradientDrawable();
@@ -913,15 +968,66 @@ public class MainActivity extends Activity {
     }
 
     private TextView tdBlackBtn(String label, View.OnClickListener click) {
-        TextView t = tv(label, 14, Color.WHITE, true);
+        boolean paw = label.startsWith("🐾");
+        if (paw) label = label.replace("🐾", "").trim();
+        TextView t = tdText(label, 14, Color.WHITE, false, 20);
         t.setGravity(Gravity.CENTER);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(TD_INK); g.setCornerRadius(dp(999));
-        g.setStroke(dp(2), TD_INK);
-        t.setBackground(g);
-        t.setPadding(dp(20), dp(9), dp(20), dp(9));
+        GradientDrawable main = new GradientDrawable();
+        main.setColor(TD_INK); main.setCornerRadius(dp(999));
+        main.setStroke(dp(2), TD_INK);
+        GradientDrawable shadow = new GradientDrawable();
+        shadow.setColor(TD_INK); shadow.setCornerRadius(dp(999));
+        android.graphics.drawable.LayerDrawable layers =
+                new android.graphics.drawable.LayerDrawable(new Drawable[]{shadow, main});
+        layers.setLayerInset(0, dp(3), dp(3), 0, 0);
+        layers.setLayerInset(1, 0, 0, dp(3), dp(3));
+        t.setBackground(layers);
+        t.setPadding(dp(18), dp(7), dp(18) + dp(3), dp(7) + dp(3));
+        if (paw) {
+            try {
+                android.graphics.drawable.Drawable d = getResources()
+                        .getDrawable(R.drawable.td_paw_solid, null).mutate();
+                d.setColorFilter(Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN);
+                d.setBounds(0, 0, dp(15), dp(15));
+                t.setCompoundDrawables(d, null, null, null);
+                t.setCompoundDrawablePadding(dp(6));
+            } catch (Exception ignored) {}
+        }
         t.setOnClickListener(click);
         return t;
+    }
+
+    private TextView tdWhiteBtn(String label, View.OnClickListener click) {
+        TextView t = tdText(label, 14, TD_INK, false, 20);
+        t.setGravity(Gravity.CENTER);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.WHITE); g.setCornerRadius(dp(999)); g.setStroke(dp(2), TD_INK);
+        t.setBackground(g);
+        t.setPadding(dp(14), dp(6), dp(14), dp(6));
+        t.setOnClickListener(click);
+        return t;
+    }
+
+    // 空间次级输入：rounded-2xl border-2 border-soft px-3 py-2 text-sm
+    private void tdSoftInput(EditText e) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.WHITE); g.setCornerRadius(dp(16)); g.setStroke(dp(2), TD_SOFT);
+        e.setBackground(g);
+        e.setTextSize(14);
+        e.setPadding(dp(12), dp(8), dp(12), dp(8));
+        if (android.os.Build.VERSION.SDK_INT >= 28) e.setLineHeight(dp(20));
+    }
+
+    // 空间编辑态输入：rounded-xl px-3 py-2 text-sm，标题 border-ink、备注 border-soft
+    private void tdEditInput(EditText e, boolean inkBorder) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.WHITE); g.setCornerRadius(dp(12));
+        g.setStroke(dp(2), inkBorder ? TD_INK : TD_SOFT);
+        e.setBackground(g);
+        e.setTextSize(14);
+        e.setPadding(dp(12), dp(8), dp(12), dp(8));
+        if (android.os.Build.VERSION.SDK_INT >= 28) e.setLineHeight(dp(20));
+        ((LinearLayout.LayoutParams) e.getLayoutParams()).bottomMargin = dp(8); // gap-2
     }
 
     private String tdToday() {
@@ -1310,7 +1416,9 @@ public class MainActivity extends Activity {
             tdMusicLabel.setText(tdMusicOn
                     ? (tdMusicPaused ? "♪ " + TD_TRACK_NAMES[Math.max(0, tdTrack)] + " · 已暂停"
                                      : "♪ " + TD_TRACK_NAMES[Math.max(0, tdTrack)])
-                    : "♪ 点唱片有音乐");
+                    : "音乐关");
+            tdMusicLabel.setTextColor(tdMusicOn ? TD_INK : TD_DIM);
+            tdMusicLabel.setAlpha(tdMusicOn ? 1f : 0.6f);
         }
         if (tdCdAnim != null) {
             if (tdMusicOn && !tdMusicPaused) tdCdAnim.resume(); else tdCdAnim.pause();
@@ -1323,6 +1431,42 @@ public class MainActivity extends Activity {
         if (tdMusicOn) { tdMusicStop(); tdMusicStart(); }
         else tdMusicStart();
         tdMusicUi();
+    }
+
+    // flex-wrap 等价布局：子项按行排、放不下换行，行列间距同 gap
+    private class TdFlow extends ViewGroup {
+        final int gap;
+        TdFlow(int gapDp) { super(MainActivity.this); gap = dp(gapDp); }
+        @Override protected void onMeasure(int wSpec, int hSpec) {
+            int maxW = MeasureSpec.getSize(wSpec) - getPaddingLeft() - getPaddingRight();
+            int x = 0, y = 0, lineH = 0, widest = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                if (c.getVisibility() == GONE) continue;
+                measureChild(c, wSpec, hSpec);
+                int cw = c.getMeasuredWidth(), ch = c.getMeasuredHeight();
+                if (x > 0 && x + cw > maxW) { y += lineH + gap; x = 0; lineH = 0; }
+                x += cw + gap; lineH = Math.max(lineH, ch);
+                widest = Math.max(widest, Math.min(x - gap, maxW));
+            }
+            int w = MeasureSpec.getMode(wSpec) == MeasureSpec.EXACTLY
+                    ? MeasureSpec.getSize(wSpec)
+                    : widest + getPaddingLeft() + getPaddingRight();
+            setMeasuredDimension(w, y + lineH + getPaddingTop() + getPaddingBottom());
+        }
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int maxW = r - l - getPaddingLeft() - getPaddingRight();
+            int x = 0, y = 0, lineH = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                if (c.getVisibility() == GONE) continue;
+                int cw = c.getMeasuredWidth(), ch = c.getMeasuredHeight();
+                if (x > 0 && x + cw > maxW) { y += lineH + gap; x = 0; lineH = 0; }
+                c.layout(getPaddingLeft() + x, getPaddingTop() + y,
+                        getPaddingLeft() + x + cw, getPaddingTop() + y + ch);
+                x += cw + gap; lineH = Math.max(lineH, ch);
+            }
+        }
     }
 
     private LinearLayout tdRow() {
@@ -1352,11 +1496,11 @@ public class MainActivity extends Activity {
                     c.drawCircle(x, getHeight() / 2f, dp(1.6f), p);
             }
         };
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(80), dp(16));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(80), dp(20));
         lp.gravity = (right ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL;
-        lp.leftMargin = dp(44); lp.rightMargin = dp(44);
+        lp.leftMargin = dp(40); lp.rightMargin = dp(40);
         tape.setLayoutParams(lp);
-        tape.setRotation(right ? 1.5f : -1.5f);
+        tape.setRotation(right ? 2f : -2f);
         tape.setAlpha(0.92f);
         wrap.addView(tape);
         return wrap;
@@ -1375,29 +1519,49 @@ public class MainActivity extends Activity {
             }
         }
         int pct = total == 0 ? 0 : Math.round(done * 100f / total);
-        LinearLayout card = tdCard(20, 5);
+        LinearLayout card = tdCardStar(20, 5, 52, -10028, -28, 12, 115);
+        // 空间头卡 mt-0、其下筛选 mt-4：头卡下边距 16（tdCard 默认 14）
+        LinearLayout.LayoutParams cardLp = (LinearLayout.LayoutParams) card.getLayoutParams();
+        cardLp.bottomMargin = dp(16);
         LinearLayout top = tdRow();
+        top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
         left.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        left.addView(tv(tdFormatCn(today), 12, TD_DIM, false));
+        TextView dateTv = tdText(tdFormatCn(today), 12, TD_DIM, false, 16);
+        dateTv.setLetterSpacing(0.14f); // tracking-[0.14em]
+        dateTv.setSingleLine(true);
+        left.addView(dateTv);
         TextView title = tdTv("TO DO LIST", 22, TD_INK, true);
+        tdLine(title, 28); // leading-tight
+        title.setLetterSpacing(0.025f); // tracking-wide
+        title.setSingleLine(true);
+        title.setPadding(0, dp(2), 0, 0); // mt-0.5
         try { title.setTypeface(Typeface.createFromAsset(getAssets(), "fonts/jua.ttf")); }
         catch (Exception ignored) {}
         left.addView(title);
-        LinearLayout sub = tdRow();
-        TextView subTitle = tv("怡宝的待办小猫", 14, TD_INK, false);
+        TdFlow sub = new TdFlow(8); // flex flex-wrap gap-2 mt-0.5
+        sub.setPadding(0, dp(2), 0, 0);
+        TextView subTitle = tdText("怡宝的待办小猫", 14, TD_INK, false, 20);
         subTitle.setSingleLine(true);
         sub.addView(subTitle);
-        sub.addView(tdSpacer(8, 1));
-        sub.addView(tdPill("今天也加油！", TD_INK, Color.WHITE));
+        sub.addView(tdBadge("今天也加油！", TD_INK, Color.WHITE));
         left.addView(sub);
         top.addView(left);
+        top.addView(tdSpacer(12, 1)); // gap-3
         FrameLayout twinWrap = new FrameLayout(this);
-        twinWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(96), dp(52)));
-        ImageView twin = tdImg(R.drawable.td_twin_cats, 96, 42);
-        twin.setLayoutParams(new FrameLayout.LayoutParams(dp(96), dp(42), Gravity.CENTER));
+        twinWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(112), dp(47)));
+        ImageView twin = tdImg(R.drawable.td_twin_cats, 112, 47);
+        twin.setLayoutParams(new FrameLayout.LayoutParams(dp(112), dp(47), Gravity.CENTER));
         twinWrap.addView(twin);
+        if (tdPoke >= 0) {
+            ImageView heart = tdImg(R.drawable.td_heart_solid, 20, 20);
+            FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
+                    dp(20), dp(20), Gravity.TOP | Gravity.RIGHT);
+            hlp.topMargin = -dp(4); hlp.rightMargin = dp(12);
+            heart.setLayoutParams(hlp);
+            twinWrap.addView(heart);
+        }
         android.animation.ObjectAnimator bob = android.animation.ObjectAnimator
                 .ofFloat(twin, "translationY", 0, -dp(4), 0);
         bob.setDuration(2800);
@@ -1405,9 +1569,12 @@ public class MainActivity extends Activity {
         bob.start();
         twinWrap.setOnClickListener(v -> { tdPoke++; showTodo(); });
         top.addView(twinWrap);
-        // CD：点按暂停/播放，左右滑换歌
-        tdCdView = tdImg(R.drawable.td_cd, 52, 52);
-        tdCdView.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(52)));
+        top.addView(tdSpacer(12, 1)); // gap-3
+        // CD：h-14 w-14=56，self-start；点按暂停/播放，左右滑换歌
+        tdCdView = tdImg(R.drawable.td_cd, 56, 56);
+        LinearLayout.LayoutParams cdLp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        cdLp.gravity = Gravity.TOP;
+        tdCdView.setLayoutParams(cdLp);
         if (tdCdAnim != null) tdCdAnim.cancel();
         tdCdAnim = android.animation.ObjectAnimator.ofFloat(tdCdView, "rotation", 0, 360);
         tdCdAnim.setDuration(16000);
@@ -1443,18 +1610,23 @@ public class MainActivity extends Activity {
         top.addView(tdCdView);
         card.addView(top);
         LinearLayout musicRow = tdRow();
-        musicRow.setPadding(0, dp(8), 0, 0);
-        tdMusicLabel = tdChip("", true, v -> {
-            if (tdMusicOn) tdMusicStop(); else tdMusicStart();
-        });
-        // chip 样式改白底
+        musicRow.setPadding(0, dp(8), 0, 0); // mt-2
+        tdMusicLabel = tdText("", 12, TD_INK, false, 16);
         GradientDrawable mg = new GradientDrawable();
         mg.setColor(Color.WHITE); mg.setCornerRadius(dp(999)); mg.setStroke(dp(2), TD_INK);
         tdMusicLabel.setBackground(mg);
-        tdMusicLabel.setTextColor(TD_INK);
-        tdMusicLabel.setTextSize(12);
         tdMusicLabel.setGravity(Gravity.CENTER);
-        tdMusicLabel.setPadding(dp(14), dp(6), dp(14), dp(6));
+        tdMusicLabel.setPadding(dp(10), dp(2), dp(10), dp(2)); // px-2.5 py-0.5
+        try {
+            android.graphics.drawable.Drawable nd = getResources()
+                    .getDrawable(R.drawable.td_note_solid, null).mutate();
+            nd.setBounds(0, 0, dp(7), dp(14)); // h-3.5 w-auto
+            tdMusicLabel.setCompoundDrawables(nd, null, null, null);
+            tdMusicLabel.setCompoundDrawablePadding(dp(4)); // gap-1
+        } catch (Exception ignored) {}
+        tdMusicLabel.setOnClickListener(v -> {
+            if (tdMusicOn) tdMusicStop(); else tdMusicStart();
+        });
         musicRow.addView(tdMusicLabel);
         card.addView(musicRow);
         tdMusicUi();
@@ -1482,28 +1654,39 @@ public class MainActivity extends Activity {
         bar.addView(fill);
         barRow.addView(bar);
         barRow.addView(tdSpacer(8, 1));
-        barRow.addView(tdTv(pct + "%", 14, TD_INK, true));
+        barRow.addView(tdLine(tdTv(pct + "%", 14, TD_INK, true), 20));
         progLeft.addView(barRow);
         LinearLayout pawRow = tdRow();
-        pawRow.setPadding(0, dp(4), 0, 0);
+        pawRow.setGravity(Gravity.TOP);
+        pawRow.setPadding(0, dp(4), 0, 0); // mt-1
         for (int i = 0; i < 5; i++) {
             ImageView paw = tdImg(R.drawable.td_paw_solid, 12, 12);
             paw.setAlpha(total > 0 && pct >= (i + 1) * 20 ? 1f : 0.4f);
             pawRow.addView(paw);
-            pawRow.addView(tdSpacer(2, 1));
+            pawRow.addView(tdSpacer(4, 1)); // gap-1
         }
         String speech = tdPoke >= 0 ? TD_POKE[tdPoke % TD_POKE.length]
                 : overdue > 0 ? "有 " + overdue + " 件逾期啦，不慌，先勾最要紧的一件"
                 : todayLeft > 0 ? "今天还有 " + todayLeft + " 件，小猫陪你一件一件勾"
                 : total > 0 && done == total ? "全部勾完啦，摸摸小猫休息一下"
                 : "今天没有待办，写一件小事吧";
-        pawRow.addView(tv("已勾掉 " + done + " / " + total + " 件"
-                + (overdue > 0 ? " · 逾期 " + overdue + " 件" : ""), 12, TD_DIM, false));
+        // 空间：爪印+已勾掉+speech 同一行 flex-wrap，speech 墨色 font-medium
+        String countTxt = "已勾掉 " + done + " / " + total + " 件"
+                + (overdue > 0 ? " · 逾期 " + overdue + " 件" : "");
+        TextView countSpeech = tdText("", 12, TD_DIM, false, 16);
+        android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder();
+        ssb.append(countTxt);
+        int spStart = ssb.length() + 1;
+        ssb.append(" ").append(speech);
+        ssb.setSpan(new android.text.style.ForegroundColorSpan(TD_INK),
+                spStart, ssb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        countSpeech.setText(ssb);
+        countSpeech.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        pawRow.addView(countSpeech);
         progLeft.addView(pawRow);
-        TextView speechTv = tv(speech, 12, TD_INK, true);
-        speechTv.setPadding(0, dp(2), 0, 0);
-        progLeft.addView(speechTv);
         prog.addView(progLeft);
+        prog.addView(tdSpacer(12, 1)); // gap-3
         ImageView cassette = tdImg(R.drawable.td_cassette, 52, 41);
         cassette.setRotation(-6);
         prog.addView(cassette);
@@ -1559,26 +1742,51 @@ public class MainActivity extends Activity {
         slp.topMargin = dp(10);
         strip.setLayoutParams(slp);
         LinearLayout head = tdRow();
-        head.addView(tdPill("上课", TD_INK, Color.WHITE));
+        head.addView(tdBadge("上课", TD_INK, Color.WHITE));
+        head.addView(tdSpacer(8, 1)); // gap-2
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        texts.addView(tv(headline, 14, TD_INK, true));
-        if (!subline.isEmpty()) texts.addView(tv(subline, 12, TD_DIM, false));
+        TextView hl = tdText(headline, 14, TD_INK, false, 20);
+        hl.setSingleLine(true);
+        hl.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(hl);
+        if (!subline.isEmpty()) {
+            TextView sl = tdText(subline, 12, TD_DIM, false, 16);
+            sl.setSingleLine(true);
+            sl.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            texts.addView(sl);
+        }
         head.addView(texts);
-        head.addView(tv(tdClassOpen ? "▾" : "▸", 12, TD_DIM, false));
+        head.addView(tdSpacer(8, 1));
+        head.addView(tdText(tdClassOpen ? "▾" : "▸", 12, TD_DIM, false, 16));
         head.setOnClickListener(v -> { tdClassOpen = !tdClassOpen; showTodo(); });
         strip.addView(head);
         if (tdClassOpen) {
+            View cut = new View(this) {
+                @Override protected void onDraw(Canvas c) {
+                    Paint paint = new Paint();
+                    paint.setColor(TD_SOFT); paint.setStrokeWidth(dp(1));
+                    paint.setPathEffect(new android.graphics.DashPathEffect(
+                            new float[]{dp(4), dp(3)}, 0));
+                    c.drawLine(0, dp(1), getWidth(), dp(1), paint);
+                }
+            };
+            LinearLayout.LayoutParams cutLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(2));
+            cutLp.topMargin = dp(8); cutLp.bottomMargin = dp(8);
+            cut.setLayoutParams(cutLp);
+            strip.addView(cut);
             String[] wd = {"日","一","二","三","四","五","六"};
             for (int day = 1; day <= 5; day++) {
                 LinearLayout r = tdRow();
-                r.setPadding(0, dp(3), 0, 0);
+                r.setPadding(0, day == 1 ? 0 : dp(4), 0, 0); // space-y-1
                 boolean isToday = todayDow == day;
-                TextView d = tv("周" + wd[day] + (isToday ? "·" : ""), 12,
-                        isToday ? TD_INK : TD_DIM, isToday);
-                d.setLayoutParams(new LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT));
+                TextView d = tdText("周" + wd[day] + (isToday ? "·" : ""), 12,
+                        isToday ? TD_INK : TD_DIM, isToday, 20);
+                d.setLayoutParams(new LinearLayout.LayoutParams(dp(32), ViewGroup.LayoutParams.WRAP_CONTENT)); // w-8
                 r.addView(d);
+                r.addView(tdSpacer(8, 1)); // gap-2
                 StringBuilder sb = new StringBuilder();
                 if (schedule[day].length == 0) sb.append("无课");
                 for (int i = 0; i < schedule[day].length; i++) {
@@ -1586,18 +1794,19 @@ public class MainActivity extends Activity {
                     sb.append(schedule[day][i][0]).append("–").append(schedule[day][i][1])
                       .append(" ").append(schedule[day][i][2]);
                 }
-                r.addView(tv(sb.toString(), 12, isToday ? TD_INK : TD_DIM, isToday));
+                r.addView(tdText(sb.toString(), 12, isToday ? TD_INK : TD_DIM, isToday, 20));
                 strip.addView(r);
             }
             LinearLayout r = tdRow();
-            r.setPadding(0, dp(3), 0, 0);
-            TextView d = tv("周末", 12, TD_DIM, false);
-            d.setLayoutParams(new LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT));
+            r.setPadding(0, dp(4), 0, 0);
+            TextView d = tdText("周末", 12, TD_DIM, false, 20);
+            d.setLayoutParams(new LinearLayout.LayoutParams(dp(32), ViewGroup.LayoutParams.WRAP_CONTENT));
             r.addView(d);
-            r.addView(tv("无课", 12, TD_DIM, false));
+            r.addView(tdSpacer(8, 1));
+            r.addView(tdText("无课", 12, TD_DIM, false, 20));
             strip.addView(r);
-            TextView note = tv("时间按你的时钟（比北京时间快 1 小时）", 11, TD_DIM, false);
-            note.setPadding(0, dp(6), 0, 0);
+            TextView note = tdText("时间按你的时钟（比北京时间快 1 小时）", 11, TD_DIM, false, 15);
+            note.setPadding(0, dp(6), 0, 0); // mt-1.5
             strip.addView(note);
         }
         return strip;
@@ -1618,12 +1827,15 @@ public class MainActivity extends Activity {
         boolean done = t.optBoolean("done");
         boolean overdue = !done && t.optString("date").compareTo(today) < 0;
         LinearLayout card = tdCard(16, 3);
-        card.setPadding(dp(12), dp(12), dp(12) + dp(3), dp(12) + dp(3));
+        card.setPadding(dp(12), dp(12), dp(12) + dp(3), dp(12) + dp(3)); // p-3
+        ((LinearLayout.LayoutParams) card.getLayoutParams()).bottomMargin = dp(10); // gap-2.5
         card.setAlpha(done ? 0.7f : 1f);
         LinearLayout row = tdRow();
         row.setGravity(Gravity.TOP);
         FrameLayout check = new FrameLayout(this);
-        check.setLayoutParams(new LinearLayout.LayoutParams(dp(28), dp(28)));
+        LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(dp(28), dp(28)); // h-7 w-7
+        checkLp.topMargin = dp(2); // mt-0.5
+        check.setLayoutParams(checkLp);
         GradientDrawable cg = new GradientDrawable();
         cg.setShape(GradientDrawable.OVAL);
         cg.setColor(done ? TD_INK : Color.WHITE);
@@ -1650,24 +1862,27 @@ public class MainActivity extends Activity {
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView title = tv(t.optString("title"), 15, done ? TD_DIM : TD_INK, true);
+        TextView title = tdText(t.optString("title"), 15, done ? TD_DIM : TD_INK, false, 24);
         if (done) title.setPaintFlags(title.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         mid.addView(title);
-        if (!t.optString("note").isEmpty())
-            mid.addView(tv(t.optString("note"), 12, TD_DIM, false));
+        if (!t.optString("note").isEmpty()) {
+            TextView note = tdText(t.optString("note"), 12, TD_DIM, false, 20);
+            note.setPadding(0, dp(2), 0, 0); // mt-0.5
+            mid.addView(note);
+        }
         LinearLayout pills = tdRow();
         pills.setPadding(0, dp(6), 0, 0);
         pills.addView(tdPill(t.optString("category"), TD_ALT, TD_INK));
         if (!t.optString("due_time").isEmpty())
             pills.addView(tdPill(t.optString("due_time") + " 前", TD_ALT, TD_INK));
         if (overdue) pills.addView(tdPill("逾期啦，先勾这件", Color.rgb(236,236,236), TD_INK));
-        if (done) pills.addView(tv("勾掉啦 ✓", 11, TD_DIM, false));
+        if (done) pills.addView(tdText("勾掉啦 ✓", 11, TD_DIM, false, 15));
         mid.addView(pills);
         row.addView(mid);
         LinearLayout side = new LinearLayout(this);
         side.setOrientation(LinearLayout.VERTICAL);
         side.setGravity(Gravity.CENTER_HORIZONTAL);
-        side.setLayoutParams(new LinearLayout.LayoutParams(dp(38), ViewGroup.LayoutParams.WRAP_CONTENT));
+        side.setLayoutParams(new LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT)); // px-2+20星
         ImageView star = tdImg(t.optBoolean("starred") ? R.drawable.td_star_solid : R.drawable.td_star_outline, 20, 20);
         star.setAlpha(t.optBoolean("starred") ? 1f : 0.5f);
         star.setOnClickListener(v -> {
@@ -1675,19 +1890,19 @@ public class MainActivity extends Activity {
             showTodo();
         });
         FrameLayout starWrap = new FrameLayout(this);
-        starWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(28)));
+        starWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(28))); // leading-7
         star.setLayoutParams(new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
         starWrap.addView(star);
         side.addView(starWrap);
-        TextView edit = tv("✎", 15, TD_DIM, false);
+        TextView edit = tdText("✎", 14, TD_DIM, false, 28);
         edit.setGravity(Gravity.CENTER);
-        edit.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(32)));
+        edit.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(28)));
         edit.setOnClickListener(v -> { tdEditId = id; tdConfirmDelId = -1; showTodo(); });
         side.addView(edit);
         if (tdConfirmDelId == id) {
-            TextView del = tv("删除", 12, TD_INK, true);
+            TextView del = tdText("删除", 12, TD_INK, true, 28);
             del.setGravity(Gravity.CENTER);
-            del.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(32)));
+            del.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(28)));
             del.setOnClickListener(v -> {
                 JSONArray arr = tdTasks();
                 for (int i = 0; i < arr.length(); i++) {
@@ -1701,15 +1916,15 @@ public class MainActivity extends Activity {
                 showTodo();
             });
             side.addView(del);
-            TextView cancel = tv("算了", 12, TD_DIM, false);
+            TextView cancel = tdText("算了", 12, TD_DIM, false, 28);
             cancel.setGravity(Gravity.CENTER);
-            cancel.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(32)));
+            cancel.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(28)));
             cancel.setOnClickListener(v -> { tdConfirmDelId = -1; showTodo(); });
             side.addView(cancel);
         } else {
-            TextView del = tv("✕", 15, TD_DIM, false);
+            TextView del = tdText("✕", 14, TD_DIM, false, 28);
             del.setGravity(Gravity.CENTER);
-            del.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(32)));
+            del.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(28)));
             del.setOnClickListener(v -> { tdConfirmDelId = id; showTodo(); });
             side.addView(del);
         }
@@ -1741,7 +1956,10 @@ public class MainActivity extends Activity {
     private View tdTaskEdit(JSONObject t) {
         long id = t.optLong("id");
         LinearLayout card = tdCard(16, 3);
+        card.setPadding(dp(12), dp(12), dp(12) + dp(3), dp(12) + dp(3)); // p-3
+        ((LinearLayout.LayoutParams) card.getLayoutParams()).bottomMargin = dp(10);
         EditText titleIn = tdInput("任务内容", t.optString("title"), false);
+        tdEditInput(titleIn, true);
         card.addView(titleIn);
         final String[] dateVal = {t.optString("date")};
         final String[] timeVal = {t.optString("due_time")};
@@ -1780,8 +1998,9 @@ public class MainActivity extends Activity {
         starBox.setOnCheckedChangeListener((b, checked) -> starVal[0] = checked);
         card.addView(starBox);
         EditText noteIn = tdInput("备注（可不填）", t.optString("note"), false);
+        tdEditInput(noteIn, false);
         card.addView(noteIn);
-        TextView err = tv("", 12, TD_INK, true);
+        TextView err = tdText("", 12, TD_INK, true, 16);
         card.addView(err);
         LinearLayout btns = tdRow();
         btns.addView(tdBlackBtn("保存", v -> {
@@ -1799,7 +2018,8 @@ public class MainActivity extends Activity {
             showTodo();
         }));
         btns.addView(tdSpacer(10, 1));
-        TextView cancel = tv("取消", 14, TD_DIM, false);
+        TextView cancel = tdText("取消", 14, TD_DIM, false, 20);
+        cancel.setPadding(dp(12), dp(6), dp(12), dp(6));
         cancel.setOnClickListener(v -> { tdEditId = -1; showTodo(); });
         btns.addView(cancel);
         card.addView(btns);
@@ -1809,36 +2029,43 @@ public class MainActivity extends Activity {
     private void tdHome(LinearLayout box, JSONArray tasks) {
         String today = tdToday();
         box.addView(tdHeader(tasks));
-        // 筛选
-        LinearLayout filters = tdRow();
+        // 筛选：flex flex-wrap gap-1.5，行 mb-1.5
+        TdFlow filters = new TdFlow(6);
+        filters.setPadding(0, 0, 0, dp(6));
         String[][] fs = {{"all","全部"},{"todo","待完成"},{"done","已完成"},{"starred","★ 重要"}};
         for (String[] f : fs) {
             String label = f[1] + (f[0].equals("all") ? (tdCatRowOpen ? " ▾" : " ▸") : "");
-            filters.addView(tdChip(label, tdFilter.equals(f[0]), v -> {
+            TextView fchip = tdChip(label, tdFilter.equals(f[0]), v -> {
                 if (f[0].equals("all")) {
                     if (tdFilter.equals("all") && tdCatRowOpen) {
                         tdCatRowOpen = false; tdCatOpen = false; tdCat = "全部类别";
                     } else { tdFilter = "all"; tdCatRowOpen = true; }
                 } else tdFilter = f[0];
                 showTodo();
-            }));
+            });
+            fchip.setLayoutParams(new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            filters.addView(fchip);
         }
         box.addView(filters);
         if (tdCatRowOpen) {
-            LinearLayout cats = tdRow();
+            TdFlow cats = new TdFlow(6);
             java.util.List<String> shown = new ArrayList<>();
             shown.add("全部类别");
             for (String c : TD_CATS) if (tdCatOpen || c.equals(tdCat)) shown.add(c);
             for (String c : shown) {
                 String label = c + (c.equals("全部类别") ? (tdCatOpen ? " ▾" : " ▸") : "");
-                cats.addView(tdChip(label, tdCat.equals(c), v -> {
+                TextView cchip = tdChip(label, tdCat.equals(c), v -> {
                     if (c.equals("全部类别")) {
                         if (!tdCatOpen) { tdCatOpen = true; tdCat = "全部类别"; }
                         else if (tdCat.equals("全部类别")) tdCatOpen = false;
                         else tdCat = "全部类别";
                     } else tdCat = c;
                     showTodo();
-                }));
+                });
+                cchip.setLayoutParams(new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                cats.addView(cchip);
             }
             box.addView(cats);
         }
@@ -1846,6 +2073,14 @@ public class MainActivity extends Activity {
         GradientDrawable sg = new GradientDrawable();
         sg.setColor(Color.WHITE); sg.setCornerRadius(dp(999)); sg.setStroke(dp(2), TD_SOFT);
         search.setBackground(sg);
+        search.setTextSize(14);
+        if (android.os.Build.VERSION.SDK_INT >= 28) search.setLineHeight(dp(20));
+        search.setPadding(dp(16), dp(10), dp(16), dp(10));
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        searchLp.topMargin = dp(12); // mt-3（筛选行 mb-1.5 已含在 filters padding）
+        searchLp.bottomMargin = 0;
+        search.setLayoutParams(searchLp);
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         search.setOnEditorActionListener((v, actionId, event) -> {
             tdSearch = search.getText().toString();
@@ -1854,8 +2089,8 @@ public class MainActivity extends Activity {
         });
         box.addView(search);
         if (!tdNotice.isEmpty()) {
-            TextView n = tv(tdNotice, 12, TD_INK, true);
-            n.setPadding(0, 0, 0, dp(8));
+            TextView n = tdText(tdNotice, 12, TD_INK, true, 16);
+            n.setPadding(0, dp(8), 0, 0); // mt-2
             box.addView(n);
         }
         // 分组
@@ -1877,6 +2112,11 @@ public class MainActivity extends Activity {
         }
         if (groups.isEmpty()) {
             LinearLayout empty = tdCard(20, 5);
+            empty.setPadding(dp(24), dp(24), dp(24) + dp(5), dp(24) + dp(5)); // p-6
+            LinearLayout.LayoutParams emptyLp =
+                    (LinearLayout.LayoutParams) empty.getLayoutParams();
+            emptyLp.topMargin = dp(16); // 清单区 mt-4
+            emptyLp.bottomMargin = 0;
             empty.setGravity(Gravity.CENTER_HORIZONTAL);
             FrameLayout sleepWrap = new FrameLayout(this);
             sleepWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(144), dp(130)));
@@ -1891,11 +2131,13 @@ public class MainActivity extends Activity {
                     : !q.isEmpty() ? "没有搜到「" + tdSearch.trim() + "」"
                     : tdSelDate != null ? tdFormatCn(tdSelDate) + "没有符合的待办"
                     : "这个筛选下没有待办";
-            TextView m = tv(msg, 14, TD_INK, true);
+            TextView m = tdText(msg, 14, TD_INK, false, 20);
             m.setGravity(Gravity.CENTER);
+            m.setPadding(0, dp(8), 0, 0); // mt-2
             empty.addView(m);
-            TextView m2 = tv("小猫先睡一会儿，有事再叫它", 12, TD_DIM, false);
+            TextView m2 = tdText("小猫先睡一会儿，有事再叫它", 12, TD_DIM, false, 16);
             m2.setGravity(Gravity.CENTER);
+            m2.setPadding(0, dp(4), 0, 0); // mt-1
             empty.addView(m2);
             if (!q.isEmpty() || !tdFilter.equals("all") || !tdCat.equals("全部类别") || tdSelDate != null) {
                 TextView clear = tdChip("清除筛选", false, v -> {
@@ -1906,6 +2148,7 @@ public class MainActivity extends Activity {
             }
             box.addView(empty);
         } else {
+            boolean firstGroup = true;
             for (java.util.Map.Entry<String, java.util.List<JSONObject>> e : groups.entrySet()) {
                 java.util.List<JSONObject> items = e.getValue();
                 items.sort((a, b) -> {
@@ -1918,15 +2161,25 @@ public class MainActivity extends Activity {
                 int remaining = 0;
                 for (JSONObject t : items) if (!t.optBoolean("done")) remaining++;
                 LinearLayout head = tdRow();
-                head.setPadding(dp(4), dp(10), dp(4), dp(8));
-                head.addView(tdTv(tdFormatCn(e.getKey()), 18, TD_INK, true));
-                head.addView(tdSpacer(8, 1));
+                head.setPadding(dp(4), 0, dp(4), 0); // px-1
+                LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                // 首组清单区 mt-4；组间 gap-6（上组末卡下边距10 + 此处14）
+                headLp.topMargin = dp(firstGroup ? 16 : 14);
+                headLp.bottomMargin = dp(10); // 列表 mt-2.5
+                head.setLayoutParams(headLp);
+                firstGroup = false;
+                head.addView(tdLine(tdTv(tdFormatCn(e.getKey()), 18, TD_INK, true), 28));
+                head.addView(tdSpacer(8, 1)); // gap-2
                 boolean isToday = e.getKey().equals(today);
                 boolean overdueGroup = e.getKey().compareTo(today) < 0 && remaining > 0;
-                head.addView(tdPill(tdRelative(e.getKey(), today),
+                TextView relPill = tdPill(tdRelative(e.getKey(), today),
                         isToday ? TD_INK : overdueGroup ? Color.rgb(236,236,236) : TD_ALT,
-                        isToday ? Color.WHITE : overdueGroup ? TD_INK : TD_DIM));
-                head.addView(tv(remaining == 0 ? "全部勾完啦" : "还剩 " + remaining + " 件", 12, TD_DIM, false));
+                        isToday ? Color.WHITE : overdueGroup ? TD_INK : TD_DIM);
+                ((LinearLayout.LayoutParams) relPill.getLayoutParams()).rightMargin = dp(8);
+                head.addView(relPill);
+                head.addView(tdText(remaining == 0 ? "全部勾完啦" : "还剩 " + remaining + " 件", 12, TD_DIM, false, 16));
+                head.addView(tdSpacer(8, 1));
                 View cut = new View(this) {
                     @Override protected void onDraw(Canvas c) {
                         Paint p = new Paint();
@@ -1937,6 +2190,7 @@ public class MainActivity extends Activity {
                 };
                 cut.setLayoutParams(new LinearLayout.LayoutParams(0, dp(10), 1));
                 head.addView(cut);
+                head.addView(tdSpacer(8, 1));
                 ImageView paw = tdImg(R.drawable.td_paw_solid, 13, 13);
                 paw.setAlpha(0.6f);
                 head.addView(paw);
@@ -1949,13 +2203,16 @@ public class MainActivity extends Activity {
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.VERTICAL);
         footer.setGravity(Gravity.CENTER_HORIZONTAL);
-        footer.setPadding(0, dp(24), 0, dp(8));
+        footer.setPadding(0, dp(40), 0, 0); // mt-10
         LinearLayout catsRow = tdRow();
         catsRow.setGravity(Gravity.CENTER);
         catsRow.addView(tdImg(R.drawable.td_cat_icon_0, 48, 40));
+        catsRow.addView(tdSpacer(4, 1));
         catsRow.addView(tdImg(R.drawable.td_cat_icon_3, 38, 32));
         footer.addView(catsRow);
-        footer.addView(tv("一件一件勾掉，小猫陪着你", 12, TD_DIM, false));
+        TextView footTxt = tdText("一件一件勾掉，小猫陪着你", 12, TD_DIM, false, 16);
+        footTxt.setPadding(0, dp(8), 0, 0); // gap-2
+        footer.addView(footTxt);
         int doneCount = 0;
         for (int i = 0; i < tasks.length(); i++) {
             JSONObject t = tasks.optJSONObject(i);
@@ -2002,10 +2259,13 @@ public class MainActivity extends Activity {
         String today = tdToday();
         if (tdWeekAnchor == null) tdWeekAnchor = tdMondayOf(today);
         LinearLayout card = tdCard(20, 5);
-        card.setPadding(dp(12), dp(12), dp(12) + dp(5), dp(12) + dp(5));
+        card.setPadding(dp(12), dp(12), dp(12) + dp(5), dp(12) + dp(5)); // p-3
+        LinearLayout.LayoutParams weekLp = (LinearLayout.LayoutParams) card.getLayoutParams();
+        weekLp.topMargin = dp(14); // mt-6 减末卡下边距10
+        weekLp.bottomMargin = 0;
         LinearLayout row = tdRow();
-        TextView prev = tv("‹", 20, TD_DIM, false);
-        prev.setPadding(dp(6), dp(6), dp(6), dp(6));
+        TextView prev = tdText("‹", 18, TD_DIM, false, 28);
+        prev.setPadding(dp(10), 0, dp(10), 0);
         prev.setOnClickListener(v -> { tdWeekAnchor = tdShift(tdWeekAnchor, -7); showTodo(); });
         row.addView(prev);
         LinearLayout days = tdRow();
@@ -2027,17 +2287,20 @@ public class MainActivity extends Activity {
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            cell.setPadding(0, dp(6), 0, dp(6));
-            cell.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            cell.setPadding(0, dp(6), 0, dp(6)); // py-1.5
+            LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            if (i > 0) cellLp.leftMargin = dp(4); // gap-1
+            cell.setLayoutParams(cellLp);
             GradientDrawable g = new GradientDrawable();
-            g.setCornerRadius(dp(16));
+            g.setCornerRadius(dp(16)); // rounded-2xl
             g.setColor(active ? TD_INK : Color.TRANSPARENT);
             if (active || isToday) g.setStroke(dp(2), TD_INK);
             cell.setBackground(g);
-            cell.addView(tv("周" + wd[c.get(java.util.Calendar.DAY_OF_WEEK) - 1], 11,
-                    active ? Color.WHITE : TD_DIM, false));
-            cell.addView(tdTv(String.valueOf(c.get(java.util.Calendar.DAY_OF_MONTH)), 18,
-                    active ? Color.WHITE : TD_INK, true));
+            cell.addView(tdText("周" + wd[c.get(java.util.Calendar.DAY_OF_WEEK) - 1], 11,
+                    active ? Color.WHITE : TD_DIM, false, 16));
+            cell.addView(tdLine(tdTv(String.valueOf(c.get(java.util.Calendar.DAY_OF_MONTH)), 18,
+                    active ? Color.WHITE : TD_INK, true), 24));
             LinearLayout dots = tdRow();
             dots.setGravity(Gravity.CENTER);
             dots.setLayoutParams(new LinearLayout.LayoutParams(
@@ -2063,14 +2326,14 @@ public class MainActivity extends Activity {
             days.addView(cell);
         }
         row.addView(days);
-        TextView next = tv("›", 20, TD_DIM, false);
-        next.setPadding(dp(6), dp(6), dp(6), dp(6));
+        TextView next = tdText("›", 18, TD_DIM, false, 28);
+        next.setPadding(dp(10), 0, dp(10), 0);
         next.setOnClickListener(v -> { tdWeekAnchor = tdShift(tdWeekAnchor, 7); showTodo(); });
         row.addView(next);
         card.addView(row);
         LinearLayout foot = tdRow();
-        foot.setPadding(dp(4), dp(8), dp(4), 0);
-        foot.addView(tv(tdSelDate != null ? "正在看 " + tdFormatCn(tdSelDate) : "正在看全部日期", 12, TD_DIM, false));
+        foot.setPadding(dp(4), dp(8), dp(4), 0); // mt-2 px-1
+        foot.addView(tdText(tdSelDate != null ? "正在看 " + tdFormatCn(tdSelDate) : "正在看全部日期", 12, TD_DIM, false, 16));
         if (tdSelDate != null) {
             TextView all = tv("看全部", 12, TD_INK, true);
             all.setPaintFlags(all.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
@@ -2196,11 +2459,14 @@ public class MainActivity extends Activity {
         String cursor = done != null ? today : tdShift(today, -1);
         while (tdVocabOn(arr, cursor) != null) { streak++; cursor = tdShift(cursor, -1); }
         LinearLayout card = tdCard(20, 5);
+        LinearLayout.LayoutParams vocabLp = (LinearLayout.LayoutParams) card.getLayoutParams();
+        vocabLp.topMargin = dp(16); // section mt-4
+        vocabLp.bottomMargin = 0;
         LinearLayout head = tdRow();
-        head.addView(tdImg(R.drawable.td_cat_icon_0, 36, 30));
-        head.addView(tdSpacer(6, 1));
-        head.addView(tdTv("每日背单词", 18, TD_INK, true));
-        if (streak > 0) { head.addView(tdSpacer(8, 1)); head.addView(tdPill("连续 " + streak + " 天", TD_INK, Color.WHITE)); }
+        head.addView(tdImg(R.drawable.td_cat_icon_0, 36, 30)); // CatFace size30
+        head.addView(tdSpacer(8, 1)); // gap-2
+        head.addView(tdLine(tdTv("每日背单词", 18, TD_INK, true), 28));
+        if (streak > 0) { head.addView(tdSpacer(8, 1)); head.addView(tdBadge("连续 " + streak + " 天", TD_INK, Color.WHITE)); }
         View sp = new View(this);
         sp.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
         head.addView(sp);
@@ -2220,9 +2486,11 @@ public class MainActivity extends Activity {
                 ring.setLayoutParams(new LinearLayout.LayoutParams(dp(13), dp(13)));
                 col.addView(ring);
             }
-            col.addView(tv(wd[tdParse(key).get(java.util.Calendar.DAY_OF_WEEK) - 1], 10, TD_DIM, false));
+            TextView wdTv = tdText(wd[tdParse(key).get(java.util.Calendar.DAY_OF_WEEK) - 1], 10, TD_DIM, false, 14);
+            wdTv.setPadding(0, dp(2), 0, 0); // gap-0.5
+            col.addView(wdTv);
             head.addView(col);
-            head.addView(tdSpacer(3, 1));
+            if (i > 0) head.addView(tdSpacer(4, 1)); // gap-1
         }
         card.addView(head);
         if (done != null) {
@@ -2231,7 +2499,12 @@ public class MainActivity extends Activity {
             if (!done.optString("shot").isEmpty()) {
                 ImageView iv = new ImageView(this);
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                iv.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(64)));
+                GradientDrawable shotBg = new GradientDrawable();
+                shotBg.setColor(Color.WHITE); shotBg.setCornerRadius(dp(8)); // rounded-lg
+                shotBg.setStroke(dp(2), TD_INK);
+                iv.setBackground(shotBg);
+                iv.setPadding(dp(2), dp(2), dp(2), dp(2));
+                iv.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(64))); // w-12 h-16
                 try { iv.setImageURI(Uri.parse(done.optString("shot"))); } catch (Exception ignored) {}
                 r.addView(iv);
                 r.addView(tdSpacer(12, 1));
@@ -2239,13 +2512,16 @@ public class MainActivity extends Activity {
             LinearLayout texts = new LinearLayout(this);
             texts.setOrientation(LinearLayout.VERTICAL);
             texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            texts.addView(tv("今天背完啦，新词 " + done.optInt("new_count") + " 个 · 复习 "
+            texts.addView(tdText("今天背完啦，新词 " + done.optInt("new_count") + " 个 · 复习 "
                     + done.optInt("review_count") + " 个"
                     + (done.optInt("study_minutes") > 0 ? " · 学了 " + done.optInt("study_minutes") + " 分钟" : ""),
-                    14, TD_INK, true));
-            texts.addView(tv("截图收到，小念念认证。明天继续，不许断！", 12, TD_DIM, false));
+                    14, TD_INK, false, 20));
+            TextView sub2 = tdText("截图收到，小念念认证。明天继续，不许断！", 12, TD_DIM, false, 16);
+            sub2.setPadding(0, dp(2), 0, 0);
+            texts.addView(sub2);
             r.addView(texts);
-            TextView undo = tv("撤销", 12, TD_DIM, false);
+            TextView undo = tdText("撤销", 12, TD_DIM, false, 16);
+            undo.setPadding(dp(8), 0, dp(8), 0); // px-2
             undo.setPaintFlags(undo.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
             undo.setOnClickListener(v -> {
                 JSONArray a = tdVocab();
@@ -2261,21 +2537,29 @@ public class MainActivity extends Activity {
             r.addView(undo);
             card.addView(r);
         } else {
-            TextView warn = tv("今天还没背！背完把截图传上来打卡，小念念晚上会来查，没打卡就轰炸你。", 14, TD_INK, true);
-            warn.setPadding(0, dp(10), 0, dp(10));
+            TextView warn = tdText("今天还没背！背完把截图传上来打卡，小念念晚上会来查，没打卡就轰炸你。", 14, TD_INK, false, 20);
+            warn.setPadding(0, dp(10), 0, 0); // mt-2.5
             card.addView(warn);
-            LinearLayout inputs = tdRow();
+            TdFlow inputs = new TdFlow(8); // flex-wrap gap-2 mt-2.5
+            inputs.setPadding(0, dp(10), 0, 0);
             EditText newIn = tdNumInput("0");
             EditText revIn = tdNumInput("0");
             EditText minIn = tdNumInput("分钟");
-            inputs.addView(tv("新词", 12, TD_DIM, false)); inputs.addView(newIn);
-            inputs.addView(tv("复习", 12, TD_DIM, false)); inputs.addView(revIn);
-            inputs.addView(tv("时长", 12, TD_DIM, false)); inputs.addView(minIn);
+            ((LinearLayout.LayoutParams) minIn.getLayoutParams()).width = dp(80); // w-20
+            String[] inLabels = {"新词", "复习", "时长"};
+            EditText[] inFields = {newIn, revIn, minIn};
+            for (int i = 0; i < 3; i++) {
+                LinearLayout g = tdRow();
+                g.addView(tdText(inLabels[i], 12, TD_DIM, false, 16));
+                g.addView(tdSpacer(4, 1)); // gap-1
+                g.addView(inFields[i]);
+                inputs.addView(g);
+            }
             card.addView(inputs);
-            TextView err = tv("", 12, TD_INK, true);
-            LinearLayout btns = tdRow();
-            btns.setPadding(0, dp(8), 0, 0);
-            TextView shotBtn = tdChip(tdPendingShot.isEmpty() ? "传截图" : "截图选好啦", false, v -> {
+            TextView err = tdText("", 12, TD_INK, true, 16);
+            err.setPadding(0, dp(8), 0, 0); // mt-2
+            TdFlow btns = inputs; // 按钮与输入同排 flex-wrap（空间同一行）
+            TextView shotBtn = tdWhiteBtn(tdPendingShot.isEmpty() ? "传截图" : "截图选好啦", v -> {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.setType("image/*");
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -2303,21 +2587,27 @@ public class MainActivity extends Activity {
                 tdPendingShot = "";
                 showTodo();
             }));
-            card.addView(btns);
             card.addView(err);
         }
         box.addView(card);
-        // 数据分析
+        // 数据分析 mt-6 px-1 gap-2
         LinearLayout aHead = tdRow();
-        aHead.setPadding(dp(4), dp(10), dp(4), dp(10));
+        aHead.setPadding(dp(4), dp(24), dp(4), dp(12));
         aHead.addView(tdImg(R.drawable.td_paw_solid, 16, 16));
-        aHead.addView(tdSpacer(6, 1));
-        aHead.addView(tdTv("背单词数据分析", 18, TD_INK, true));
+        aHead.addView(tdSpacer(8, 1));
+        aHead.addView(tdLine(tdTv("背单词数据分析", 18, TD_INK, true), 28));
         View sp2 = new View(this);
         sp2.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
         aHead.addView(sp2);
-        aHead.addView(tdChip("最近一周", tdVocabRange.equals("week"), v -> { tdVocabRange = "week"; showTodo(); }));
-        aHead.addView(tdChip("按月查看", tdVocabRange.equals("month"), v -> { tdVocabRange = "month"; showTodo(); }));
+        for (String[] rg : new String[][]{{"week", "最近一周"}, {"month", "按月查看"}}) {
+            TextView rc = tdChip(rg[1], tdVocabRange.equals(rg[0]),
+                    v -> { tdVocabRange = rg[0]; showTodo(); });
+            rc.setPadding(dp(12), dp(4), dp(12), dp(4)); // px-3 py-1
+            LinearLayout.LayoutParams rcLp = (LinearLayout.LayoutParams) rc.getLayoutParams();
+            rcLp.rightMargin = rg[0].equals("week") ? dp(4) : 0; // gap-1
+            rcLp.bottomMargin = 0;
+            aHead.addView(rc);
+        }
         box.addView(aHead);
         java.util.List<String> keys = new ArrayList<>();
         if (tdVocabRange.equals("week")) {
@@ -2348,8 +2638,9 @@ public class MainActivity extends Activity {
         }
         String rangeName = tdVocabRange.equals("week") ? "最近一周" : "本月";
         LinearLayout barCard = tdCard(20, 5);
+        ((LinearLayout.LayoutParams) barCard.getLayoutParams()).bottomMargin = 0;
         LinearLayout bh = tdRow();
-        bh.addView(tdTv("单词输入量", 16, TD_INK, true));
+        bh.addView(tdLine(tdTv("单词输入量", 16, TD_INK, true), 24));
         View sp3 = new View(this);
         sp3.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
         bh.addView(sp3);
@@ -2357,47 +2648,66 @@ public class MainActivity extends Activity {
         bh.addView(tdLegendDot(Color.rgb(184,184,184), "复习"));
         barCard.addView(bh);
         TdChart bar = new TdChart(data, labels, false);
-        bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(208)));
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(208)); // h-52
+        barLp.topMargin = dp(8); // mt-2
+        bar.setLayoutParams(barLp);
         barCard.addView(bar);
-        if (arr.length() == 0)
-            barCard.addView(tv("还没有打卡数据，今天背完打卡，这里就会长出小柱子", 12, TD_DIM, false));
+        if (arr.length() == 0) {
+            TextView emptyChart = tdText("还没有打卡数据，今天背完打卡，这里就会长出小柱子", 12, TD_DIM, false, 16);
+            emptyChart.setGravity(Gravity.CENTER);
+            emptyChart.setPadding(0, dp(4), 0, 0);
+            barCard.addView(emptyChart);
+        }
         LinearLayout todayRow = tdRow();
         todayRow.setPadding(0, dp(12), 0, 0);
         LinearLayout c1 = new LinearLayout(this);
         c1.setOrientation(LinearLayout.VERTICAL);
         c1.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        c1.addView(tv("当日学习", 12, TD_DIM, false));
-        c1.addView(tdTv(todayData[0] + " 词", 30, TD_INK, true));
+        c1.addView(tdText("当日学习", 12, TD_DIM, false, 16));
+        c1.addView(tdBigNum(todayData[0]));
         todayRow.addView(c1);
         LinearLayout c2 = new LinearLayout(this);
         c2.setOrientation(LinearLayout.VERTICAL);
         c2.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        c2.addView(tv("当日复习", 12, TD_DIM, false));
-        c2.addView(tdTv(todayData[1] + " 词", 30, TD_INK, true));
+        c2.addView(tdText("当日复习", 12, TD_DIM, false, 16));
+        c2.addView(tdBigNum(todayData[1]));
         todayRow.addView(c2);
         barCard.addView(todayRow);
-        barCard.addView(tv(rangeName + "合计：学习 " + sumNew + " 词 · 复习 " + sumRev
-                + " 词 · 时长 " + sumMin + " 分钟", 12, TD_DIM, false));
+        TextView sumTv = tdText(rangeName + "合计：学习 " + sumNew + " 词 · 复习 " + sumRev
+                + " 词 · 时长 " + sumMin + " 分钟", 12, TD_DIM, false, 16);
+        sumTv.setPadding(0, dp(8), 0, 0); // mt-2
+        barCard.addView(sumTv);
         box.addView(barCard);
         LinearLayout lineCard = tdCard(20, 5);
+        LinearLayout.LayoutParams lineLp = (LinearLayout.LayoutParams) lineCard.getLayoutParams();
+        lineLp.topMargin = dp(16); // mt-4
+        lineLp.bottomMargin = 0;
         LinearLayout lh = tdRow();
-        lh.addView(tdTv("学习时长", 16, TD_INK, true));
+        lh.addView(tdLine(tdTv("学习时长", 16, TD_INK, true), 24));
         lh.addView(tdSpacer(8, 1));
-        lh.addView(tv(rangeName + " · 分钟", 12, TD_DIM, false));
+        lh.addView(tdText(rangeName + " · 分钟", 12, TD_DIM, false, 16));
         View sp4 = new View(this);
         sp4.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
         lh.addView(sp4);
-        lh.addView(tv("当日 ", 12, TD_DIM, false));
-        lh.addView(tdTv(String.valueOf(todayData[2]), 16, TD_INK, true));
-        lh.addView(tv(" 分钟", 12, TD_DIM, false));
+        lh.addView(tdText("当日 ", 12, TD_DIM, false, 16));
+        lh.addView(tdLine(tdTv(String.valueOf(todayData[2]), 16, TD_INK, true), 24));
+        lh.addView(tdText(" 分钟", 12, TD_DIM, false, 16));
         lineCard.addView(lh);
         TdChart line = new TdChart(data, labels, true);
-        line.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(176)));
+        LinearLayout.LayoutParams lineChartLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(176)); // h-44
+        lineChartLp.topMargin = dp(8);
+        line.setLayoutParams(lineChartLp);
         lineCard.addView(line);
         boolean hasMin = false;
         for (int[] d : data) if (d[2] > 0) hasMin = true;
-        if (!hasMin)
-            lineCard.addView(tv("打卡时填一下学习时长，这里会画出你的坚持曲线", 12, TD_DIM, false));
+        if (!hasMin) {
+            TextView emptyLine = tdText("打卡时填一下学习时长，这里会画出你的坚持曲线", 12, TD_DIM, false, 16);
+            emptyLine.setGravity(Gravity.CENTER);
+            emptyLine.setPadding(0, dp(4), 0, 0);
+            lineCard.addView(emptyLine);
+        }
         int totNew = 0, totRev = 0, totMin = 0;
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
@@ -2409,8 +2719,8 @@ public class MainActivity extends Activity {
         tot.setPadding(0, dp(12), 0, 0);
         tot.addView(tdImg(R.drawable.td_paw_solid, 12, 12));
         tot.addView(tdSpacer(4, 1));
-        tot.addView(tv("累计打卡 " + arr.length() + " 天 · 累计新词 " + totNew
-                + " 词 · 累计复习 " + totRev + " 词 · 累计时长 " + totMin + " 分钟", 12, TD_DIM, false));
+        tot.addView(tdText("累计打卡 " + arr.length() + " 天 · 累计新词 " + totNew
+                + " 词 · 累计复习 " + totRev + " 词 · 累计时长 " + totMin + " 分钟", 12, TD_DIM, false, 16));
         lineCard.addView(tot);
         box.addView(lineCard);
     }
@@ -2422,11 +2732,28 @@ public class MainActivity extends Activity {
         g.setShape(GradientDrawable.OVAL); g.setColor(color);
         dot.setBackground(g);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(10), dp(10));
-        lp.rightMargin = dp(4); lp.leftMargin = dp(12);
+        lp.rightMargin = dp(4); lp.leftMargin = dp(12); // gap-3 组间 gap-1 点字
         dot.setLayoutParams(lp);
         r.addView(dot);
-        r.addView(tv(label, 12, TD_DIM, false));
+        r.addView(tdText(label, 12, TD_DIM, false, 16));
         return r;
+    }
+
+    // text-3xl 数字 + ml-1 text-sm dim「词」
+    private TextView tdBigNum(int n) {
+        TextView t = tdLine(tdTv(String.valueOf(n), 30, TD_INK, true), 36);
+        android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder();
+        b.append(String.valueOf(n));
+        int st = b.length();
+        b.append(" 词");
+        b.setSpan(new android.text.style.RelativeSizeSpan(14f / 30f), st, b.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        b.setSpan(new android.text.style.ForegroundColorSpan(TD_DIM), st, b.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        b.setSpan(new android.text.style.TypefaceSpan("sans-serif"), st, b.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        t.setText(b);
+        return t;
     }
 
     private EditText tdNumInput(String hint) {
@@ -2438,9 +2765,10 @@ public class MainActivity extends Activity {
         GradientDrawable g = new GradientDrawable();
         g.setColor(Color.WHITE); g.setCornerRadius(dp(999)); g.setStroke(dp(2), TD_SOFT);
         e.setBackground(g);
-        e.setPadding(dp(10), dp(6), dp(10), dp(6));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(4); lp.rightMargin = dp(10);
+        e.setPadding(dp(10), dp(6), dp(10), dp(6)); // px-2.5 py-1.5
+        e.setIncludeFontPadding(false);
+        if (android.os.Build.VERSION.SDK_INT >= 28) e.setLineHeight(dp(20));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT); // w-16
         e.setLayoutParams(lp);
         return e;
     }
@@ -2464,8 +2792,8 @@ public class MainActivity extends Activity {
         String cursor = tdDiaryOn(entries, today) != null ? today : tdShift(today, -1);
         while (tdDiaryOn(entries, cursor) != null) { streak++; cursor = tdShift(cursor, -1); }
         LinearLayout r = tdRow();
-        if (streak > 0) r.addView(tdPill("连续 " + streak + " 天", TD_INK, Color.WHITE));
-        r.addView(tdPill("共 " + entries.length() + " 篇", TD_ALT, TD_INK));
+        if (streak > 0) { r.addView(tdBadge("连续 " + streak + " 天", TD_INK, Color.WHITE)); r.addView(tdSpacer(6, 1)); }
+        r.addView(tdBadge("共 " + entries.length() + " 篇", TD_ALT, TD_INK));
         return r;
     }
 
@@ -2667,30 +2995,34 @@ public class MainActivity extends Activity {
         JSONArray entries = tdDiary();
         JSONObject entry = tdDiaryOn(entries, tdDiaryDate);
         box.addView(tdWashi(false));
-        LinearLayout card = tdCard(20, 5);
+        LinearLayout card = tdCardStar(20, 5, 46, -54, 8, 12, 77); // 星 top-2 right-2 op-30
+        ((LinearLayout.LayoutParams) card.getLayoutParams()).bottomMargin = 0;
         LinearLayout head = tdRow();
-        head.addView(tdImg(R.drawable.td_cat_icon_3, 40, 34));
-        head.addView(tdSpacer(6, 1));
-        head.addView(tdTv("写日记", 20, TD_INK, true));
+        head.addView(tdImg(R.drawable.td_cat_icon_3, 41, 34)); // CatFace size34
         head.addView(tdSpacer(8, 1));
-        head.addView(tv("写给今天的自己", 12, TD_DIM, false));
+        head.addView(tdLine(tdTv("写日记", 20, TD_INK, true), 28));
+        head.addView(tdSpacer(8, 1));
+        head.addView(tdText("写给今天的自己", 12, TD_DIM, false, 16));
         View sp = new View(this);
         sp.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
         head.addView(sp);
         head.addView(tdDiaryBadges(entries));
         card.addView(head);
         LinearLayout dateRow = tdRow();
-        dateRow.setPadding(0, dp(12), 0, 0);
-        dateRow.addView(tv("日期", 12, TD_DIM, false));
-        dateRow.addView(tdSpacer(6, 1));
+        dateRow.setPadding(0, dp(12), 0, 0); // mt-3
+        dateRow.addView(tdText("日期", 12, TD_DIM, false, 16));
+        dateRow.addView(tdSpacer(6, 1)); // gap-1.5
         TextView dateBtn = tdChip(tdDiaryDate, false, null);
+        dateBtn.setTextColor(TD_INK);
+        ((LinearLayout.LayoutParams) dateBtn.getLayoutParams()).bottomMargin = 0;
+        ((LinearLayout.LayoutParams) dateBtn.getLayoutParams()).rightMargin = dp(8);
         dateBtn.setOnClickListener(v -> tdPickDate(tdDiaryDate, d -> {
             if (d.compareTo(today) <= 0) { tdDiaryDate = d; tdDiarySavedMsg = ""; showTodo(); }
         }));
         dateRow.addView(dateBtn);
-        dateRow.addView(tv(tdDiaryDate.equals(today) ? "今天" : tdFormatCn(tdDiaryDate), 12, TD_INK, true));
+        dateRow.addView(tdText(tdDiaryDate.equals(today) ? "今天" : tdFormatCn(tdDiaryDate), 12, TD_INK, false, 16));
         if (!tdDiaryDate.equals(today)) {
-            TextView back = tv("回到今天", 12, TD_DIM, false);
+            TextView back = tdText("回到今天", 12, TD_DIM, false, 16);
             back.setPaintFlags(back.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
             back.setPadding(dp(8), 0, dp(8), 0);
             back.setOnClickListener(v -> { tdDiaryDate = today; tdDiarySavedMsg = ""; showTodo(); });
@@ -2698,38 +3030,44 @@ public class MainActivity extends Activity {
         }
         card.addView(dateRow);
         final String[] moodVal = {entry != null ? entry.optString("mood") : tdDiaryMood};
-        LinearLayout moodRow = tdRow();
-        moodRow.setPadding(0, dp(8), 0, 0);
-        moodRow.addView(tv("心情", 12, TD_DIM, false));
-        moodRow.addView(tdSpacer(6, 1));
-        HorizontalScrollView mhsv = new HorizontalScrollView(this);
-        mhsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout moodInner = tdRow();
+        TdFlow moodRow = new TdFlow(6); // flex-wrap gap-1.5
+        moodRow.setPadding(0, dp(12), 0, 0); // mt-3
+        moodRow.addView(tdText("心情", 12, TD_DIM, false, 16));
         for (String m : TD_MOODS) {
             TextView chip = tdChip(m, m.equals(moodVal[0]), null);
+            chip.setPadding(dp(12), dp(4), dp(12), dp(4)); // px-3 py-1
+            chip.setLayoutParams(new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             chip.setOnClickListener(v -> {
                 moodVal[0] = m.equals(moodVal[0]) ? "" : m;
                 tdDiaryMood = moodVal[0];
                 showTodo();
             });
-            moodInner.addView(chip);
+            moodRow.addView(chip);
         }
-        mhsv.addView(moodInner);
-        moodRow.addView(mhsv);
         card.addView(moodRow);
         EditText titleIn = tdInput("标题，比如：堆雪人（留空保存时小猫帮你想）",
                 entry != null ? tdDiaryTitle(entry) : "", false);
         titleIn.setTextSize(17);
-        card.addView(tv("标题", 12, TD_DIM, false));
+        TextView titleLabel = tdText("标题", 12, TD_DIM, false, 16);
+        titleLabel.setPadding(0, dp(12), 0, dp(4));
+        card.addView(titleLabel);
+        ((LinearLayout.LayoutParams) titleIn.getLayoutParams()).bottomMargin = 0;
         card.addView(titleIn);
-        card.addView(tv("内容", 12, TD_DIM, false));
+        TextView contentLabel = tdText("内容", 12, TD_DIM, false, 16);
+        contentLabel.setPadding(0, dp(12), 0, dp(4));
+        card.addView(contentLabel);
         EditText content = tdInput("今天发生了什么？开心的小事、累的瞬间、随口一提的想法，都可以写下来，小猫陪你记着…",
                 entry != null ? entry.optString("content") : "", true);
+        content.setPadding(dp(14), dp(12), dp(14), dp(12)); // px-3.5 py-3
+        if (android.os.Build.VERSION.SDK_INT >= 28) content.setLineHeight(dp(24)); // leading-6
+        ((LinearLayout.LayoutParams) content.getLayoutParams()).bottomMargin = 0;
         card.addView(content);
         LinearLayout mediaHead = tdRow();
-        mediaHead.addView(tv("照片和视频", 12, TD_DIM, false));
+        mediaHead.setPadding(0, dp(12), 0, 0); // mt-3
+        mediaHead.addView(tdText("照片和视频", 12, TD_DIM, false, 16));
         mediaHead.addView(tdSpacer(8, 1));
-        mediaHead.addView(tdChip("＋ 加照片/视频", false, v -> {
+        mediaHead.addView(tdWhiteBtn("＋ 加照片/视频", v -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
@@ -2739,22 +3077,30 @@ public class MainActivity extends Activity {
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             try { startActivityForResult(intent, 1011); } catch (Exception ignored) {}
         }));
-        mediaHead.addView(tv("可多选", 11, TD_DIM, false));
+        mediaHead.addView(tdSpacer(8, 1));
+        mediaHead.addView(tdText("图片 9MB 内 · 视频 24MB 内 · 可多选", 11, TD_DIM, false, 15));
         card.addView(mediaHead);
         JSONArray media = entry != null ? entry.optJSONArray("media") : null;
         card.addView(tdMediaGrid(media, true, tdDiaryDate));
         EditText schedule = tdInput("今天的行程（可不填）比如：下午绘本课，晚上背单词",
                 entry != null ? entry.optString("schedule") : "", false);
-        schedule.setPadding(dp(14), dp(10), dp(14), dp(10));
-        card.addView(tv("今天的行程（可不填）", 12, TD_DIM, false));
+        tdSoftInput(schedule);
+        TextView schedLabel = tdText("今天的行程（可不填）", 12, TD_DIM, false, 16);
+        schedLabel.setPadding(0, dp(10), 0, dp(4)); // mt-2.5 gap-1
+        card.addView(schedLabel);
+        ((LinearLayout.LayoutParams) schedule.getLayoutParams()).bottomMargin = 0;
         card.addView(schedule);
         EditText ielts = tdInput("雅思小记（可不填）比如：听了一篇 BBC，identify 记住了",
                 entry != null ? entry.optString("ielts_note") : "", false);
-        card.addView(tv("雅思小记（可不填）", 12, TD_DIM, false));
+        tdSoftInput(ielts);
+        TextView ieltsLabel = tdText("雅思小记（可不填）", 12, TD_DIM, false, 16);
+        ieltsLabel.setPadding(0, dp(8), 0, dp(4));
+        card.addView(ieltsLabel);
+        ((LinearLayout.LayoutParams) ielts.getLayoutParams()).bottomMargin = 0;
         card.addView(ielts);
-        TextView err = tv("", 12, TD_INK, true);
+        TextView err = tdText("", 12, TD_INK, true, 16);
         LinearLayout btns = tdRow();
-        btns.setPadding(0, dp(6), 0, 0);
+        btns.setPadding(0, dp(12), 0, 0); // mt-3
         btns.addView(tdBlackBtn("🐾 保存日记", v -> {
             String ttl = titleIn.getText().toString().trim();
             String c = content.getText().toString().trim();
@@ -2812,13 +3158,14 @@ public class MainActivity extends Activity {
                 });
             }).start();
         }));
-        btns.addView(tdSpacer(10, 1));
-        btns.addView(tv(content.getText().length() + " 字", 12, TD_DIM, false));
+        btns.addView(tdSpacer(8, 1)); // gap-2
+        btns.addView(tdText(content.getText().length() + " 字", 12, TD_DIM, false, 16));
         if (!tdDiarySavedMsg.isEmpty()) {
             btns.addView(tdSpacer(10, 1));
             btns.addView(tdImg(R.drawable.td_heart_solid, 14, 14));
-            btns.addView(tv(tdDiarySavedMsg, 12, TD_INK, true));
-            TextView go = tv("去看我的日记", 12, TD_INK, true);
+            btns.addView(tdSpacer(4, 1));
+            btns.addView(tdText(tdDiarySavedMsg, 12, TD_INK, false, 16));
+            TextView go = tdText("去看我的日记", 12, TD_INK, false, 16);
             go.setPaintFlags(go.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
             go.setPadding(dp(8), 0, dp(8), 0);
             go.setOnClickListener(v -> { tdView = "my-diary"; showTodo(); });
@@ -2842,12 +3189,13 @@ public class MainActivity extends Activity {
         list.sort((a, b) -> b.optString("date").compareTo(a.optString("date")));
         box.addView(tdWashi(true));
         LinearLayout card = tdCard(20, 5);
+        ((LinearLayout.LayoutParams) card.getLayoutParams()).bottomMargin = 0;
         LinearLayout head = tdRow();
-        head.addView(tdImg(R.drawable.td_cat_icon_3, 40, 34));
-        head.addView(tdSpacer(6, 1));
-        head.addView(tdTv("我的日记", 20, TD_INK, true));
+        head.addView(tdImg(R.drawable.td_cat_icon_3, 41, 34));
         head.addView(tdSpacer(8, 1));
-        head.addView(tv("一天一天，小猫都记着", 12, TD_DIM, false));
+        head.addView(tdLine(tdTv("我的日记", 20, TD_INK, true), 28));
+        head.addView(tdSpacer(8, 1));
+        head.addView(tdText("一天一天，小猫都记着", 12, TD_DIM, false, 16));
         View sp = new View(this);
         sp.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
         head.addView(sp);
@@ -2857,10 +3205,14 @@ public class MainActivity extends Activity {
             LinearLayout empty = new LinearLayout(this);
             empty.setOrientation(LinearLayout.VERTICAL);
             empty.setGravity(Gravity.CENTER_HORIZONTAL);
-            empty.setPadding(0, dp(16), 0, dp(8));
+            empty.setPadding(0, dp(16), 0, 0); // mt-4
             empty.addView(tdImg(R.drawable.td_cat_icon_2, 144, 120));
-            empty.addView(tv("还没有日记，写下第一篇吧", 14, TD_INK, true));
-            empty.addView(tv("不用写很长，一句话也是今天的记录", 12, TD_DIM, false));
+            TextView em1 = tdText("还没有日记，写下第一篇吧", 14, TD_INK, false, 20);
+            em1.setPadding(0, dp(8), 0, 0);
+            empty.addView(em1);
+            TextView em2 = tdText("不用写很长，一句话也是今天的记录", 12, TD_DIM, false, 16);
+            em2.setPadding(0, dp(4), 0, 0);
+            empty.addView(em2);
             TextView write = tdBlackBtn("✎ 写第一篇", v -> {
                 tdDiaryDate = today; tdView = "write-diary"; showTodo();
             });
@@ -2871,13 +3223,19 @@ public class MainActivity extends Activity {
             empty.addView(write);
             card.addView(empty);
         } else {
+            boolean firstItem = true;
             for (JSONObject entry : list) {
                 String date = entry.optString("date");
                 LinearLayout item = tdCard(16, 3);
                 item.setPadding(dp(12), dp(12), dp(12) + dp(3), dp(12) + dp(3));
+                LinearLayout.LayoutParams itemLp =
+                        (LinearLayout.LayoutParams) item.getLayoutParams();
+                itemLp.topMargin = dp(firstItem ? 16 : 0); // ul mt-4
+                itemLp.bottomMargin = dp(10); // gap-2.5
+                firstItem = false;
                 LinearLayout r = tdRow();
-                r.addView(tdTv(tdFormatCn(date), 15, TD_INK, true));
-                r.addView(tdSpacer(6, 1));
+                r.addView(tdLine(tdTv(tdFormatCn(date), 15, TD_INK, true), 22));
+                r.addView(tdSpacer(6, 1)); // gap-1.5
                 int diff = tdDiff(date, today);
                 String rel = diff == 0 ? "今天" : diff == 1 ? "昨天" : diff == 2 ? "前天" : diff + " 天前";
                 r.addView(tdPill(rel, date.equals(today) ? TD_INK : TD_ALT,
@@ -2886,7 +3244,7 @@ public class MainActivity extends Activity {
                     LinearLayout mood = tdRow();
                     mood.addView(tdImg(R.drawable.td_paw_solid, 10, 10));
                     mood.addView(tdSpacer(3, 1));
-                    mood.addView(tv(entry.optString("mood"), 11, TD_INK, true));
+                    mood.addView(tdText(entry.optString("mood"), 11, TD_INK, false, 15));
                     GradientDrawable mg = new GradientDrawable();
                     mg.setColor(TD_ALT); mg.setCornerRadius(dp(999));
                     mood.setBackground(mg);
@@ -2896,17 +3254,17 @@ public class MainActivity extends Activity {
                 View sp2 = new View(this);
                 sp2.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
                 r.addView(sp2);
-                TextView edit = tv("✎", 15, TD_DIM, false);
+                TextView edit = tdText("✎", 14, TD_DIM, false, 28);
                 edit.setGravity(Gravity.CENTER);
-                edit.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(32)));
+                edit.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(28)));
                 edit.setOnClickListener(v -> {
                     tdDiaryDate = date; tdDiarySavedMsg = ""; tdView = "write-diary"; showTodo();
                 });
                 r.addView(edit);
                 if (date.equals(tdConfirmDiaryDel)) {
-                    TextView del = tv("删除", 12, TD_INK, true);
+                    TextView del = tdText("删除", 12, TD_INK, true, 28);
                     del.setGravity(Gravity.CENTER);
-                    del.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(32)));
+                    del.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(28)));
                     del.setOnClickListener(v -> {
                         JSONArray arr = tdDiary();
                         for (int i = 0; i < arr.length(); i++) {
@@ -2920,21 +3278,21 @@ public class MainActivity extends Activity {
                         showTodo();
                     });
                     r.addView(del);
-                    TextView cancel = tv("算了", 12, TD_DIM, false);
+                    TextView cancel = tdText("算了", 12, TD_DIM, false, 28);
                     cancel.setGravity(Gravity.CENTER);
-                    cancel.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(32)));
+                    cancel.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(28)));
                     cancel.setOnClickListener(v -> { tdConfirmDiaryDel = null; showTodo(); });
                     r.addView(cancel);
                 } else {
-                    TextView del = tv("✕", 15, TD_DIM, false);
+                    TextView del = tdText("✕", 14, TD_DIM, false, 28);
                     del.setGravity(Gravity.CENTER);
-                    del.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(32)));
+                    del.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(28)));
                     del.setOnClickListener(v -> { tdConfirmDiaryDel = date; showTodo(); });
                     r.addView(del);
                 }
                 item.addView(r);
                 LinearLayout titleRow = tdRow();
-                titleRow.setPadding(0, dp(8), 0, 0);
+                titleRow.setPadding(0, dp(6), 0, 0); // mt-1.5
                 TextView titleTv = tdTv(tdDiaryTitle(entry), 17, TD_INK, true);
                 titleTv.setSingleLine(true);
                 titleTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2951,7 +3309,7 @@ public class MainActivity extends Activity {
                             : "图 " + mediaArr.length();
                     titleRow.addView(tdPill(mLabel, TD_ALT, TD_DIM));
                 }
-                titleRow.addView(tv("›", 18, TD_DIM, false));
+                titleRow.addView(tdText("›", 18, TD_DIM, false, 24));
                 item.addView(titleRow);
                 item.setOnClickListener(v -> {
                     tdDiaryDate = date; tdView = "diary-detail"; showTodo();
@@ -3018,45 +3376,43 @@ public class MainActivity extends Activity {
         if (tdAddDate == null) tdAddDate = today;
         box.addView(tdWashi(true));
         LinearLayout card = tdCard(20, 5);
+        ((LinearLayout.LayoutParams) card.getLayoutParams()).bottomMargin = 0;
         LinearLayout head = tdRow();
-        head.addView(tdImg(R.drawable.td_cat_icon_0, 40, 34));
-        head.addView(tdSpacer(6, 1));
-        head.addView(tdTv("加一件待办", 20, TD_INK, true));
+        head.addView(tdImg(R.drawable.td_cat_icon_0, 41, 34)); // CatFace size34
         head.addView(tdSpacer(8, 1));
-        head.addView(tv("写下来就不怕忘", 12, TD_DIM, false));
+        head.addView(tdLine(tdTv("加一件待办", 20, TD_INK, true), 28));
+        head.addView(tdSpacer(8, 1));
+        head.addView(tdText("写下来就不怕忘", 12, TD_DIM, false, 16));
         card.addView(head);
         String[][] presets = {
             {"不背单词：复习 + 新词", "雅思"},
             {"BBC 6 Minute English 精听 1 篇", "雅思"},
             {"检查作业提交文件", "作业"},
         };
-        LinearLayout presetRow = new LinearLayout(this);
-        presetRow.setOrientation(LinearLayout.VERTICAL);
-        presetRow.setPadding(0, dp(12), 0, 0);
+        TdFlow presetRow = new TdFlow(6); // flex-wrap gap-1.5
+        presetRow.setPadding(0, dp(12), 0, 0); // mt-3
         for (String[] p : presets) {
-            TextView chip = tv("+ " + p[0], 12, TD_DIM, false);
+            TextView chip = tdText("+ " + p[0], 12, TD_DIM, false, 16);
             GradientDrawable g = new GradientDrawable();
             g.setColor(Color.TRANSPARENT); g.setCornerRadius(dp(999));
             g.setStroke(dp(1), TD_DIM, dp(4), dp(3));
             chip.setBackground(g);
-            chip.setPadding(dp(10), dp(4), dp(10), dp(4));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = dp(6);
-            chip.setLayoutParams(lp);
+            chip.setPadding(dp(10), dp(4), dp(10), dp(4)); // px-2.5 py-1
             chip.setOnClickListener(v -> { tdAddTitle = p[0]; tdAddCat = p[1]; showTodo(); });
             presetRow.addView(chip);
         }
         card.addView(presetRow);
         EditText titleIn = tdInput("要做什么？比如：交丝路短片", tdAddTitle, false);
         LinearLayout titleRow = tdRow();
+        titleRow.setPadding(0, dp(12), 0, 0); // form mt-3
         titleIn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         titleRow.addView(titleIn);
         titleRow.addView(tdSpacer(8, 1));
         final String[] timeVal = {""};
         final boolean[] starVal = {false};
         EditText noteIn = tdInput("备注（可不填），比如：视频 + 描述 PDF", "", false);
-        TextView err = tv("", 12, TD_INK, true);
+        TextView err = tdText("", 12, TD_INK, true, 16);
+        err.setPadding(0, dp(4), 0, 0);
         titleRow.addView(tdBlackBtn("🐾 添加", v -> {
             String title = titleIn.getText().toString().trim();
             if (title.isEmpty()) { err.setText("先写下要做的事哦"); return; }
@@ -3073,14 +3429,17 @@ public class MainActivity extends Activity {
         }));
         card.addView(titleRow);
         LinearLayout dcRow = tdRow();
-        dcRow.addView(tv("日期", 12, TD_DIM, false));
+        dcRow.setPadding(0, dp(10), 0, 0); // gap-2.5
+        dcRow.addView(tdText("日期", 12, TD_DIM, false, 16));
         dcRow.addView(tdSpacer(6, 1));
         TextView dateBtn = tdChip(tdAddDate, false, null);
+        dateBtn.setTextColor(TD_INK);
+        ((LinearLayout.LayoutParams) dateBtn.getLayoutParams()).bottomMargin = 0;
         dateBtn.setOnClickListener(v -> tdPickDate(tdAddDate, d -> {
             tdAddDate = d; dateBtn.setText(d);
         }));
         dcRow.addView(dateBtn);
-        dcRow.addView(tv("类别", 12, TD_DIM, false));
+        dcRow.addView(tdText("类别", 12, TD_DIM, false, 16));
         dcRow.addView(tdSpacer(6, 1));
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
@@ -3094,9 +3453,9 @@ public class MainActivity extends Activity {
         hsv.addView(catInner);
         dcRow.addView(hsv);
         card.addView(dcRow);
-        TextView more = tv(tdShowMore ? "收起备注 / 时间 / 重要" : "备注 / 时间 / 标重要", 12, TD_DIM, false);
+        TextView more = tdText(tdShowMore ? "收起备注 / 时间 / 重要" : "备注 / 时间 / 标重要", 12, TD_DIM, false, 16);
         more.setPaintFlags(more.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
-        more.setPadding(0, dp(8), 0, dp(8));
+        more.setPadding(0, dp(10), 0, 0); // gap-2.5
         more.setOnClickListener(v -> {
             tdAddTitle = titleIn.getText().toString();
             tdShowMore = !tdShowMore;
@@ -3126,10 +3485,12 @@ public class MainActivity extends Activity {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(0, dp(4), 0, dp(4));
+        cell.setPadding(0, dp(4), 0, dp(4)); // py-1
         cell.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         FrameLayout iconWrap = new FrameLayout(this);
-        iconWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(40)));
+        iconWrap.setClipChildren(false);
+        iconWrap.setClipToPadding(false);
+        iconWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(40))); // h-10 w-auto
         ImageView icon = tdImg(iconRes, 48, 40);
         icon.setLayoutParams(new FrameLayout.LayoutParams(dp(48), dp(40), Gravity.CENTER));
         iconWrap.addView(icon);
@@ -3142,12 +3503,13 @@ public class MainActivity extends Activity {
             dot.setBackground(g);
             FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(10), dp(10),
                     Gravity.TOP | Gravity.RIGHT);
-            dlp.topMargin = dp(1); dlp.rightMargin = dp(1);
+            dlp.topMargin = -dp(2); dlp.rightMargin = -dp(6); // -top-0.5 -right-1.5
             dot.setLayoutParams(dlp);
             iconWrap.addView(dot);
         }
         cell.addView(iconWrap);
-        TextView navLabel = tv(label, 11, active ? TD_INK : TD_DIM, active);
+        TextView navLabel = tdText(label, 11, active ? TD_INK : TD_DIM, active, 16);
+        navLabel.setPadding(0, dp(2), 0, 0); // gap-0.5
         navLabel.setGravity(Gravity.CENTER);
         navLabel.setSingleLine(true);
         navLabel.setLayoutParams(new LinearLayout.LayoutParams(
@@ -3167,7 +3529,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(20), dp(16), dp(120));
+        box.setPadding(dp(16), dp(20), dp(16), dp(144)); // px-4 pt-5 pb-36
         JSONArray tasks = tdTasks();
         switch (tdView) {
             case "vocab": tdVocabPage(box); break;
@@ -3193,7 +3555,7 @@ public class MainActivity extends Activity {
             FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            mlp.bottomMargin = dp(96);
+            mlp.bottomMargin = dp(96); // pb-24
             menu.setLayoutParams(mlp);
             String[][] items = {{"写日记", "write-diary"}, {"加待办", "add-task"}};
             int[] icons = {R.drawable.td_cat_icon_3, R.drawable.td_cat_icon_0};
@@ -3205,14 +3567,14 @@ public class MainActivity extends Activity {
                 GradientDrawable g = new GradientDrawable();
                 g.setColor(Color.WHITE); g.setCornerRadius(dp(16)); g.setStroke(dp(2), TD_INK);
                 item.setBackground(g);
-                item.setPadding(dp(16), dp(12), dp(16), dp(12));
+                item.setPadding(dp(12), dp(12), dp(12), dp(12)); // px-3 py-3
                 LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(112),
                         ViewGroup.LayoutParams.WRAP_CONTENT);
                 ilp.rightMargin = i == 0 ? dp(12) : 0;
                 item.setLayoutParams(ilp);
-                item.addView(tdImg(icons[i], 44, 36));
-                TextView label = tv(items[i][0], 14, TD_INK, true);
-                label.setPadding(0, dp(6), 0, 0);
+                item.addView(tdImg(icons[i], 43, 36)); // CatFace size36 高
+                TextView label = tdText(items[i][0], 14, TD_INK, false, 20);
+                label.setPadding(0, dp(6), 0, 0); // gap-1.5
                 item.addView(label);
                 item.setOnClickListener(v -> {
                     tdPlusOpen = false;
@@ -3225,9 +3587,32 @@ public class MainActivity extends Activity {
             root.addView(menu);
         }
         // 底部五格猫头导航
-        LinearLayout nav = new LinearLayout(this);
+        LinearLayout nav = new LinearLayout(this) {
+            @Override protected void dispatchDraw(Canvas c) {
+                try {
+                    android.graphics.Bitmap bmp = android.graphics.BitmapFactory
+                            .decodeResource(getResources(), R.drawable.td_halftone_star);
+                    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    paint.setAlpha(89); // opacity-35
+                    int w = getWidth(), h = getHeight();
+                    c.save();
+                    c.clipRect(0, 0, w, h);
+                    // size130 left-[8%] -bottom-14
+                    float x1 = w * 0.08f, y1 = h + dp(56) - dp(130);
+                    c.drawBitmap(bmp, null, new android.graphics.RectF(
+                            x1, y1, x1 + dp(130), y1 + dp(130)), paint);
+                    // size110 -right-6 -bottom-12 rotate-12
+                    float x2 = w + dp(24) - dp(110), y2 = h + dp(48) - dp(110);
+                    c.rotate(12, x2 + dp(55), y2 + dp(55));
+                    c.drawBitmap(bmp, null, new android.graphics.RectF(
+                            x2, y2, x2 + dp(110), y2 + dp(110)), paint);
+                    c.restore();
+                } catch (Exception ignored) {}
+                super.dispatchDraw(c);
+            }
+        };
         nav.setOrientation(LinearLayout.VERTICAL);
-        nav.setBackgroundColor(Color.argb(242, 255, 255, 255));
+        nav.setBackgroundColor(Color.argb(242, 255, 255, 255)); // surface/95
         FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM);
@@ -3239,7 +3624,7 @@ public class MainActivity extends Activity {
         nav.addView(navLine);
         LinearLayout navRow = tdRow();
         navRow.setGravity(Gravity.BOTTOM);
-        navRow.setPadding(dp(8), dp(6), dp(8), dp(6));
+        navRow.setPadding(dp(8), dp(6), dp(8), 0); // px-2 pt-1.5（底部 safe 区由系统栏外边距承担）
         boolean homeActive = tdView.equals("home") && !tdFilter.equals("done");
         boolean doneActive = tdView.equals("home") && tdFilter.equals("done");
         navRow.addView(tdNavCell(R.drawable.td_cat_icon_0, "首页", homeActive, v -> {
@@ -3252,6 +3637,7 @@ public class MainActivity extends Activity {
         LinearLayout plus = new LinearLayout(this);
         plus.setOrientation(LinearLayout.VERTICAL);
         plus.setGravity(Gravity.CENTER_HORIZONTAL);
+        plus.setPadding(0, dp(2), 0, dp(2)); // py-0.5
         plus.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         if (tdView.equals("write-diary") || tdView.equals("add-task") || tdPlusOpen) {
             GradientDrawable pg = new GradientDrawable();
@@ -3259,21 +3645,38 @@ public class MainActivity extends Activity {
             plus.setBackground(pg);
         }
         FrameLayout cdWrap = new FrameLayout(this);
-        cdWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(58), dp(52)));
+        cdWrap.setClipChildren(false);
+        cdWrap.setClipToPadding(false);
+        LinearLayout.LayoutParams cdWrapLp = new LinearLayout.LayoutParams(dp(58), dp(58));
+        cdWrapLp.topMargin = -dp(12); // -mt-3，唱片探出导航顶边
+        cdWrap.setLayoutParams(cdWrapLp);
         ImageView cd = tdImg(R.drawable.td_cd, 58, 58);
-        cd.setLayoutParams(new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        cd.setLayoutParams(new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER));
         cdWrap.addView(cd);
-        TextView plusMark = tv("+", 20, TD_INK, true);
-        plusMark.setGravity(Gravity.CENTER);
-        GradientDrawable pmg = new GradientDrawable();
-        pmg.setShape(GradientDrawable.OVAL); pmg.setColor(Color.WHITE);
-        plusMark.setBackground(pmg);
-        FrameLayout.LayoutParams pmlp = new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER);
-        pmlp.topMargin = -dp(6);
-        plusMark.setLayoutParams(pmlp);
+        View plusMark = new View(this) {
+            @Override protected void onDraw(Canvas c) {
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                paint.setColor(Color.WHITE);
+                c.drawCircle(getWidth() / 2f, getHeight() / 2f, dp(16), paint);
+                paint.setColor(TD_INK);
+                // 空间 SVG path M9 3h6v6h6v6h-6v6h-6v-6H3v-6h6Z（24 网格，18 显示）
+                float u = dp(18) / 24f, ox = getWidth() / 2f - dp(9), oy = getHeight() / 2f - dp(9);
+                android.graphics.Path path = new android.graphics.Path();
+                float[][] pts = {{9,3},{15,3},{15,9},{21,9},{21,15},{15,15},
+                        {15,21},{9,21},{9,15},{3,15},{3,9},{9,9}};
+                for (int i = 0; i < pts.length; i++) {
+                    float x = ox + pts[i][0] * u, y = oy + pts[i][1] * u;
+                    if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                }
+                path.close();
+                c.drawPath(path, paint);
+            }
+        };
+        plusMark.setLayoutParams(new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
         cdWrap.addView(plusMark);
         plus.addView(cdWrap);
-        TextView plusLabel = tv("添加", 11, TD_INK, true);
+        TextView plusLabel = tdText("添加", 11, TD_INK, true, 16);
+        plusLabel.setPadding(0, dp(2), 0, 0); // gap-0.5
         plusLabel.setGravity(Gravity.CENTER);
         plusLabel.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

@@ -52,7 +52,11 @@ import java.util.UUID;
  *   - 每条记录带 sync_id / updated_at(ms) / origin / deleted(墓碑)。
  *   - LWW：updated_at 大者胜；同时间 deleted 优先；再同则保留本地（保住本地媒体引用）。
  *   - 首次同步是并集：只在一边有的记录都保留，不覆盖丢数据。
- *   - 种子任务用确定性 id seed-task-<date>-<title 哈希>，和空间种子对齐不重复；
+ *   - 种子任务用确定性 id seed-task-<date>-<title 原文>，与空间 actions.ts 的
+ *     `seed-task-${date}-${title}` 逐字一致（旧版 App 用标题哈希、与空间对不上，
+ *     是重复条目的根源；旧哈希 id 在规范化时迁移成原文 id）；
+ *   - 次级去重：内容指纹相同（任务 标题+日期+备注 / 日记 日期+内容 /
+ *     背单词 日期）自动合并为一条、另一条墓碑，保留已勾选与 completed_date；
  *     日记 / 背单词按天唯一，用 diary-<date> / vocab-<date>。
  *   - 本地删除不真删，标记 deleted 墓碑留在数组里，UI 过滤不显示。
  *   - 媒体 file_id 用文件内容哈希，重复上传幂等；res: 内置图不上传。
@@ -292,6 +296,17 @@ public class SyncClient {
         long now = System.currentTimeMillis();
         List<JSONObject> oldList = toList(copy(oldRaw));
         List<JSONObject> newList = toList(copy(newArr));
+        List<JSONObject> seedTombs = new ArrayList<>();
+        if ("tasks".equals(kind)) {
+            for (JSONObject o : oldList) {
+                String oldSid = canonicalizeSeedId(o);
+                if (oldSid != null) seedTombs.add(seedTombstone(o, oldSid));
+            }
+            for (JSONObject o : newList) {
+                String oldSid = canonicalizeSeedId(o);
+                if (oldSid != null) seedTombs.add(seedTombstone(o, oldSid));
+            }
+        }
 
         Map<String, JSONObject> oldBySyncId = new HashMap<>();
         Map<String, List<JSONObject>> oldByFallback = new HashMap<>();
@@ -364,7 +379,13 @@ public class SyncClient {
             if (!tomb.has("updated_at")) putQuiet(tomb, "updated_at", 0);
             out.put(tomb);
         }
-        return out;
+        for (JSONObject tomb : seedTombs) out.put(tomb);
+        // 本地保存时也做次级去重：指纹相同的重复条目立刻合并+墓碑，不等下次同步
+        List<JSONObject> deduped = secondaryDedupe(kind, toList(out));
+        if ("tasks".equals(kind)) assignIntIds(deduped);
+        JSONArray result = new JSONArray();
+        for (JSONObject rec : deduped) result.put(rec);
+        return result;
     }
 
     private static String kindOf(String prefKey) {
@@ -378,8 +399,48 @@ public class SyncClient {
         return "date:" + rec.optString("date");
     }
 
+    // 与空间逐字一致：seed-task-<date>-<title 原文>（actions.ts seedDeadlines /
+    // exportSyncState 兜底都是这个格式）。不要再哈希，哈希版与空间对不上会重复。
     static String seedSyncId(String date, String title) {
+        return "seed-task-" + date + "-" + (title == null ? "" : title);
+    }
+
+    private static String legacySeedSyncId(String date, String title) {
         return "seed-task-" + date + "-" + sha256Hex(title == null ? "" : title).substring(0, 16);
+    }
+
+    /**
+     * 旧版哈希种子 id 迁移成空间原文 id，合并时才能按 id 直接对上。
+     * 返回被替换掉的旧 id（没迁移返回 null），调用方要给旧 id 补墓碑，
+     * 免得中转里旧哈希条目一直活着、每次同步又冒出来。
+     */
+    private static String canonicalizeSeedId(JSONObject rec) {
+        String sid = rec.optString("sync_id");
+        if (!sid.startsWith("seed-task-")) return null;
+        for (Object[] seed : SEED_TASKS) {
+            String seedDate = (String) seed[1];
+            String seedTitle = (String) seed[2];
+            if (sid.equals(legacySeedSyncId(seedDate, seedTitle))) {
+                putQuiet(rec, "sync_id", seedSyncId(seedDate, seedTitle));
+                return sid;
+            }
+        }
+        String date = rec.optString("date");
+        String title = rec.optString("title");
+        if (sid.equals(legacySeedSyncId(date, title))) {
+            putQuiet(rec, "sync_id", seedSyncId(date, title));
+            return sid;
+        }
+        return null;
+    }
+
+    private static JSONObject seedTombstone(JSONObject rec, String oldSid) {
+        JSONObject tomb = copy(rec);
+        putQuiet(tomb, "sync_id", oldSid);
+        putQuiet(tomb, "deleted", true);
+        putQuiet(tomb, "updated_at", rec.optLong("updated_at", 0) + 1);
+        putQuiet(tomb, "origin", "app");
+        return tomb;
     }
 
     private static String assignSyncId(String kind, JSONObject rec, Set<String> usedIds) {
@@ -422,6 +483,7 @@ public class SyncClient {
         JSONArray out = new JSONArray();
         Set<String> used = new HashSet<>();
         for (JSONObject rec : toList(copy(arr))) {
+            if ("tasks".equals(kind)) canonicalizeSeedId(rec);
             String sid = rec.optString("sync_id");
             if (sid.isEmpty() || used.contains(sid)) {
                 sid = assignSyncId(kind, rec, used);
@@ -589,8 +651,27 @@ public class SyncClient {
 
     private static JSONArray mergeKind(String kind, JSONArray local, JSONArray remote) {
         Map<String, JSONObject> byId = new LinkedHashMap<>();
-        for (JSONObject rec : toList(local)) byId.put(rec.optString("sync_id"), copy(rec));
+        List<JSONObject> seedTombs = new ArrayList<>();
+        for (JSONObject rec : toList(local)) {
+            if ("tasks".equals(kind)) {
+                String oldSid = canonicalizeSeedId(rec);
+                if (oldSid != null) seedTombs.add(seedTombstone(rec, oldSid));
+            }
+            String sid = rec.optString("sync_id");
+            JSONObject cur = byId.get(sid);
+            if (cur == null) byId.put(sid, copy(rec));
+            else {
+                JSONObject winner = pickWinner(cur, rec);
+                JSONObject w = copy(winner);
+                preserveLocalBits(kind, w, cur, winner == cur ? rec : cur);
+                byId.put(sid, w);
+            }
+        }
         for (JSONObject rec : toList(remote)) {
+            if ("tasks".equals(kind)) {
+                String oldSid = canonicalizeSeedId(rec);
+                if (oldSid != null) seedTombs.add(seedTombstone(rec, oldSid));
+            }
             String sid = rec.optString("sync_id");
             JSONObject cur = byId.get(sid);
             if (cur == null) {
@@ -604,6 +685,11 @@ public class SyncClient {
             }
         }
         List<JSONObject> merged = new ArrayList<>(byId.values());
+        // 旧哈希种子 id 的墓碑：同 id 已有更新的活记录时不覆盖
+        for (JSONObject tomb : seedTombs) {
+            JSONObject cur = byId.get(tomb.optString("sync_id"));
+            if (cur == null) merged.add(tomb);
+        }
         merged = secondaryDedupe(kind, merged);
         if ("tasks".equals(kind)) assignIntIds(merged);
         JSONArray out = new JSONArray();
@@ -649,46 +735,78 @@ public class SyncClient {
     }
 
     /**
-     * 次级去重：日记/背单词按天唯一、种子任务按日期+标题唯一。
-     * 两边 id 方案不一致时（比如对面用了 uuid），同一逻辑记录会出现两条：
-     * 两边都有真实时间戳就 LWW 留一条、另一条转墓碑推回去；
-     * 一边是首次同步前的旧数据（updated_at=0）且内容不同，就两条都留（并集不丢数据），
-     * 内容相同则只留一条。
+     * 次级去重（内容指纹）：id 方案不一致时同一逻辑记录会出现两条
+     * （旧哈希种子 id vs 空间原文 id、uuid vs 确定性 id 等）。
+     * 指纹：任务 = 标题+日期+备注，日记 = 日期+内容，背单词 = 日期
+     * （文本先 trim 并折叠连续空白）。指纹相同的活记录自动合并为一条：
+     * 保留较新者为本体、另一条转墓碑推回去；已勾选与 completed_date
+     * 任一边有就保留，不因合并丢勾选。
+     * 另外同逻辑键也分组：种子任务同日期+标题（备注可能两边种子文案不同）、
+     * 日记/背单词同日期（两边都按天唯一）。这类非指纹相同的情况，
+     * 若一边是首次同步前的旧数据（updated_at=0）且内容不同，两条都留
+     * （并集不丢数据）；都有真实时间戳则按 LWW 合并。
      */
     private static List<JSONObject> secondaryDedupe(String kind, List<JSONObject> merged) {
-        Map<String, List<JSONObject>> groups = new LinkedHashMap<>();
-        for (JSONObject rec : merged) {
-            String key = secondaryKey(kind, rec);
-            if (key != null) groups.computeIfAbsent(key, k -> new ArrayList<>()).add(rec);
+        List<JSONObject> alive = new ArrayList<>();
+        for (JSONObject rec : merged) if (!rec.optBoolean("deleted")) alive.add(rec);
+        int n = alive.size();
+        int[] parent = new int[n];
+        for (int i = 0; i < n; i++) parent[i] = i;
+        for (int i = 0; i < n; i++) {
+            for (int j = i + 1; j < n; j++) {
+                if (sameLogical(kind, alive.get(i), alive.get(j))) union(parent, i, j);
+            }
         }
+        Map<Integer, List<JSONObject>> groups = new LinkedHashMap<>();
+        for (int i = 0; i < n; i++)
+            groups.computeIfAbsent(find(parent, i), k -> new ArrayList<>()).add(alive.get(i));
+
         Set<JSONObject> drop = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         List<JSONObject> extraTombstones = new ArrayList<>();
         for (List<JSONObject> group : groups.values()) {
             if (group.size() < 2) continue;
-            // 墓碑不参与次级去重，只处理活着的重复
-            List<JSONObject> alive = new ArrayList<>();
-            for (JSONObject rec : group) if (!rec.optBoolean("deleted")) alive.add(rec);
-            if (alive.size() < 2) continue;
-            JSONObject winner = alive.get(0);
-            for (int i = 1; i < alive.size(); i++) {
-                JSONObject cand = alive.get(i);
-                JSONObject w = pickWinner(winner, cand);
-                JSONObject loser = w == winner ? cand : winner;
-                boolean unknownAge = Math.min(winner.optLong("updated_at", 0),
-                        cand.optLong("updated_at", 0)) == 0;
-                if (unknownAge && !logicalContentKey(kind, winner)
-                        .equals(logicalContentKey(kind, cand))) {
-                    continue; // 首次同步并集：内容不同两条都留，用户自己分辨
+            // 本体优先序：空间原文种子 id > 较新 > 已勾选 > 有 completed_date
+            List<JSONObject> sorted = new ArrayList<>(group);
+            Collections.sort(sorted, (a, b) -> {
+                int c = Boolean.compare(isCanonicalSeed(b), isCanonicalSeed(a));
+                if (c != 0) return c;
+                c = Long.compare(b.optLong("updated_at", 0), a.optLong("updated_at", 0));
+                if (c != 0) return c;
+                c = Boolean.compare(b.optBoolean("done"), a.optBoolean("done"));
+                if (c != 0) return c;
+                return Boolean.compare(!b.optString("completed_date").isEmpty(),
+                        !a.optString("completed_date").isEmpty());
+            });
+            List<JSONObject> kept = new ArrayList<>();
+            kept.add(sorted.get(0));
+            for (int i = 1; i < sorted.size(); i++) {
+                JSONObject cand = sorted.get(i);
+                JSONObject target = null;
+                for (JSONObject k : kept) {
+                    if (sameLogical(kind, k, cand)) { target = k; break; }
                 }
-                drop.add(loser);
-                JSONObject tomb = copy(loser);
+                if (target == null) { kept.add(cand); continue; }
+                boolean samePrint = fingerprint(kind, target).equals(fingerprint(kind, cand));
+                boolean unknownAge = Math.min(target.optLong("updated_at", 0),
+                        cand.optLong("updated_at", 0)) == 0;
+                if (!samePrint && unknownAge && !logicalContentKey(kind, target)
+                        .equals(logicalContentKey(kind, cand))) {
+                    kept.add(cand); // 首次同步并集：内容不同两条都留
+                    continue;
+                }
+                long maxUpdated = Math.max(target.optLong("updated_at", 0),
+                        cand.optLong("updated_at", 0));
+                boolean changed = mergeDuplicateFields(kind, target, cand);
+                if (changed) {
+                    putQuiet(target, "updated_at", maxUpdated + 1);
+                    putQuiet(target, "origin", "app");
+                }
+                drop.add(cand);
+                JSONObject tomb = copy(cand);
                 putQuiet(tomb, "deleted", true);
-                putQuiet(tomb, "updated_at",
-                        Math.max(winner.optLong("updated_at", 0),
-                                cand.optLong("updated_at", 0)) + 1);
+                putQuiet(tomb, "updated_at", maxUpdated + 1);
                 putQuiet(tomb, "origin", "app");
                 extraTombstones.add(tomb);
-                winner = w;
             }
         }
         List<JSONObject> out = new ArrayList<>();
@@ -697,15 +815,131 @@ public class SyncClient {
         return out;
     }
 
-    private static String secondaryKey(String kind, JSONObject rec) {
-        if ("diary".equals(kind) || "vocab".equals(kind)) {
-            String date = rec.optString("date");
-            return date.isEmpty() ? null : kind + ":" + date;
-        }
+    private static int find(int[] parent, int i) {
+        while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; }
+        return i;
+    }
+
+    private static void union(int[] parent, int i, int j) {
+        int a = find(parent, i), b = find(parent, j);
+        if (a != b) parent[a] = b;
+    }
+
+    private static boolean isCanonicalSeed(JSONObject rec) {
         String sid = rec.optString("sync_id");
-        if (sid.startsWith("seed-task-"))
-            return "seed:" + rec.optString("date") + ":" + rec.optString("title");
-        return null;
+        return sid.startsWith("seed-task-")
+                && sid.equals(seedSyncId(rec.optString("date"), rec.optString("title")));
+    }
+
+    private static String normText(String v) {
+        return v == null ? "" : v.trim().replaceAll("\\s+", " ");
+    }
+
+    /** 内容指纹：任务 标题+日期+备注 / 日记 日期+内容 / 背单词 日期。 */
+    private static String fingerprint(String kind, JSONObject rec) {
+        if ("tasks".equals(kind))
+            return "task\u0001" + normText(rec.optString("title")) + "\u0001"
+                    + rec.optString("date") + "\u0001" + normText(rec.optString("note"));
+        if ("diary".equals(kind))
+            return "diary\u0001" + rec.optString("date") + "\u0001"
+                    + normText(rec.optString("content"));
+        return "vocab\u0001" + rec.optString("date");
+    }
+
+    private static boolean sameLogical(String kind, JSONObject a, JSONObject b) {
+        if (fingerprint(kind, a).equals(fingerprint(kind, b))) {
+            // 空标题+空备注的任务指纹太弱（只剩日期），不凭它合并
+            if ("tasks".equals(kind) && normText(a.optString("title")).isEmpty())
+                return false;
+            if (!a.optString("date").isEmpty()) return true;
+            return false;
+        }
+        if ("tasks".equals(kind)) {
+            // 两边都是种子 id 且同日期+标题：备注文案两边种子可能不同，仍是同一条
+            return a.optString("sync_id").startsWith("seed-task-")
+                    && b.optString("sync_id").startsWith("seed-task-")
+                    && a.optString("date").equals(b.optString("date"))
+                    && normText(a.optString("title")).equals(normText(b.optString("title")))
+                    && !a.optString("date").isEmpty();
+        }
+        // 日记 / 背单词按天唯一
+        return !a.optString("date").isEmpty()
+                && a.optString("date").equals(b.optString("date"));
+    }
+
+    /**
+     * 把被合并条目的有用字段并入本体，返回本体是否被改动。
+     * 任务：已勾选任一边有就保留、completed_date 保留非空者；
+     * 本体不是较新者时类别/星标/截止时间/备注取较新者的。
+     * 日记：标题/心情/行程/雅思小记空缺互补，媒体取并集。
+     * 背单词：截图空缺互补，计数取较新者（本体全零时取对方）。
+     */
+    private static boolean mergeDuplicateFields(String kind, JSONObject winner,
+                                                JSONObject loser) {
+        String before = canonical(winner);
+        boolean loserNewer = loser.optLong("updated_at", 0)
+                > winner.optLong("updated_at", 0);
+        if ("tasks".equals(kind)) {
+            if (loserNewer) {
+                for (String f : new String[]{"note", "category", "starred", "due_time"})
+                    if (loser.has(f)) putQuiet(winner, f, loser.opt(f));
+            }
+            boolean done = winner.optBoolean("done") || loser.optBoolean("done");
+            String completed = winner.optString("completed_date");
+            if (completed.isEmpty()) completed = loser.optString("completed_date");
+            if (done) {
+                putQuiet(winner, "done", true);
+                if (!completed.isEmpty()) putQuiet(winner, "completed_date", completed);
+            }
+            if (winner.optLong("id") <= 0 && loser.optLong("id") > 0)
+                putQuiet(winner, "id", loser.optLong("id"));
+        } else if ("diary".equals(kind)) {
+            for (String f : new String[]{"title", "mood", "schedule", "ielts_note"}) {
+                if (winner.optString(f).isEmpty() && !loser.optString(f).isEmpty())
+                    putQuiet(winner, f, loser.optString(f));
+            }
+            if (loserNewer && !loser.optString("content").isEmpty()
+                    && !fingerprint(kind, winner).equals(fingerprint(kind, loser)))
+                putQuiet(winner, "content", loser.optString("content"));
+            JSONArray wm = winner.optJSONArray("media");
+            if (wm == null) { wm = new JSONArray(); putQuiet(winner, "media", wm); }
+            JSONArray lm = loser.optJSONArray("media");
+            if (lm != null) {
+                Set<String> have = new HashSet<>();
+                for (int i = 0; i < wm.length(); i++) have.add(wm.optString(i));
+                for (int i = 0; i < lm.length(); i++) {
+                    String ref = lm.optString(i);
+                    if (!ref.isEmpty() && !have.contains(ref)) wm.put(ref);
+                }
+            }
+            JSONObject wMeta = winner.optJSONObject("media_meta");
+            JSONObject lMeta = loser.optJSONObject("media_meta");
+            if (lMeta != null) {
+                if (wMeta == null) putQuiet(winner, "media_meta", copy(lMeta));
+                else {
+                    Iterator<String> keys = lMeta.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        if (!wMeta.has(k)) putQuiet(wMeta, k, lMeta.opt(k));
+                    }
+                }
+            }
+        } else { // vocab
+            boolean winnerZero = winner.optInt("new_count") == 0
+                    && winner.optInt("review_count") == 0
+                    && winner.optInt("study_minutes") == 0;
+            if (loserNewer || winnerZero) {
+                for (String f : new String[]{"new_count", "review_count", "study_minutes"})
+                    if (loser.has(f)) putQuiet(winner, f, loser.opt(f));
+            }
+            if (winner.optString("shot").isEmpty() && !loser.optString("shot").isEmpty()) {
+                putQuiet(winner, "shot", loser.optString("shot"));
+                if (winner.optJSONObject("media_meta") == null
+                        && loser.optJSONObject("media_meta") != null)
+                    putQuiet(winner, "media_meta", copy(loser.optJSONObject("media_meta")));
+            }
+        }
+        return !before.equals(canonical(winner));
     }
 
     /** 逻辑内容（不含 id/时间/媒体引用格式），次级去重判「内容是否相同」用。 */

@@ -1,1 +1,1 @@
-{"versionCode": 60, "versionName": "6.9", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v6.9：待办同步加了配对码入口。在「我 → 实验室 → 待办同步」填 Muse 给你的配对码点「配对」，令牌会自动填好、自动开启同步并立即同步一次，不用再手填长令牌；原来的手填令牌方式还在。"}
+{"versionCode": 61, "versionName": "7.0", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.0：待办小猫格式按空间 todolist 逐项对齐（头卡双猫/CD 尺寸、间距字号行高、筛选与搜索、日期分组、任务卡、底部五猫导航，背单词/日记/添加页一并对齐）；同步去重修复：种子任务 id 与空间统一，内容相同的重复任务/日记/背单词自动合并为一条，勾选状态不会丢。更新后进待办页会自动同步合并。"}
