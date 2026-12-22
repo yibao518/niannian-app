@@ -1,1 +1,1 @@
-{"versionCode": 62, "versionName": "7.1", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.1：紧急修复同步可能把待办清空的问题（种子任务 id 与空间重新统一为哈希式、旧墓碑不再连坐存活任务、重复条目不再生成变体 id、中转返回空数据时中止同步不覆盖本地）。更新后进待办页会自动同步。"}
+{"versionCode": 63, "versionName": "7.2", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.2：修复待办页与空间规则不一致——前一天勾掉的任务不再留在首页（只进已完成，今天勾的仍留首页），去掉「null 前」标签。同步回来的空值不再被误读。"}

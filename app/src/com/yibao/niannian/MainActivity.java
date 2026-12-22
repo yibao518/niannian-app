@@ -1034,11 +1034,24 @@ public class MainActivity extends Activity {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
     }
 
+    // org.json 的 optString 读到 JSON null 返回字符串 "null" 而非空串：
+    // 同步回来的 due_time/completed_date 空值是真 null，不归一化就会显示
+    // 「null 前」，且 completed_date="null" 字符串比较大于日期、被误判为
+    // 今天之后，往日已完成不归档。待办页所有字符串读取走这里。
+    private String tdStr(JSONObject o, String key) {
+        if (o == null) return "";
+        Object v = o.opt(key);
+        if (v == null || v == JSONObject.NULL) return "";
+        String s = String.valueOf(v);
+        return "null".equals(s) ? "" : s;
+    }
+
     // 勾选完成当天留在首页，第二天起只进「已完成」；旧数据已勾选无完成日期的视为往日完成
     private boolean tdArchivedDone(JSONObject t, String today) {
         if (!t.optBoolean("done")) return false;
-        String cd = t.optString("completed_date");
-        return cd.isEmpty() || cd.compareTo(today) < 0;
+        String cd = tdStr(t, "completed_date").trim();
+        if (!cd.matches("\\d{4}-\\d{2}-\\d{2}")) return true;
+        return cd.compareTo(today) < 0;
     }
 
     private java.util.Calendar tdParse(String key) {
@@ -1091,9 +1104,38 @@ public class MainActivity extends Activity {
     private JSONArray tdLoad(String prefKey) {
         try {
             String raw = prefs.getString(prefKey, "");
-            if (!raw.isEmpty()) return new JSONArray(raw);
+            if (!raw.isEmpty()) {
+                JSONArray arr = new JSONArray(raw);
+                tdScrubNulls(arr);
+                return arr;
+            }
         } catch (Exception ignored) {}
         return null;
+    }
+
+    // 旧版本把 JSON null 存成了字符串 "null"（due_time/completed_date 等），
+    // 读出来时递归洗成空串，界面与过滤都不再被它骗；下次保存/同步即落盘修正。
+    private void tdScrubNulls(Object node) {
+        try {
+            if (node instanceof JSONObject) {
+                JSONObject o = (JSONObject) node;
+                java.util.Iterator<String> keys = o.keys();
+                java.util.List<String> ks = new java.util.ArrayList<>();
+                while (keys.hasNext()) ks.add(keys.next());
+                for (String k : ks) {
+                    Object v = o.opt(k);
+                    if ("null".equals(v)) o.put(k, "");
+                    else tdScrubNulls(v);
+                }
+            } else if (node instanceof JSONArray) {
+                JSONArray a = (JSONArray) node;
+                for (int i = 0; i < a.length(); i++) {
+                    Object v = a.opt(i);
+                    if ("null".equals(v)) a.put(i, "");
+                    else tdScrubNulls(v);
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     // 本地增删改统一走这里：SyncClient.prepareSave 补 sync_id、给改过的记录
@@ -1825,7 +1867,7 @@ public class MainActivity extends Activity {
         long id = t.optLong("id");
         if (tdEditId == id) return tdTaskEdit(t);
         boolean done = t.optBoolean("done");
-        boolean overdue = !done && t.optString("date").compareTo(today) < 0;
+        boolean overdue = !done && tdStr(t, "date").compareTo(today) < 0;
         LinearLayout card = tdCard(16, 3);
         card.setPadding(dp(12), dp(12), dp(12) + dp(3), dp(12) + dp(3)); // p-3
         ((LinearLayout.LayoutParams) card.getLayoutParams()).bottomMargin = dp(10); // gap-2.5
@@ -1862,19 +1904,19 @@ public class MainActivity extends Activity {
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView title = tdText(t.optString("title"), 15, done ? TD_DIM : TD_INK, false, 24);
+        TextView title = tdText(tdStr(t, "title"), 15, done ? TD_DIM : TD_INK, false, 24);
         if (done) title.setPaintFlags(title.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         mid.addView(title);
-        if (!t.optString("note").isEmpty()) {
-            TextView note = tdText(t.optString("note"), 12, TD_DIM, false, 20);
+        if (!tdStr(t, "note").isEmpty()) {
+            TextView note = tdText(tdStr(t, "note"), 12, TD_DIM, false, 20);
             note.setPadding(0, dp(2), 0, 0); // mt-0.5
             mid.addView(note);
         }
         LinearLayout pills = tdRow();
         pills.setPadding(0, dp(6), 0, 0);
-        pills.addView(tdPill(t.optString("category"), TD_ALT, TD_INK));
-        if (!t.optString("due_time").isEmpty())
-            pills.addView(tdPill(t.optString("due_time") + " 前", TD_ALT, TD_INK));
+        pills.addView(tdPill(tdStr(t, "category"), TD_ALT, TD_INK));
+        if (!tdStr(t, "due_time").isEmpty())
+            pills.addView(tdPill(tdStr(t, "due_time") + " 前", TD_ALT, TD_INK));
         if (overdue) pills.addView(tdPill("逾期啦，先勾这件", Color.rgb(236,236,236), TD_INK));
         if (done) pills.addView(tdText("勾掉啦 ✓", 11, TD_DIM, false, 15));
         mid.addView(pills);

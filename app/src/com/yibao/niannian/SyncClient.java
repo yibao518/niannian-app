@@ -76,6 +76,27 @@ public class SyncClient {
     /** 本地三类数据的读写锁：MainActivity 保存与同步落盘互斥，免得互相覆盖。 */
     public static final Object DATA_LOCK = new Object();
 
+    // org.json 的 optString 读到 JSON null 会返回字符串 "null"，不是空串：
+    // 中转的 due_time/completed_date 等空值是真 null，直接 optString 会把
+    // "null" 存进本地，显示成「null 前」、completed_date="null" 还会被
+    // 当成今天之后的日期导致往日已完成不归档。所有字符串读取走这里归一化。
+    static String str(JSONObject o, String key) { return str(o, key, ""); }
+    static String str(JSONObject o, String key, String fallback) {
+        if (o == null) return fallback;
+        Object v = o.opt(key);
+        if (v == null || v == JSONObject.NULL) return fallback;
+        String s = String.valueOf(v);
+        return "null".equals(s) ? fallback : s;
+    }
+    static String str(JSONArray a, int i) { return str(a, i, ""); }
+    static String str(JSONArray a, int i, String fallback) {
+        if (a == null) return fallback;
+        Object v = a.opt(i);
+        if (v == null || v == JSONObject.NULL) return fallback;
+        String s = String.valueOf(v);
+        return "null".equals(s) ? fallback : s;
+    }
+
     public interface Callback {
         void onResult(boolean ok, String message, boolean changedLocal);
     }
@@ -216,7 +237,7 @@ public class SyncClient {
                 body.put("code", code);
                 body.put("role", "app");
                 JSONObject resp = requestJson("POST", base + "/v1/pair", null, body);
-                String newToken = resp.optString("token").trim();
+                String newToken = str(resp, "token").trim();
                 if (!newToken.isEmpty() && resp.optBoolean("ok", true)) {
                     prefs.edit()
                             .putString("sync_base", base)
@@ -320,7 +341,7 @@ public class SyncClient {
         Map<String, List<JSONObject>> oldByFallback = new HashMap<>();
         Set<String> usedIds = new HashSet<>();
         for (JSONObject o : oldList) {
-            String sid = o.optString("sync_id");
+            String sid = str(o, "sync_id");
             if (!sid.isEmpty()) {
                 oldBySyncId.computeIfAbsent(sid, k -> new ArrayList<>()).add(o);
                 usedIds.add(sid);
@@ -328,7 +349,7 @@ public class SyncClient {
             oldByFallback.computeIfAbsent(fallbackKey(kind, o), k -> new ArrayList<>()).add(o);
         }
         for (JSONObject o : newList) {
-            String sid = o.optString("sync_id");
+            String sid = str(o, "sync_id");
             if (!sid.isEmpty()) usedIds.add(sid);
         }
 
@@ -336,13 +357,13 @@ public class SyncClient {
         JSONArray out = new JSONArray();
         for (JSONObject rec : newList) {
             JSONObject old = null;
-            String sid = rec.optString("sync_id");
+            String sid = str(rec, "sync_id");
             if (!sid.isEmpty()) old = pickUnmatched(oldBySyncId.get(sid), matchedOld);
             if (old == null) {
                 old = pickUnmatched(oldByFallback.get(fallbackKey(kind, rec)), matchedOld);
             }
             if (old != null) matchedOld.add(old);
-            if (sid.isEmpty() && old != null) sid = old.optString("sync_id");
+            if (sid.isEmpty() && old != null) sid = str(old, "sync_id");
             if (sid.isEmpty()) sid = assignSyncId(kind, rec, usedIds);
             usedIds.add(sid);
             putQuiet(rec, "sync_id", sid);
@@ -353,7 +374,7 @@ public class SyncClient {
                     putQuiet(rec, "origin", "app");
                 } else {
                     if (!rec.has("updated_at")) putQuiet(rec, "updated_at", old.optLong("updated_at", 0));
-                    if (!rec.has("origin")) putQuiet(rec, "origin", old.optString("origin", "app"));
+                    if (!rec.has("origin")) putQuiet(rec, "origin", str(old, "origin", "app"));
                 }
             } else {
                 // 全新记录：种子预置了 updated_at=0 的尊重预置（让对面改过的种子赢），
@@ -370,8 +391,8 @@ public class SyncClient {
         // 新列表里存活记录的 id 集合：UI 保存包含它即代表它活着。
         Set<String> aliveNewIds = new HashSet<>();
         for (JSONObject rec : toList(out)) {
-            if (!rec.optBoolean("deleted") && !rec.optString("sync_id").isEmpty())
-                aliveNewIds.add(rec.optString("sync_id"));
+            if (!rec.optBoolean("deleted") && !str(rec, "sync_id").isEmpty())
+                aliveNewIds.add(str(rec, "sync_id"));
         }
         // 消失的旧记录 -> 墓碑（UI 已过滤掉墓碑，所以每次保存墓碑都会走这里，原样保留）。
         // 但未匹配旧记录若与新列表存活记录同 id（重复双份的另一份、或同 id 旧墓碑），
@@ -379,7 +400,7 @@ public class SyncClient {
         for (JSONObject o : oldList) {
             if (matchedOld.contains(o)) continue;
             JSONObject tomb = copy(o);
-            String sid = tomb.optString("sync_id");
+            String sid = str(tomb, "sync_id");
             if (sid.isEmpty()) {
                 sid = assignSyncId(kind, tomb, usedIds);
                 usedIds.add(sid);
@@ -428,7 +449,7 @@ public class SyncClient {
         Map<String, JSONObject> tombById = new LinkedHashMap<>();
         List<JSONObject> noId = new ArrayList<>();
         for (JSONObject rec : records) {
-            String sid = rec.optString("sync_id");
+            String sid = str(rec, "sync_id");
             if (sid.isEmpty()) { noId.add(rec); continue; }
             if (!rec.optBoolean("deleted")) {
                 JSONObject cur = aliveById.get(sid);
@@ -447,7 +468,7 @@ public class SyncClient {
         }
         List<JSONObject> out = new ArrayList<>();
         for (JSONObject rec : records) {
-            if (rec.optString("sync_id").isEmpty() || winners.contains(rec)) out.add(rec);
+            if (str(rec, "sync_id").isEmpty() || winners.contains(rec)) out.add(rec);
         }
         return out;
     }
@@ -460,7 +481,7 @@ public class SyncClient {
 
     private static String fallbackKey(String kind, JSONObject rec) {
         if ("tasks".equals(kind)) return "int:" + rec.optLong("id");
-        return "date:" + rec.optString("date");
+        return "date:" + str(rec, "date");
     }
 
     // 规范种子 id（与空间 / Worker 一致）：seed-task-<date>-<sha256(title) 前 16 位 hex>。
@@ -482,7 +503,7 @@ public class SyncClient {
      */
     static String canonicalizeSeedId(JSONObject rec) {
         if (rec.optBoolean("deleted")) return null;
-        String sid = rec.optString("sync_id");
+        String sid = str(rec, "sync_id");
         if (!sid.startsWith("seed-task-")) return null;
         for (Object[] seed : SEED_TASKS) {
             String seedDate = (String) seed[1];
@@ -492,8 +513,8 @@ public class SyncClient {
                 return sid;
             }
         }
-        String date = rec.optString("date");
-        String title = rec.optString("title");
+        String date = str(rec, "date");
+        String title = str(rec, "title");
         if (!title.isEmpty() && sid.equals(legacySeedSyncId(date, title))) {
             putQuiet(rec, "sync_id", seedSyncId(date, title));
             return sid;
@@ -514,8 +535,8 @@ public class SyncClient {
         String id = null;
         if ("tasks".equals(kind)) {
             long intId = rec.optLong("id");
-            String date = rec.optString("date");
-            String title = rec.optString("title");
+            String date = str(rec, "date");
+            String title = str(rec, "title");
             for (Object[] s : SEED_TASKS) {
                 int seedInt = (Integer) s[0];
                 String seedDate = (String) s[1];
@@ -532,10 +553,10 @@ public class SyncClient {
             }
             if (id == null) id = UUID.randomUUID().toString();
         } else if ("diary".equals(kind)) {
-            String date = rec.optString("date");
+            String date = str(rec, "date");
             id = date.isEmpty() ? UUID.randomUUID().toString() : "diary-" + date;
         } else {
-            String date = rec.optString("date");
+            String date = str(rec, "date");
             id = date.isEmpty() ? UUID.randomUUID().toString() : "vocab-" + date;
         }
         if (usedIds.contains(id) && !isDeterministicId(id)) {
@@ -558,7 +579,7 @@ public class SyncClient {
         Set<String> used = new HashSet<>();
         for (JSONObject rec : toList(copy(arr))) {
             if ("tasks".equals(kind)) canonicalizeSeedId(rec);
-            String sid = rec.optString("sync_id");
+            String sid = str(rec, "sync_id");
             if (sid.isEmpty()) {
                 sid = assignSyncId(kind, rec, used);
                 putQuiet(rec, "sync_id", sid);
@@ -766,7 +787,7 @@ public class SyncClient {
                 String oldSid = canonicalizeSeedId(rec);
                 if (oldSid != null) seedTombs.add(seedTombstone(rec, oldSid));
             }
-            String sid = rec.optString("sync_id");
+            String sid = str(rec, "sync_id");
             JSONObject cur = byId.get(sid);
             if (cur == null) byId.put(sid, copy(rec));
             else {
@@ -781,7 +802,7 @@ public class SyncClient {
                 String oldSid = canonicalizeSeedId(rec);
                 if (oldSid != null) seedTombs.add(seedTombstone(rec, oldSid));
             }
-            String sid = rec.optString("sync_id");
+            String sid = str(rec, "sync_id");
             JSONObject cur = byId.get(sid);
             if (cur == null) {
                 byId.put(sid, copy(rec));
@@ -796,7 +817,7 @@ public class SyncClient {
         List<JSONObject> merged = new ArrayList<>(byId.values());
         // legacy 原文种子 id 的墓碑：同 id 已有条目（存活或墓碑）时不重复加
         for (JSONObject tomb : seedTombs) {
-            JSONObject cur = byId.get(tomb.optString("sync_id"));
+            JSONObject cur = byId.get(str(tomb, "sync_id"));
             if (cur == null) merged.add(tomb);
         }
         // cleanupSameId：去重补的墓碑若与存活本体同 id 则丢弃（存活胜），
@@ -831,11 +852,11 @@ public class SyncClient {
                 JSONArray wm = winner.optJSONArray("media");
                 if (wm == null) { wm = new JSONArray(); putQuiet(winner, "media", wm); }
                 for (int i = 0; i < localMedia.length(); i++) {
-                    String ref = localMedia.optString(i);
+                    String ref = str(localMedia, i);
                     if (!ref.startsWith("res:")) continue;
                     boolean has = false;
                     for (int j = 0; j < wm.length(); j++)
-                        if (ref.equals(wm.optString(j))) has = true;
+                        if (ref.equals(str(wm, j))) has = true;
                     if (!has) wm.put(ref);
                 }
             }
@@ -885,8 +906,8 @@ public class SyncClient {
                 if (c != 0) return c;
                 c = Boolean.compare(b.optBoolean("done"), a.optBoolean("done"));
                 if (c != 0) return c;
-                return Boolean.compare(!b.optString("completed_date").isEmpty(),
-                        !a.optString("completed_date").isEmpty());
+                return Boolean.compare(!str(b, "completed_date").isEmpty(),
+                        !str(a, "completed_date").isEmpty());
             });
             List<JSONObject> kept = new ArrayList<>();
             kept.add(sorted.get(0));
@@ -937,9 +958,9 @@ public class SyncClient {
     }
 
     private static boolean isCanonicalSeed(JSONObject rec) {
-        String sid = rec.optString("sync_id");
+        String sid = str(rec, "sync_id");
         return sid.startsWith("seed-task-")
-                && sid.equals(seedSyncId(rec.optString("date"), rec.optString("title")));
+                && sid.equals(seedSyncId(str(rec, "date"), str(rec, "title")));
     }
 
     private static String normText(String v) {
@@ -949,33 +970,33 @@ public class SyncClient {
     /** 内容指纹：任务 标题+日期+备注 / 日记 日期+内容 / 背单词 日期。 */
     private static String fingerprint(String kind, JSONObject rec) {
         if ("tasks".equals(kind))
-            return "task\u0001" + normText(rec.optString("title")) + "\u0001"
-                    + rec.optString("date") + "\u0001" + normText(rec.optString("note"));
+            return "task\u0001" + normText(str(rec, "title")) + "\u0001"
+                    + str(rec, "date") + "\u0001" + normText(str(rec, "note"));
         if ("diary".equals(kind))
-            return "diary\u0001" + rec.optString("date") + "\u0001"
-                    + normText(rec.optString("content"));
-        return "vocab\u0001" + rec.optString("date");
+            return "diary\u0001" + str(rec, "date") + "\u0001"
+                    + normText(str(rec, "content"));
+        return "vocab\u0001" + str(rec, "date");
     }
 
     private static boolean sameLogical(String kind, JSONObject a, JSONObject b) {
         if (fingerprint(kind, a).equals(fingerprint(kind, b))) {
             // 空标题+空备注的任务指纹太弱（只剩日期），不凭它合并
-            if ("tasks".equals(kind) && normText(a.optString("title")).isEmpty())
+            if ("tasks".equals(kind) && normText(str(a, "title")).isEmpty())
                 return false;
-            if (!a.optString("date").isEmpty()) return true;
+            if (!str(a, "date").isEmpty()) return true;
             return false;
         }
         if ("tasks".equals(kind)) {
             // 两边都是种子 id 且同日期+标题：备注文案两边种子可能不同，仍是同一条
-            return a.optString("sync_id").startsWith("seed-task-")
-                    && b.optString("sync_id").startsWith("seed-task-")
-                    && a.optString("date").equals(b.optString("date"))
-                    && normText(a.optString("title")).equals(normText(b.optString("title")))
-                    && !a.optString("date").isEmpty();
+            return str(a, "sync_id").startsWith("seed-task-")
+                    && str(b, "sync_id").startsWith("seed-task-")
+                    && str(a, "date").equals(str(b, "date"))
+                    && normText(str(a, "title")).equals(normText(str(b, "title")))
+                    && !str(a, "date").isEmpty();
         }
         // 日记 / 背单词按天唯一
-        return !a.optString("date").isEmpty()
-                && a.optString("date").equals(b.optString("date"));
+        return !str(a, "date").isEmpty()
+                && str(a, "date").equals(str(b, "date"));
     }
 
     /**
@@ -996,8 +1017,8 @@ public class SyncClient {
                     if (loser.has(f)) putQuiet(winner, f, loser.opt(f));
             }
             boolean done = winner.optBoolean("done") || loser.optBoolean("done");
-            String completed = winner.optString("completed_date");
-            if (completed.isEmpty()) completed = loser.optString("completed_date");
+            String completed = str(winner, "completed_date");
+            if (completed.isEmpty()) completed = str(loser, "completed_date");
             if (done) {
                 putQuiet(winner, "done", true);
                 if (!completed.isEmpty()) putQuiet(winner, "completed_date", completed);
@@ -1006,20 +1027,20 @@ public class SyncClient {
                 putQuiet(winner, "id", loser.optLong("id"));
         } else if ("diary".equals(kind)) {
             for (String f : new String[]{"title", "mood", "schedule", "ielts_note"}) {
-                if (winner.optString(f).isEmpty() && !loser.optString(f).isEmpty())
-                    putQuiet(winner, f, loser.optString(f));
+                if (str(winner, f).isEmpty() && !str(loser, f).isEmpty())
+                    putQuiet(winner, f, str(loser, f));
             }
-            if (loserNewer && !loser.optString("content").isEmpty()
+            if (loserNewer && !str(loser, "content").isEmpty()
                     && !fingerprint(kind, winner).equals(fingerprint(kind, loser)))
-                putQuiet(winner, "content", loser.optString("content"));
+                putQuiet(winner, "content", str(loser, "content"));
             JSONArray wm = winner.optJSONArray("media");
             if (wm == null) { wm = new JSONArray(); putQuiet(winner, "media", wm); }
             JSONArray lm = loser.optJSONArray("media");
             if (lm != null) {
                 Set<String> have = new HashSet<>();
-                for (int i = 0; i < wm.length(); i++) have.add(wm.optString(i));
+                for (int i = 0; i < wm.length(); i++) have.add(str(wm, i));
                 for (int i = 0; i < lm.length(); i++) {
-                    String ref = lm.optString(i);
+                    String ref = str(lm, i);
                     if (!ref.isEmpty() && !have.contains(ref)) wm.put(ref);
                 }
             }
@@ -1043,8 +1064,8 @@ public class SyncClient {
                 for (String f : new String[]{"new_count", "review_count", "study_minutes"})
                     if (loser.has(f)) putQuiet(winner, f, loser.opt(f));
             }
-            if (winner.optString("shot").isEmpty() && !loser.optString("shot").isEmpty()) {
-                putQuiet(winner, "shot", loser.optString("shot"));
+            if (str(winner, "shot").isEmpty() && !str(loser, "shot").isEmpty()) {
+                putQuiet(winner, "shot", str(loser, "shot"));
                 if (winner.optJSONObject("media_meta") == null
                         && loser.optJSONObject("media_meta") != null)
                     putQuiet(winner, "media_meta", copy(loser.optJSONObject("media_meta")));
@@ -1066,11 +1087,11 @@ public class SyncClient {
             JSONArray m = rec.optJSONArray("media");
             int n = 0;
             if (m != null) for (int i = 0; i < m.length(); i++)
-                if (!m.optString(i).startsWith("res:")) n++;
+                if (!str(m, i).startsWith("res:")) n++;
             putQuiet(c, "media_count", n);
         }
         if ("vocab".equals(kind))
-            putQuiet(c, "has_shot", !rec.optString("shot").isEmpty());
+            putQuiet(c, "has_shot", !str(rec, "shot").isEmpty());
         return canonical(c);
     }
 
@@ -1092,11 +1113,11 @@ public class SyncClient {
         Map<String, JSONObject> metaById = new HashMap<>();
         for (JSONObject rec : toList(from)) {
             JSONObject meta = rec.optJSONObject("media_meta");
-            if (meta != null) metaById.put(rec.optString("sync_id"), meta);
+            if (meta != null) metaById.put(str(rec, "sync_id"), meta);
         }
         if (metaById.isEmpty()) return;
         for (JSONObject rec : toList(to)) {
-            JSONObject meta = metaById.get(rec.optString("sync_id"));
+            JSONObject meta = metaById.get(str(rec, "sync_id"));
             if (meta == null) continue;
             JSONObject cur = rec.optJSONObject("media_meta");
             if (cur == null) {
@@ -1119,11 +1140,11 @@ public class SyncClient {
         JSONArray out = new JSONArray();
         if (remote == null) return out;
         Map<String, JSONObject> localById = new HashMap<>();
-        for (JSONObject rec : toList(local)) localById.put(rec.optString("sync_id"), rec);
+        for (JSONObject rec : toList(local)) localById.put(str(rec, "sync_id"), rec);
         for (int i = 0; i < remote.length(); i++) {
             JSONObject r = remote.optJSONObject(i);
             if (r == null) continue;
-            String sid = r.optString("sync_id");
+            String sid = str(r, "sync_id");
             if (sid.isEmpty()) {
                 Object idObj = r.opt("id");
                 sid = idObj instanceof String ? (String) idObj : "";
@@ -1133,28 +1154,28 @@ public class SyncClient {
             putQuiet(rec, "sync_id", sid);
             putQuiet(rec, "updated_at", r.optLong("updated_at", 0));
             putQuiet(rec, "deleted", r.optBoolean("deleted"));
-            putQuiet(rec, "origin", r.optString("origin", "space"));
+            putQuiet(rec, "origin", str(r, "origin", "space"));
             JSONObject localMatch = localById.get(sid);
             if ("tasks".equals(kind)) {
                 Object idObj = r.opt("id");
                 long intId = localMatch != null ? localMatch.optLong("id")
                         : (idObj instanceof Number ? ((Number) idObj).longValue() : 0);
                 putQuiet(rec, "id", intId);
-                putQuiet(rec, "date", r.optString("date"));
-                putQuiet(rec, "title", r.optString("title"));
-                putQuiet(rec, "note", r.optString("note"));
-                putQuiet(rec, "category", r.optString("category", "日常"));
+                putQuiet(rec, "date", str(r, "date"));
+                putQuiet(rec, "title", str(r, "title"));
+                putQuiet(rec, "note", str(r, "note"));
+                putQuiet(rec, "category", str(r, "category", "日常"));
                 putQuiet(rec, "starred", r.optBoolean("starred"));
-                putQuiet(rec, "due_time", r.optString("due_time"));
+                putQuiet(rec, "due_time", str(r, "due_time"));
                 putQuiet(rec, "done", r.optBoolean("done"));
-                putQuiet(rec, "completed_date", r.optString("completed_date"));
+                putQuiet(rec, "completed_date", str(r, "completed_date"));
             } else if ("diary".equals(kind)) {
-                putQuiet(rec, "date", r.optString("date"));
-                putQuiet(rec, "title", r.optString("title"));
-                putQuiet(rec, "content", r.optString("content"));
-                putQuiet(rec, "mood", r.optString("mood"));
-                putQuiet(rec, "schedule", r.optString("schedule"));
-                putQuiet(rec, "ielts_note", r.optString("ielts_note"));
+                putQuiet(rec, "date", str(r, "date"));
+                putQuiet(rec, "title", str(r, "title"));
+                putQuiet(rec, "content", str(r, "content"));
+                putQuiet(rec, "mood", str(r, "mood"));
+                putQuiet(rec, "schedule", str(r, "schedule"));
+                putQuiet(rec, "ielts_note", str(r, "ielts_note"));
                 JSONArray media = new JSONArray();
                 JSONObject meta = new JSONObject();
                 JSONArray rm = r.optJSONArray("media");
@@ -1163,11 +1184,11 @@ public class SyncClient {
                         JSONObject item = rm.optJSONObject(j);
                         String fileId, itemKind, mime;
                         if (item != null) {
-                            fileId = item.optString("file_id");
-                            itemKind = item.optString("kind", "image");
-                            mime = item.optString("mime", "");
+                            fileId = str(item, "file_id");
+                            itemKind = str(item, "kind", "image");
+                            mime = str(item, "mime", "");
                         } else {
-                            String s = rm.optString(j);
+                            String s = str(rm, j);
                             if (s.startsWith("res:")) { media.put(s); continue; }
                             fileId = s; itemKind = "image"; mime = "";
                         }
@@ -1187,11 +1208,11 @@ public class SyncClient {
                 putQuiet(rec, "media", media);
                 putQuiet(rec, "media_meta", meta);
             } else { // vocab
-                putQuiet(rec, "date", r.optString("date"));
+                putQuiet(rec, "date", str(r, "date"));
                 putQuiet(rec, "new_count", r.optInt("new_count"));
                 putQuiet(rec, "review_count", r.optInt("review_count"));
                 putQuiet(rec, "study_minutes", r.optInt("study_minutes"));
-                String fileId = r.optString("screenshot_file_id");
+                String fileId = str(r, "screenshot_file_id");
                 if (fileId.isEmpty() || "null".equals(fileId)) {
                     putQuiet(rec, "shot", "");
                 } else {
@@ -1229,7 +1250,7 @@ public class SyncClient {
                 while (keys.hasNext()) {
                     String ref = keys.next();
                     JSONObject mm = meta.optJSONObject(ref);
-                    if (mm != null && fileId.equals(mm.optString("file_id"))
+                    if (mm != null && fileId.equals(str(mm, "file_id"))
                             && !ref.startsWith("syncfile:")) {
                         return ref;
                     }
@@ -1278,35 +1299,35 @@ public class SyncClient {
                                     Set<String> excluded, List<String> notes) throws Exception {
         JSONArray out = new JSONArray();
         for (JSONObject rec : toList(merged)) {
-            String sid = rec.optString("sync_id");
+            String sid = str(rec, "sync_id");
             JSONObject wire = new JSONObject();
             putQuiet(wire, "id", sid);
             putQuiet(wire, "sync_id", sid);
             putQuiet(wire, "updated_at", rec.optLong("updated_at", 0));
-            putQuiet(wire, "origin", rec.optString("origin", "app"));
+            putQuiet(wire, "origin", str(rec, "origin", "app"));
             putQuiet(wire, "deleted", rec.optBoolean("deleted"));
             try {
                 if ("tasks".equals(kind)) {
-                    putQuiet(wire, "date", rec.optString("date"));
-                    putQuiet(wire, "title", rec.optString("title"));
-                    putQuiet(wire, "note", rec.optString("note"));
-                    putQuiet(wire, "category", rec.optString("category"));
+                    putQuiet(wire, "date", str(rec, "date"));
+                    putQuiet(wire, "title", str(rec, "title"));
+                    putQuiet(wire, "note", str(rec, "note"));
+                    putQuiet(wire, "category", str(rec, "category"));
                     putQuiet(wire, "starred", rec.optBoolean("starred"));
-                    putQuiet(wire, "due_time", rec.optString("due_time"));
+                    putQuiet(wire, "due_time", str(rec, "due_time"));
                     putQuiet(wire, "done", rec.optBoolean("done"));
-                    putQuiet(wire, "completed_date", rec.optString("completed_date"));
+                    putQuiet(wire, "completed_date", str(rec, "completed_date"));
                 } else if ("diary".equals(kind)) {
-                    putQuiet(wire, "date", rec.optString("date"));
-                    putQuiet(wire, "title", rec.optString("title"));
-                    putQuiet(wire, "content", rec.optString("content"));
-                    putQuiet(wire, "mood", rec.optString("mood"));
-                    putQuiet(wire, "schedule", rec.optString("schedule"));
-                    putQuiet(wire, "ielts_note", rec.optString("ielts_note"));
+                    putQuiet(wire, "date", str(rec, "date"));
+                    putQuiet(wire, "title", str(rec, "title"));
+                    putQuiet(wire, "content", str(rec, "content"));
+                    putQuiet(wire, "mood", str(rec, "mood"));
+                    putQuiet(wire, "schedule", str(rec, "schedule"));
+                    putQuiet(wire, "ielts_note", str(rec, "ielts_note"));
                     JSONArray media = new JSONArray();
                     JSONArray localMedia = rec.optJSONArray("media");
                     if (localMedia != null) {
                         for (int i = 0; i < localMedia.length(); i++) {
-                            String ref = localMedia.optString(i);
+                            String ref = str(localMedia, i);
                             if (ref.isEmpty() || ref.startsWith("res:")) continue; // 内置图不上传
                             JSONObject item = uploadRef(ctx, base, token, rec, ref,
                                     knownFileIds, notes);
@@ -1315,16 +1336,16 @@ public class SyncClient {
                     }
                     putQuiet(wire, "media", media);
                 } else { // vocab
-                    putQuiet(wire, "date", rec.optString("date"));
+                    putQuiet(wire, "date", str(rec, "date"));
                     putQuiet(wire, "new_count", rec.optInt("new_count"));
                     putQuiet(wire, "review_count", rec.optInt("review_count"));
                     putQuiet(wire, "study_minutes", rec.optInt("study_minutes"));
-                    String shot = rec.optString("shot");
+                    String shot = str(rec, "shot");
                     String fileId = "";
                     if (!shot.isEmpty() && !shot.startsWith("res:")) {
                         JSONObject item = uploadRef(ctx, base, token, rec, shot,
                                 knownFileIds, notes);
-                        if (item != null) fileId = item.optString("file_id");
+                        if (item != null) fileId = str(item, "file_id");
                     }
                     putQuiet(wire, "screenshot_file_id", fileId);
                 }
@@ -1351,9 +1372,9 @@ public class SyncClient {
                                         List<String> notes) throws Exception {
         JSONObject meta = rec.optJSONObject("media_meta");
         JSONObject mm = meta != null ? meta.optJSONObject(ref) : null;
-        String knownId = mm != null ? mm.optString("file_id") : "";
-        String kind = mm != null ? mm.optString("kind", "") : "";
-        String mime = mm != null ? mm.optString("mime", "") : "";
+        String knownId = mm != null ? str(mm, "file_id") : "";
+        String kind = mm != null ? str(mm, "kind", "") : "";
+        String mime = mm != null ? str(mm, "mime", "") : "";
         boolean deleted = rec.optBoolean("deleted");
 
         if (ref.startsWith("syncfile:")) {
