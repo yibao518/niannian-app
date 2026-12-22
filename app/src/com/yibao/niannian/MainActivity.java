@@ -899,6 +899,13 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
 
+        box.addView(tv("念念表情包 · 乖巧", 13, GREY, false));
+        box.addView(stickerGrid(c, new String[][]{{"我乖乖的"}, {"抱爱心"}}));
+        box.addView(tv("心动", 13, GREY, false));
+        box.addView(stickerGrid(c, new String[][]{{"星星眼"}, {"心动"}, {"盯"}}));
+        box.addView(tv("安慰", 13, GREY, false));
+        box.addView(stickerGrid(c, new String[][]{{"拍拍"}}));
+
         String recent = prefs.getString("recent_emojis", "");
         if (!recent.isEmpty()) {
             box.addView(tv("最近使用", 13, GREY, false));
@@ -956,6 +963,74 @@ public class MainActivity extends Activity {
         scroll.addView(box);
         panel.addView(scroll);
         return panel;
+    }
+
+    private LinearLayout stickerGrid(Contact c, String[][] items) {
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = null;
+        for (int i = 0; i < items.length; i++) {
+            if (i % 5 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                grid.addView(row);
+            }
+            String name = items[i][0];
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            cell.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            ImageView img = new ImageView(this);
+            img.setImageResource(stickerRes(name));
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(58), dp(58));
+            ip.setMargins(dp(3), dp(3), dp(3), dp(1));
+            img.setLayoutParams(ip);
+            cell.addView(img);
+            TextView label = tv(name, 12, GREY, false);
+            label.setGravity(Gravity.CENTER);
+            cell.addView(label);
+            cell.setOnClickListener(v -> sendSticker(c, name));
+            row.addView(cell);
+        }
+        return grid;
+    }
+
+    private void sendSticker(Contact c, String name) {
+        String content = "[表情包:" + name + "]";
+        JSONArray h = history(c.id);
+        try {
+            JSONObject o = new JSONObject();
+            o.put("role", "user");
+            o.put("content", content);
+            o.put("time", System.currentTimeMillis());
+            h.put(o);
+        } catch (Exception ignored) {}
+        saveHistory(c.id, h);
+        addBubble(true, content, false);
+        TextView typing = addBubble(false, "正在输入…", true);
+        new Thread(() -> {
+            String reply;
+            try { reply = hasApi() ? callApi(c, h) : localReply(c, "表情包"); }
+            catch (Exception e) { reply = "这个表情好可爱，我先存下了。"; }
+            String finalReply = reply;
+            runOnUiThread(() -> {
+                if (msgBox != null && typing.getParent() != null)
+                    msgBox.removeView((View) typing.getParent());
+                JSONArray h2 = history(c.id);
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("role", "assistant");
+                    o.put("content", finalReply);
+                    o.put("time", System.currentTimeMillis());
+                    h2.put(o);
+                } catch (Exception ignored) {}
+                saveHistory(c.id, h2);
+                for (String part : finalReply.split("\n\n"))
+                    if (!part.trim().isEmpty()) addBubble(false, part.trim(), false);
+            });
+        }).start();
     }
 
     private LinearLayout emojiGrid(Contact c, String emojis) {
@@ -2145,14 +2220,12 @@ public class MainActivity extends Activity {
 
     private int stickerRes(String name) {
         switch (name) {
-            case "小猫": return R.drawable.sticker_cat;
-            case "小猫2": return R.drawable.sticker_cat2;
-            case "波点兔": return R.drawable.sticker_polka_bunny;
-            case "爱心": return R.drawable.sticker_heart;
-            case "星星": return R.drawable.sticker_star;
-            case "月亮": return R.drawable.sticker_moon;
-            case "翅膀": return R.drawable.sticker_wings;
-            case "创可贴": return R.drawable.sticker_bandaid;
+            case "我乖乖的": return R.drawable.stk_guai;
+            case "抱爱心": return R.drawable.stk_bao;
+            case "拍拍": return R.drawable.stk_pai;
+            case "星星眼": return R.drawable.stk_xing;
+            case "心动": return R.drawable.stk_xindong;
+            case "盯": return R.drawable.stk_ding;
             default: return 0;
         }
     }
@@ -2169,7 +2242,7 @@ public class MainActivity extends Activity {
 
     private String stickerInstruction() {
         StringBuilder sb = new StringBuilder(
-            "\n你有一个表情包库，合适的时候可以发一个表情包：单独一行写 [表情包:名字]，前后空一行。可用：小猫、小猫2、波点兔、爱心、星星、月亮、翅膀、创可贴");
+            "\n你有一个表情包库，合适的时候可以发一个表情包：单独一行写 [表情包:名字]，前后空一行。可用：我乖乖的（乖巧讨好）、抱爱心（喜欢撒娇）、拍拍（安慰哄人）、星星眼（崇拜期待）、心动（喜欢害羞）、盯（认真注视）");
         try {
             int n = new JSONArray(prefs.getString("custom_emojis", "[]")).length();
             for (int i = 1; i <= n; i++) sb.append("、自定义").append(i);
