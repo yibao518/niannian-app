@@ -354,8 +354,10 @@ public class ChatGptAuth {
     public String generateImage(String prompt) throws Exception {
         JSONObject body = new JSONObject();
         body.put("model", model().isEmpty() ? "gpt-5" : model());
-        body.put("input", prompt);
+        body.put("input", new JSONArray().put(new JSONObject()
+                .put("role", "user").put("content", prompt)));
         body.put("tools", new JSONArray().put(new JSONObject().put("type", "image_generation")));
+        body.put("tool_choice", new JSONObject().put("type", "image_generation"));
         body.put("store", false);
         body.put("stream", true);
         HttpURLConnection conn = (HttpURLConnection) new URL(RESOURCE + "/responses").openConnection();
