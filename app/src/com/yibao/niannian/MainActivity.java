@@ -1738,7 +1738,15 @@ public class MainActivity extends Activity {
                 String b64;
                 if ("chatgpt".equals(providerFor(c))) {
                     if (!chatGpt().connected()) throw new Exception("ChatGPT 还没连接");
-                    b64 = chatGpt().generateImage(prompt);
+                    try {
+                        b64 = chatGpt().generateImage(prompt);
+                    } catch (Exception e) {
+                        String key = apiPref(c, "api_key", "").trim();
+                        if (key.isEmpty())
+                            throw new Exception("Plus 额度不支持画图，要在 API 设置里填一个能画图的 Key");
+                        b64 = ApiClient.generateImage(
+                                apiPref(c, "base_url", "https://api.openai.com/v1"), key, prompt);
+                    }
                 } else {
                     b64 = ApiClient.generateImage(
                             apiPref(c, "base_url", "https://api.openai.com/v1"),
