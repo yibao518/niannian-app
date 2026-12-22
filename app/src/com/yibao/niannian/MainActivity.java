@@ -2254,6 +2254,18 @@ public class MainActivity extends Activity {
     private boolean loadSticker(ImageView img, String name) {
         int res = stickerRes(name);
         if (res != 0) { img.setImageResource(res); return true; }
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            try {
+                android.graphics.ImageDecoder.Source src = android.graphics.ImageDecoder
+                        .createSource(getAssets(), "stickers/" + name + ".gif");
+                android.graphics.drawable.Drawable d =
+                        android.graphics.ImageDecoder.decodeDrawable(src);
+                img.setImageDrawable(d);
+                if (d instanceof android.graphics.drawable.Animatable)
+                    ((android.graphics.drawable.Animatable) d).start();
+                return true;
+            } catch (Exception ignored) {}
+        }
         try {
             java.io.InputStream in = getAssets().open("stickers/" + name + ".jpg");
             Bitmap bmp = BitmapFactory.decodeStream(in); in.close();
