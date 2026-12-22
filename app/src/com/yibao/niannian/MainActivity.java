@@ -231,6 +231,9 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2001);
         }
         prefs = getSharedPreferences("niannian", MODE_PRIVATE);
+        if (prefs.getString("update_url", "").trim().isEmpty())
+            prefs.edit().putString("update_url",
+                    "https://raw.githubusercontent.com/yibao518/niannian-app/main/update.json").apply();
         applyThemeColors();
         contacts.add(new Contact("niannian", "念念", R.drawable.avatar_niannian,
                 "怡宝，我在这里陪你呀", "刚刚", 0,
