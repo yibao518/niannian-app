@@ -197,6 +197,7 @@ public class MainActivity extends Activity {
     private EditText input;
     private View rootView;
     private float touchDownX;
+    private float touchDownY;
     private boolean edgeTracking;
     private String composeSavedText = "";
     private String composeImageUri = "";
@@ -384,6 +385,16 @@ public class MainActivity extends Activity {
                     break;
             }
         }
+        if ("list".equals(screen)) {
+            switch (e.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    touchDownY = e.getRawY();
+                    break;
+                case MotionEvent.ACTION_UP:
+                    if (e.getRawY() - touchDownY > dp(140)) showTodoPanel();
+                    break;
+            }
+        }
         return super.dispatchTouchEvent(e);
     }
 
@@ -402,6 +413,7 @@ public class MainActivity extends Activity {
         else if ("remark".equals(screen)) showProfile();
         else if ("settings".equals(screen) && settingsContact != null) showChatInfo();
         else if ("lab".equals(screen) || "favorites".equals(screen) || "about".equals(screen)) showTab("me");
+        else if ("todo".equals(screen)) showList();
         else if ("groupcreate".equals(screen) || "addfriend".equals(screen)) showList();
         else if ("lightbox".equals(screen)) { if (momentsFilter != null || lightboxFromMoments) showMomentsOf(momentsFilter); else openChat(current); }
         else showList();
@@ -688,6 +700,170 @@ public class MainActivity extends Activity {
         });
         box.addView(checkUpdate);
         box.addView(status);
+        scroll.addView(box);
+        root.addView(scroll);
+        setRoot(root);
+    }
+
+    private void showTodoPanel() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(20), dp(24), dp(20));
+        TextView title = tv("最近", 16, GREY, false);
+        title.setGravity(Gravity.CENTER);
+        box.addView(title);
+        LinearLayout entry = new LinearLayout(this);
+        entry.setOrientation(LinearLayout.VERTICAL);
+        entry.setGravity(Gravity.CENTER_HORIZONTAL);
+        entry.setPadding(0, dp(20), 0, dp(6));
+        entry.addView(avatarView(R.drawable.avatar_bodian, 64));
+        TextView label = tv("待办小猫", 14, TEXT, false);
+        label.setPadding(0, dp(8), 0, 0);
+        entry.addView(label);
+        box.addView(entry);
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setView(box).create();
+        entry.setOnClickListener(v -> { dlg.dismiss(); showTodo(); });
+        dlg.show();
+    }
+
+    private JSONArray todoItems() {
+        try {
+            String raw = prefs.getString("todo_items", "");
+            if (!raw.isEmpty()) return new JSONArray(raw);
+        } catch (Exception ignored) {}
+        JSONArray seed = new JSONArray();
+        String[][] rows = {
+            {"2026-12-23", "犀牛建模第二个案例（校企联合实践检查）", "0"},
+            {"2026-12-24 23:00", "交丝路短片", "0"},
+            {"2026-12-25", "交涂灵网页小游戏", "1"},
+            {"2026-12-25 18:00", "交 3D video 最终作业（视频+描述PDF）", "0"},
+            {"2026-12-26", "在浙学考试截止", "0"},
+            {"2026-12-28", "旁听者游戏交互项目（约28-30日）", "0"},
+            {"2026-12-30", "绘本创作结课（约30-31日）", "0"},
+            {"2027-01-05 17:00", "好创意大赛截止", "0"},
+            {"2027-01-10", "取消订阅 VPN", "0"},
+        };
+        try {
+            for (String[] r : rows) {
+                JSONObject o = new JSONObject();
+                o.put("date", r[0]); o.put("title", r[1]);
+                o.put("done", "1".equals(r[2]));
+                seed.put(o);
+            }
+        } catch (Exception ignored) {}
+        prefs.edit().putString("todo_items", seed.toString()).apply();
+        return seed;
+    }
+
+    private void saveTodo(JSONArray arr) {
+        prefs.edit().putString("todo_items", arr.toString()).apply();
+    }
+
+    private void showTodo() {
+        screen = "todo";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar("待办小猫", true, null, ""));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(12), dp(16), dp(24));
+        JSONArray items = todoItems();
+        int doneCount = 0;
+        for (int i = 0; i < items.length(); i++)
+            if (items.optJSONObject(i) != null && items.optJSONObject(i).optBoolean("done")) doneCount++;
+        TextView head = tv("TO DO LIST · 已完成 " + doneCount + "/" + items.length(), 15, GREY, true);
+        head.setPadding(0, dp(4), 0, dp(10));
+        box.addView(head);
+        for (int i = 0; i < items.length(); i++) {
+            final int idx = i;
+            JSONObject o = items.optJSONObject(i);
+            if (o == null) continue;
+            boolean done = o.optBoolean("done");
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(round(Color.WHITE, 12));
+            row.setPadding(dp(14), dp(12), dp(14), dp(12));
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rp.bottomMargin = dp(8);
+            row.setLayoutParams(rp);
+            TextView check = tv(done ? "✓" : "○", 20, done ? GREEN : GREY, true);
+            check.setPadding(0, 0, dp(12), 0);
+            row.addView(check);
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView t = tv(o.optString("title"), 16, done ? GREY : TEXT, false);
+            if (done) t.setPaintFlags(t.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+            texts.addView(t);
+            texts.addView(tv(o.optString("date"), 13, GREY, false));
+            row.addView(texts);
+            row.setOnClickListener(v -> {
+                try {
+                    JSONArray arr = todoItems();
+                    JSONObject item = arr.optJSONObject(idx);
+                    if (item != null) {
+                        item.put("done", !item.optBoolean("done"));
+                        saveTodo(arr);
+                    }
+                } catch (Exception ignored) {}
+                showTodo();
+            });
+            row.setOnLongClickListener(v -> {
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("删掉这一条？")
+                        .setMessage(o.optString("title"))
+                        .setPositiveButton("删掉", (d, w) -> {
+                            JSONArray arr = todoItems();
+                            JSONArray next = new JSONArray();
+                            for (int j = 0; j < arr.length(); j++)
+                                if (j != idx) next.put(arr.optJSONObject(j));
+                            saveTodo(next);
+                            showTodo();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+                return true;
+            });
+            box.addView(row);
+        }
+        Button add = bigButton("＋ 加一条待办", GREEN, Color.WHITE);
+        add.setOnClickListener(v -> {
+            LinearLayout form = new LinearLayout(this);
+            form.setOrientation(LinearLayout.VERTICAL);
+            form.setPadding(dp(20), dp(10), dp(20), 0);
+            EditText titleIn = field("todo_title", "", "要做什么", false, false);
+            EditText dateIn = field("todo_date", "", "日期，如 2026-12-24 23:00", false, false);
+            form.addView(titleIn);
+            form.addView(dateIn);
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("加待办")
+                    .setView(form)
+                    .setPositiveButton("加上", (d, w) -> {
+                        String title = titleIn.getText().toString().trim();
+                        if (title.isEmpty()) return;
+                        try {
+                            JSONArray arr = todoItems();
+                            JSONObject o = new JSONObject();
+                            o.put("title", title);
+                            o.put("date", dateIn.getText().toString().trim());
+                            o.put("done", false);
+                            arr.put(o);
+                            saveTodo(arr);
+                        } catch (Exception ignored) {}
+                        showTodo();
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
+        box.addView(add);
         scroll.addView(box);
         root.addView(scroll);
         setRoot(root);
