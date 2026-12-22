@@ -5747,17 +5747,23 @@ public class MainActivity extends Activity {
         memCard.addView(memBtn);
         box.addView(memCard);
 
-        // 待办同步：填好地址+令牌才联网，没填时待办和以前一样只存本地。黑白灰，不用彩色。
+        // 待办同步：配对码换令牌或手填令牌才联网，没配对时待办和以前一样只存本地。黑白灰，不用彩色。
         LinearLayout syncCard = labCard("待办同步",
                 "把待办小猫的任务、日记、背单词和空间同步：进待办页自动拉取合并，"
-                + "改完几秒后自动推送，离线失败下次进入会补。令牌只存在这台手机里，"
-                + "导出数据时不会带上。没填令牌时完全不联网。");
+                + "改完几秒后自动推送，离线失败下次进入会补。最简单的方法：填 Muse "
+                + "给你的配对码点「配对」，令牌会自动填好并开始同步；也可以在下面手填令牌。"
+                + "令牌只存在这台手机里，导出数据时不会带上。没配对时完全不联网。");
         EditText syncBase = field("sync_base",
                 prefs.getString("sync_base", SyncClient.DEFAULT_BASE),
                 SyncClient.DEFAULT_BASE, false, false);
+        EditText pairCode = field("pair_code", "",
+                "填 Muse 告诉你的配对码", false, false);
+        Button pairBtn = bigButton("配对", Color.rgb(23, 23, 23), Color.WHITE);
         EditText syncToken = field("sync_token", prefs.getString("sync_token", ""),
-                "同步令牌（填好才启用）", true, false);
+                "同步令牌（配对后自动填好，也可手填）", true, false);
         addField(syncCard, "中转地址", syncBase);
+        addField(syncCard, "配对码", pairCode);
+        syncCard.addView(pairBtn);
         addField(syncCard, "同步令牌", syncToken);
         CheckBox syncShow = new CheckBox(this);
         syncShow.setText("显示令牌");
@@ -5813,6 +5819,33 @@ public class MainActivity extends Activity {
                 syncNowBtn.setText("立即同步");
                 syncStatus.setText(SyncClient.statusText(prefs));
                 toast(msg);
+            });
+        });
+        pairBtn.setOnClickListener(v -> {
+            String code = pairCode.getText().toString().trim();
+            if (code.isEmpty()) {
+                toast("先填配对码哦");
+                return;
+            }
+            pairBtn.setEnabled(false);
+            pairBtn.setText("正在配对…");
+            syncStatus.setText("正在配对…");
+            SyncClient.pair(prefs, syncBase.getText().toString(), code, (ok, msg) -> {
+                pairBtn.setEnabled(true);
+                pairBtn.setText("配对");
+                if (!ok) {
+                    syncStatus.setText(msg);
+                    toast(msg);
+                    return;
+                }
+                // 令牌已存好：回填到令牌框（保持遮挡、不显示明文，免得保存时被空框覆盖），
+                // 打开启用开关，清掉配对码，然后立即同步一次。
+                syncShow.setChecked(false);
+                syncToken.setText(SyncClient.token(prefs));
+                syncSwitch.setChecked(true);
+                pairCode.setText("");
+                toast(msg);
+                syncNowBtn.performClick();
             });
         });
         syncCard.addView(syncNowBtn);

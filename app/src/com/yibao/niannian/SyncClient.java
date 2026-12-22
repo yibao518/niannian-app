@@ -41,6 +41,7 @@ import java.util.UUID;
  * 与中转 Worker 同步。没填令牌或没启用时完全不联网，本地行为与以前一致。
  *
  * 协议：
+ *   POST /v1/pair         <- {code, role:"app"}，配对码换令牌 {ok, role, token}
  *   GET  /v1/state        -> {rev, tasks, diary, vocab}
  *   POST /v1/merge        <- {tasks, diary, vocab}，返回合并后全量
  *   POST /v1/files        二进制上传，header X-File-Id / Content-Type，单文件上限 25MB
@@ -70,6 +71,10 @@ public class SyncClient {
 
     public interface Callback {
         void onResult(boolean ok, String message, boolean changedLocal);
+    }
+
+    public interface PairCallback {
+        void onResult(boolean ok, String message);
     }
 
     private static class Result {
@@ -134,7 +139,7 @@ public class SyncClient {
         long at = prefs.getLong("sync_last_at", 0);
         String result = prefs.getString("sync_last_result", "");
         if (!enabled(prefs)) return "同步已关闭，待办只存在这台手机里。";
-        if (token(prefs).isEmpty()) return "还没填令牌，不会联网。填好地址和令牌后，待办就能和空间互相同步。";
+        if (token(prefs).isEmpty()) return "还没配对，不会联网。填 Muse 给你的配对码点「配对」，或手填令牌，待办就能和空间互相同步。";
         if (at == 0) return "还没同步过。点「立即同步」，或进待办页会自动拉取合并。";
         String when = new SimpleDateFormat("MM月dd日 HH:mm", Locale.US).format(new Date(at));
         return "上次同步：" + when + (result.isEmpty() ? "" : "\n" + result);
@@ -175,6 +180,60 @@ public class SyncClient {
             return;
         }
         syncAsync(ctx, prefs, true, cb);
+    }
+
+    /**
+     * 配对码换令牌：POST /v1/pair {code, role:"app"}，成功把返回的令牌存进
+     * sync_token 并自动启用同步。配对码不落盘，令牌不进日志、不显示明文，
+     * 导出仍排除 sync_token。回调在主线程。
+     */
+    public static void pair(final SharedPreferences prefs, String baseInput,
+                            String codeInput, final PairCallback cb) {
+        final String code = codeInput == null ? "" : codeInput.trim();
+        if (code.isEmpty()) {
+            if (cb != null) cb.onResult(false, "先填配对码哦");
+            return;
+        }
+        String b = normalizeBase(baseInput);
+        final String base = b.isEmpty() ? DEFAULT_BASE : b;
+        new Thread(() -> {
+            boolean ok = false;
+            String message;
+            try {
+                JSONObject body = new JSONObject();
+                body.put("code", code);
+                body.put("role", "app");
+                JSONObject resp = requestJson("POST", base + "/v1/pair", null, body);
+                String newToken = resp.optString("token").trim();
+                if (!newToken.isEmpty() && resp.optBoolean("ok", true)) {
+                    prefs.edit()
+                            .putString("sync_base", base)
+                            .putString("sync_token", newToken)
+                            .putBoolean("sync_enabled", true)
+                            .apply();
+                    ok = true;
+                    message = "配对成功，正在同步";
+                } else {
+                    message = "配对没成功：中转没返回令牌，找 Muse 看看";
+                }
+            } catch (HttpError he) {
+                String detail = he.getMessage() == null ? "" : he.getMessage();
+                if (he.code == 401 || detail.contains("bad_pair_code")) {
+                    message = "配对码不对，再对一下 Muse 给你的那串哦";
+                } else if (he.code == 410 || detail.contains("pair_already_used")) {
+                    message = "这个配对码已经配对过啦，找 Muse 重置一个再来";
+                } else if (he.code == 503 || detail.contains("pair_not_configured")) {
+                    message = "配对还没开启，找 Muse 开一下再试";
+                } else {
+                    message = "配对没成功：中转回了 HTTP " + he.code + "，稍后再试或找 Muse 看看";
+                }
+            } catch (Exception e) {
+                message = "配对没成功：连不上中转，检查一下网络再试";
+            }
+            final boolean resultOk = ok;
+            final String resultMessage = message;
+            if (cb != null) MAIN.post(() -> cb.onResult(resultOk, resultMessage));
+        }).start();
     }
 
     private static void syncAsync(Context ctx, final SharedPreferences prefs,
@@ -1115,7 +1174,9 @@ public class SyncClient {
         conn.setConnectTimeout(15000);
         conn.setReadTimeout(30000);
         conn.setRequestMethod(method);
-        conn.setRequestProperty("Authorization", "Bearer " + token);
+        // 配对接口不带令牌（token 为 null/空时不加鉴权头）
+        if (token != null && !token.isEmpty())
+            conn.setRequestProperty("Authorization", "Bearer " + token);
         conn.setRequestProperty("Accept", "application/json");
         if (body != null) {
             conn.setDoOutput(true);
