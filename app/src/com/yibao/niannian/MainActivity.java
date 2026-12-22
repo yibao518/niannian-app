@@ -1948,6 +1948,8 @@ public class MainActivity extends Activity {
         addToggle(dsh, "迁移历史记忆", "lab_dsh_memory");
         if (!prefs.contains("lab_dsh_tarot")) prefs.edit().putBoolean("lab_dsh_tarot", true).apply();
         addToggle(dsh, "塔罗机制（回复前真抽牌定语气，不提牌名）", "lab_dsh_tarot");
+        if (!prefs.contains("lab_auto_memory")) prefs.edit().putBoolean("lab_auto_memory", true).apply();
+        addToggle(dsh, "边聊边记（自动提炼新事实进长期记忆）", "lab_auto_memory");
         addToggle(dsh, "主动消息", "lab_dsh_proactive");
         Button dshBtn = bigButton("开始迁移（预留）", Color.WHITE, TEXT);
         dshBtn.setOnClickListener(v -> toast("迁移口子留好啦，等你把 DSH 的资料发我再接"));
@@ -2053,11 +2055,52 @@ public class MainActivity extends Activity {
         if (prefs.getBoolean("lab_dsh_tarot", true)) {
             persona += "\n" + tarotDraw(history);
         }
-        return ApiClient.chat(
+        String reply = ApiClient.chat(
                 apiPref(c, "base_url", "https://api.openai.com/v1"),
                 apiPref(c, "api_key", "").trim(),
                 apiPref(c, "model", "gpt-4o-mini"),
                 persona, history);
+        maybeAutoMemory(c, history);
+        return reply;
+    }
+
+    // 边聊边记：每 8 轮在后台提炼新事实，追加进这只小猫的长期记忆
+    private void maybeAutoMemory(Contact c, JSONArray history) {
+        if (!prefs.getBoolean("lab_auto_memory", true)) return;
+        String countKey = "auto_mem_count_" + c.id;
+        int n = prefs.getInt(countKey, 0) + 1;
+        prefs.edit().putInt(countKey, n).apply();
+        if (n % 8 != 0) return;
+        final String suffix = prefs.contains("memory_note_" + c.id) ? "_" + c.id : "";
+        final String existing = apiPref(c, "memory_note", "").trim();
+        final JSONArray histCopy = history;
+        new Thread(() -> {
+            try {
+                JSONArray h = new JSONArray();
+                JSONObject ask = new JSONObject();
+                ask.put("role", "user");
+                ask.put("content", "下面是我和怡宝最近的聊天记录。请提炼出值得长期记住的、关于怡宝的新事实（喜好、习惯、重要日期、约定、雷区、近况变化），每条一行，简短具体。已经在已有记忆里的不要重复。没有新事实就只回复：无。不要解释，不要编号。\n\n已有记忆：\n"
+                        + (existing.isEmpty() ? "（空）" : existing)
+                        + "\n\n聊天记录：\n" + histCopy.toString());
+                h.put(ask);
+                String out = ApiClient.chat(
+                        apiPref(c, "base_url", "https://api.openai.com/v1"),
+                        apiPref(c, "api_key", "").trim(),
+                        apiPref(c, "model", "gpt-4o-mini"),
+                        "你负责整理长期记忆，只输出提炼出的事实行。", h).trim();
+                if (out.isEmpty() || out.equals("无")) return;
+                StringBuilder merged = new StringBuilder(existing);
+                for (String line : out.split("\n")) {
+                    String t = line.trim().replaceFirst("^[-•·]\\s*", "");
+                    if (t.isEmpty() || t.equals("无") || existing.contains(t)) continue;
+                    if (merged.length() > 0) merged.append("\n");
+                    merged.append(t);
+                }
+                if (merged.length() > existing.length()) {
+                    prefs.edit().putString("memory_note" + suffix, merged.toString()).apply();
+                }
+            } catch (Exception ignored) {}
+        }).start();
     }
 
     private String tarotDraw(JSONArray history) {
