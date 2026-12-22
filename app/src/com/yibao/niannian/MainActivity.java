@@ -267,6 +267,15 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    private ImageView avatarView(Contact c, int sizeDp) {
+        ImageView iv = avatarView(c, sizeDp);
+        String uri = prefs.getString("avatar_uri_" + c.id, "");
+        if (!uri.isEmpty()) {
+            try { iv.setImageURI(Uri.parse(uri)); } catch (Exception ignored) {}
+        }
+        return iv;
+    }
+
     private ImageView avatarView(int res, int sizeDp) {
         ImageView iv = new ImageView(this);
         iv.setImageResource(res);
@@ -593,7 +602,7 @@ public class MainActivity extends Activity {
 
         FrameLayout avatarWrap = new FrameLayout(this);
         avatarWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(52)));
-        avatarWrap.addView(avatarView(c.avatar, 52));
+        avatarWrap.addView(avatarView(c, 52));
         int unread = unreadOf(c);
         if (unread > 0) {
             TextView badge = tv(String.valueOf(unread), 11, Color.WHITE, true);
@@ -810,7 +819,7 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(9), dp(14), dp(9));
-        row.addView(avatarView(c.avatar, 44));
+        row.addView(avatarView(c, 44));
         TextView t = tv(displayName(c), 16, TEXT, false);
         t.setPadding(dp(14), 0, 0, 0);
         row.addView(t);
@@ -1299,7 +1308,7 @@ public class MainActivity extends Activity {
             circle.setBackground(roundStroke(Color.WHITE, GREY, 14));
             circle.setLayoutParams(new LinearLayout.LayoutParams(dp(28), dp(28)));
             row.addView(circle);
-            ImageView av = avatarView(c.avatar, 44);
+            ImageView av = avatarView(c, 44);
             LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(44), dp(44));
             ap.leftMargin = dp(14);
             av.setLayoutParams(ap);
@@ -1650,7 +1659,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.leftMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
             } else {
-                ImageView av = avatarView(current.avatar, 40);
+                ImageView av = avatarView(current, 40);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.rightMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
                 row.addView(img);
@@ -1678,7 +1687,7 @@ public class MainActivity extends Activity {
                 av.setLayoutParams(ap);
                 row.addView(av);
             } else {
-                ImageView av = avatarView(current.avatar, 40);
+                ImageView av = avatarView(current, 40);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.rightMargin = dp(8);
                 av.setLayoutParams(ap);
@@ -1706,7 +1715,7 @@ public class MainActivity extends Activity {
             av.setLayoutParams(ap);
             row.addView(av);
         } else {
-            ImageView av = avatarView(current.avatar, 40);
+            ImageView av = avatarView(current, 40);
             LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
             ap.rightMargin = dp(8);
             av.setLayoutParams(ap);
@@ -3503,7 +3512,17 @@ public class MainActivity extends Activity {
             else if ("moments".equals(screen)) showMoments();
             return;
         }
-        if (requestCode == 1007 && data.getData() != null) {
+        if (requestCode == 1008 && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {}
+            if (current != null)
+                prefs.edit().putString("avatar_uri_" + current.id, uri.toString()).apply();
+            toast("头像换好啦");
+            showProfile();
+        } else if (requestCode == 1007 && data.getData() != null) {
             Uri uri = data.getData();
             try {
                 getContentResolver().takePersistableUriPermission(
@@ -3813,7 +3832,7 @@ public class MainActivity extends Activity {
         LinearLayout person = new LinearLayout(this);
         person.setOrientation(LinearLayout.VERTICAL);
         person.setGravity(Gravity.CENTER_HORIZONTAL);
-        ImageView av = avatarView(c.avatar, 58);
+        ImageView av = avatarView(c, 58);
         av.setLayoutParams(new LinearLayout.LayoutParams(dp(58), dp(58)));
         person.addView(av);
         TextView name = tv(displayName(c), 13, GREY, false);
@@ -3938,8 +3957,17 @@ public class MainActivity extends Activity {
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setBackgroundColor(cardColor());
         head.setPadding(dp(20), dp(16), dp(20), dp(24));
-        ImageView av = avatarView(c.avatar, 68);
+        ImageView av = avatarView(c, 68);
         av.setLayoutParams(new LinearLayout.LayoutParams(dp(68), dp(68)));
+        av.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try { startActivityForResult(intent, 1008); }
+            catch (Exception e) { toast("相册打不开"); }
+        });
         head.addView(av);
         LinearLayout names = new LinearLayout(this);
         names.setOrientation(LinearLayout.VERTICAL);
@@ -3955,6 +3983,15 @@ public class MainActivity extends Activity {
         head.addView(names);
         box.addView(head);
 
+        box.addView(infoRow("换头像", "点头像也可以", v -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try { startActivityForResult(intent, 1008); }
+            catch (Exception e) { toast("相册打不开"); }
+        }));
         box.addView(infoRow("朋友资料", "", v -> showRemark()));
         String tag = prefs.getString("tag_" + c.id, "");
         LinearLayout tagRow = new LinearLayout(this);
