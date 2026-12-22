@@ -1414,6 +1414,32 @@ public class MainActivity extends Activity {
         rp.bottomMargin = dp(12);
         row.setLayoutParams(rp);
 
+        if (text != null && text.startsWith("[表情包:") && text.endsWith("]")) {
+            String name = text.substring(5, text.length() - 1).trim();
+            ImageView img = new ImageView(this);
+            int res = stickerRes(name);
+            if (res != 0) img.setImageResource(res);
+            else {
+                String uri = customStickerUri(name);
+                if (uri != null) img.setImageURI(Uri.parse(uri));
+            }
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            img.setLayoutParams(new LinearLayout.LayoutParams(dp(110), dp(110)));
+            if (mine) {
+                row.addView(img);
+                ImageView av = avatarView(R.drawable.avatar_yibao, 40);
+                LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
+                ap.leftMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
+            } else {
+                ImageView av = avatarView(current.avatar, 40);
+                LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
+                ap.rightMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
+                row.addView(img);
+            }
+            msgBox.addView(row);
+            scrollBottom();
+            return tv("", 1, TEXT, false);
+        }
         if (text != null && text.startsWith("[图片表情]")) {
             ImageView img = new ImageView(this);
             img.setImageURI(Uri.parse(text.substring("[图片表情]".length())));
@@ -2068,6 +2094,7 @@ public class MainActivity extends Activity {
         if (prefs.getBoolean("lab_dsh_tarot", true)) {
             persona += "\n" + tarotDraw(history);
         }
+        persona += stickerInstruction();
         String reply = ApiClient.chat(
                 apiPref(c, "base_url", "https://api.openai.com/v1"),
                 apiPref(c, "api_key", "").trim(),
@@ -2114,6 +2141,41 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception ignored) {}
         }).start();
+    }
+
+    private int stickerRes(String name) {
+        switch (name) {
+            case "小猫": return R.drawable.sticker_cat;
+            case "小猫2": return R.drawable.sticker_cat2;
+            case "波点兔": return R.drawable.sticker_polka_bunny;
+            case "爱心": return R.drawable.sticker_heart;
+            case "星星": return R.drawable.sticker_star;
+            case "月亮": return R.drawable.sticker_moon;
+            case "翅膀": return R.drawable.sticker_wings;
+            case "创可贴": return R.drawable.sticker_bandaid;
+            default: return 0;
+        }
+    }
+
+    private String customStickerUri(String name) {
+        try {
+            if (!name.startsWith("自定义")) return null;
+            int idx = Integer.parseInt(name.substring(3)) - 1;
+            JSONArray arr = new JSONArray(prefs.getString("custom_emojis", "[]"));
+            if (idx >= 0 && idx < arr.length()) return arr.getString(idx);
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private String stickerInstruction() {
+        StringBuilder sb = new StringBuilder(
+            "\n你有一个表情包库，合适的时候可以发一个表情包：单独一行写 [表情包:名字]，前后空一行。可用：小猫、小猫2、波点兔、爱心、星星、月亮、翅膀、创可贴");
+        try {
+            int n = new JSONArray(prefs.getString("custom_emojis", "[]")).length();
+            for (int i = 1; i <= n; i++) sb.append("、自定义").append(i);
+        } catch (Exception ignored) {}
+        sb.append("。大约每三四轮最多发一个，情绪对得上才发，不要每条都发，不要解释表情包。");
+        return sb.toString();
     }
 
     private String tarotDraw(JSONArray history) {
