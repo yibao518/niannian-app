@@ -1567,7 +1567,29 @@ public class MainActivity extends Activity {
         plus.setImageResource(R.drawable.icon_plus);
         plus.setPadding(dp(4), dp(4), dp(4), dp(4));
         plus.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-        plus.setOnClickListener(v -> toast("图片和文件之后给你加，先聊天嘛"));
+        plus.setOnClickListener(v -> {
+            String[] options = {"发送图片", "让他画一张"};
+            new AlertDialog.Builder(this).setItems(options, (d, which) -> {
+                if (which == 0) {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("image/*");
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    try { startActivityForResult(intent, 1007); }
+                    catch (Exception e) { toast("相册打不开"); }
+                } else {
+                    EditText promptInput = new EditText(this);
+                    promptInput.setHint("想让他画什么？");
+                    new AlertDialog.Builder(this).setTitle("让他画一张")
+                            .setView(promptInput)
+                            .setPositiveButton("画", (d2, w2) -> {
+                                String prompt = promptInput.getText().toString().trim();
+                                if (!prompt.isEmpty()) generateAndSendImage(c, prompt);
+                            }).setNegativeButton("取消", null).show();
+                }
+            }).show();
+        });
         inputBar.addView(plus);
 
         Button send = new Button(this);
@@ -1637,13 +1659,17 @@ public class MainActivity extends Activity {
             scrollBottom();
             return tv("", 1, TEXT, false);
         }
-        if (text != null && text.startsWith("[图片表情]")) {
+        if (text != null && (text.startsWith("[图片表情]") || text.startsWith("[图片]"))) {
             ImageView img = new ImageView(this);
-            loadUriImage(img, text.substring("[图片表情]".length()));
+            String imgSrc = text.startsWith("[图片表情]")
+                    ? text.substring("[图片表情]".length()) : text.substring(4);
+            if (imgSrc.startsWith("/")) img.setImageURI(Uri.fromFile(new java.io.File(imgSrc)));
+            else loadUriImage(img, imgSrc);
             img.setScaleType(ImageView.ScaleType.CENTER_CROP);
             img.setLayoutParams(new LinearLayout.LayoutParams(dp(110), dp(110)));
             img.setOnClickListener(v -> showImageLightbox(0,
-                    text.substring("[图片表情]".length())));
+                    imgSrc.startsWith("/") ? Uri.fromFile(new java.io.File(imgSrc)).toString() : imgSrc));
+            img.setOnLongClickListener(v -> { showMessageMenu(text, mine); return true; });
             if (mine) {
                 row.addView(img);
                 ImageView av = avatarView(R.drawable.avatar_yibao, 40);
@@ -1695,9 +1721,84 @@ public class MainActivity extends Activity {
 
     private android.speech.tts.TextToSpeech tts;
 
+    private String saveImageBytes(byte[] bytes) throws Exception {
+        java.io.File dir = new java.io.File(getFilesDir(), "images");
+        if (!dir.exists()) dir.mkdirs();
+        java.io.File f = new java.io.File(dir, "img_" + System.currentTimeMillis() + ".png");
+        try (java.io.FileOutputStream os = new java.io.FileOutputStream(f)) {
+            os.write(bytes);
+        }
+        return f.getAbsolutePath();
+    }
+
+    private void generateAndSendImage(Contact c, String prompt) {
+        TextView typing = addBubble(false, "画画中……", true);
+        new Thread(() -> {
+            try {
+                String b64;
+                if ("chatgpt".equals(providerFor(c))) {
+                    if (!chatGpt().connected()) throw new Exception("ChatGPT 还没连接");
+                    b64 = chatGpt().generateImage(prompt);
+                } else {
+                    b64 = ApiClient.generateImage(
+                            apiPref(c, "base_url", "https://api.openai.com/v1"),
+                            apiPref(c, "api_key", "").trim(), prompt);
+                }
+                byte[] bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                String path = saveImageBytes(bytes);
+                JSONArray h = history(c.id);
+                JSONObject o = new JSONObject();
+                o.put("role", "assistant"); o.put("content", "[图片]" + path);
+                o.put("time", System.currentTimeMillis());
+                h.put(o);
+                saveHistory(c.id, h);
+                runOnUiThread(() -> {
+                    if (typing.getParent() != null)
+                        msgBox.removeView((View) typing.getParent());
+                    if ("chat".equals(screen) && current == c)
+                        addBubble(false, "[图片]" + path, false);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (typing.getParent() != null)
+                        msgBox.removeView((View) typing.getParent());
+                    addBubble(false, "唔，没画出来（" + shortError(e) + "）", false);
+                });
+            }
+        }).start();
+    }
+
+    private void saveImageToGallery(String path) {
+        try {
+            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(path);
+            if (bmp == null) { toast("图片读不出来"); return; }
+            String url = android.provider.MediaStore.Images.Media.insertImage(
+                    getContentResolver(), bmp, "念念图片", "");
+            toast(url != null ? "保存到相册啦" : "保存失败");
+        } catch (Exception e) {
+            toast("保存失败：" + shortError(e));
+        }
+    }
+
+    private void addToStickers(String path) {
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("custom_emojis", "[]"));
+            arr.put(Uri.fromFile(new java.io.File(path)).toString());
+            prefs.edit().putString("custom_emojis", arr.toString()).apply();
+            toast("添加好啦，在表情盘 ♡ 里");
+        } catch (Exception e) {
+            toast("添加失败");
+        }
+    }
+
     private void showMessageMenu(String text, boolean mine) {
-        String[] actions = {"复制", "转发", "收藏", "删除", "多选",
-                "引用", "提醒", "朗读", "翻译", "搜一搜"};
+        java.util.List<String> actionList = new java.util.ArrayList<>(java.util.Arrays.asList(
+                "复制", "转发", "收藏", "删除", "多选", "引用", "提醒", "朗读", "翻译", "搜一搜"));
+        if (text.startsWith("[图片]") || text.startsWith("[图片表情]"))
+            actionList.addAll(java.util.Arrays.asList("保存图片", "添加到表情"));
+        if (text.startsWith("[表情包:"))
+            actionList.add("添加到表情");
+        String[] actions = actionList.toArray(new String[0]);
         new AlertDialog.Builder(this)
                 .setTitle("消息")
                 .setItems(actions, (d, which) -> {
@@ -1751,6 +1852,61 @@ public class MainActivity extends Activity {
                                     android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "msg");
                             break;
                         case "翻译": translateMessage(text); break;
+                        case "保存图片": {
+                            String path = text.startsWith("[图片]")
+                                    ? text.substring(4) : text.substring(6);
+                            if (path.startsWith("content://") || path.startsWith("file://")) {
+                                try {
+                                    java.io.InputStream in = getContentResolver()
+                                            .openInputStream(Uri.parse(path));
+                                    java.io.ByteArrayOutputStream bos =
+                                            new java.io.ByteArrayOutputStream();
+                                    byte[] buf = new byte[8192]; int n;
+                                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                                    in.close();
+                                    path = saveImageBytes(bos.toByteArray());
+                                } catch (Exception ignored) {}
+                            }
+                            saveImageToGallery(path);
+                            break;
+                        }
+                        case "添加到表情": {
+                            try {
+                                String path;
+                                if (text.startsWith("[表情包:")) {
+                                    String name = text.substring(5, text.length() - 1).trim();
+                                    java.io.InputStream in;
+                                    try {
+                                        in = getAssets().open("stickers/" + name + ".gif");
+                                    } catch (Exception e) {
+                                        in = getAssets().open("stickers/" + name + ".jpg");
+                                    }
+                                    java.io.ByteArrayOutputStream bos =
+                                            new java.io.ByteArrayOutputStream();
+                                    byte[] buf = new byte[8192]; int n;
+                                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                                    in.close();
+                                    path = saveImageBytes(bos.toByteArray());
+                                } else {
+                                    path = text.startsWith("[图片]")
+                                            ? text.substring(4) : text.substring(6);
+                                    if (path.startsWith("content://")) {
+                                        java.io.InputStream in = getContentResolver()
+                                                .openInputStream(Uri.parse(path));
+                                        java.io.ByteArrayOutputStream bos =
+                                                new java.io.ByteArrayOutputStream();
+                                        byte[] buf = new byte[8192]; int n;
+                                        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                                        in.close();
+                                        path = saveImageBytes(bos.toByteArray());
+                                    }
+                                }
+                                addToStickers(path);
+                            } catch (Exception e) {
+                                toast("添加失败：" + shortError(e));
+                            }
+                            break;
+                        }
                         case "搜一搜":
                             try {
                                 startActivity(new Intent(Intent.ACTION_WEB_SEARCH)
@@ -1962,8 +2118,14 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {}
                 saveHistory(c.id, h2);
                 if ("chat".equals(screen) && current == c) {
-                    for (String part : splitReply(finalReply))
+                    java.util.regex.Matcher dm = java.util.regex.Pattern
+                            .compile("\\[画图:([^\\]]+)\\]").matcher(finalReply);
+                    String drawPrompt = dm.find() ? dm.group(1).trim() : null;
+                    for (String part : splitReply(finalReply.replaceAll(
+                            "\\[画图:[^\\]]+\\]", "")))
                         addBubble(false, part, false);
+                    if (drawPrompt != null && !drawPrompt.isEmpty())
+                        generateAndSendImage(c, drawPrompt);
                 }
             });
         }).start();
@@ -2688,6 +2850,7 @@ public class MainActivity extends Activity {
             persona += "\n" + tarotDraw(history);
         }
         persona += "\n回复像真人发微信一样分气泡：每句话单独一行，或者用 ||| 分隔，一次最多 4 个气泡，不要写成一大段。";
+        persona += "\n你有画笔：怡宝让你画图、或你想发图片时，单独一行写 [画图:详细的英文画面描述]，App 会真的画出来发给她。不要说你不能画图。";
         persona += stickerInstruction();
         String reply = chatAny(c, persona, history);
         maybeAutoMemory(c, history);
@@ -3327,7 +3490,14 @@ public class MainActivity extends Activity {
             else if ("moments".equals(screen)) showMoments();
             return;
         }
-        if (requestCode == 1006 && data.getData() != null) {
+        if (requestCode == 1007 && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {}
+            sendImageEmoji(current, uri.toString());
+        } else if (requestCode == 1006 && data.getData() != null) {
             Uri uri = data.getData();
             try {
                 getContentResolver().takePersistableUriPermission(

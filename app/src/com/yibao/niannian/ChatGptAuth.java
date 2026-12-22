@@ -350,6 +350,62 @@ public class ChatGptAuth {
         return out;
     }
 
+    /** 用 ChatGPT 套餐额度画图（Responses API image_generation 工具），返回 base64。 */
+    public String generateImage(String prompt) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("model", model().isEmpty() ? "gpt-5" : model());
+        body.put("input", prompt);
+        body.put("tools", new JSONArray().put(new JSONObject().put("type", "image_generation")));
+        body.put("store", false);
+        body.put("stream", true);
+        HttpURLConnection conn = (HttpURLConnection) new URL(RESOURCE + "/responses").openConnection();
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(180000);
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        conn.setRequestProperty("Authorization", "Bearer " + accessToken());
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        int code = conn.getResponseCode();
+        InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+        String result = null;
+        StringBuilder err = new StringBuilder();
+        if (is != null) {
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (!line.startsWith("data:")) { err.append(line); continue; }
+                    String data = line.substring(5).trim();
+                    if (data.isEmpty() || "[DONE]".equals(data)) continue;
+                    try {
+                        JSONObject ev = new JSONObject(data);
+                        JSONObject item = ev.optJSONObject("item");
+                        if (item != null && "image_generation_call".equals(item.optString("type"))
+                                && !item.optString("result", "").isEmpty())
+                            result = item.optString("result");
+                        JSONObject resp = ev.optJSONObject("response");
+                        if (resp != null) {
+                            JSONArray out = resp.optJSONArray("output");
+                            if (out != null) for (int i = 0; i < out.length(); i++) {
+                                JSONObject o = out.optJSONObject(i);
+                                if (o != null && "image_generation_call".equals(o.optString("type"))
+                                        && !o.optString("result", "").isEmpty())
+                                    result = o.optString("result");
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
+        conn.disconnect();
+        if (code < 200 || code >= 300) throw new Exception("HTTP " + code + " " + err);
+        if (result == null) throw new Exception("没画出来，再试一次");
+        return result;
+    }
+
     private static String enc(String s) throws Exception {
         return URLEncoder.encode(s, "UTF-8");
     }

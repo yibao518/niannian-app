@@ -92,4 +92,43 @@ public class ApiClient {
         if (content.isEmpty()) throw new Exception("接口返回了空内容");
         return content;
     }
+
+    /** OpenAI 兼容画图：POST {base}/images/generations，返回 base64。 */
+    public static String generateImage(String base, String key, String prompt) throws Exception {
+        String b = normalizeBase(base);
+        if (b.endsWith("/chat/completions"))
+            b = b.substring(0, b.length() - "/chat/completions".length());
+        JSONObject body = new JSONObject();
+        body.put("model", "gpt-image-1");
+        body.put("prompt", prompt);
+        body.put("size", "1024x1024");
+        HttpURLConnection conn = (HttpURLConnection) new URL(b + "/images/generations").openConnection();
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(180000);
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        conn.setRequestProperty("Authorization", "Bearer " + key);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        int code = conn.getResponseCode();
+        InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (is != null) {
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+            }
+        }
+        conn.disconnect();
+        if (code < 200 || code >= 300)
+            throw new Exception("HTTP " + code + " " + sb.toString());
+        JSONArray data = new JSONObject(sb.toString()).optJSONArray("data");
+        if (data == null || data.length() == 0) throw new Exception("没画出来");
+        String b64 = data.optJSONObject(0).optString("b64_json", "");
+        if (b64.isEmpty()) throw new Exception("接口没返回图片数据");
+        return b64;
+    }
 }
