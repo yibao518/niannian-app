@@ -917,6 +917,13 @@ public class MainActivity extends Activity {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
     }
 
+    // 勾选完成当天留在首页，第二天起只进「已完成」；旧数据已勾选无完成日期的视为往日完成
+    private boolean tdArchivedDone(JSONObject t, String today) {
+        if (!t.optBoolean("done")) return false;
+        String cd = t.optString("completed_date");
+        return cd.isEmpty() || cd.compareTo(today) < 0;
+    }
+
     private java.util.Calendar tdParse(String key) {
         java.util.Calendar c = java.util.Calendar.getInstance();
         try {
@@ -1568,7 +1575,13 @@ public class MainActivity extends Activity {
             check.addView(paw);
         }
         check.setOnClickListener(v -> {
-            tdUpdateTask(id, o -> { try { o.put("done", !o.optBoolean("done")); } catch (Exception ignored) {} });
+            tdUpdateTask(id, o -> {
+                try {
+                    boolean nowDone = !o.optBoolean("done");
+                    o.put("done", nowDone);
+                    o.put("completed_date", nowDone ? tdToday() : "");
+                } catch (Exception ignored) {}
+            });
             showTodo();
         });
         row.addView(check);
@@ -1792,6 +1805,8 @@ public class MainActivity extends Activity {
             if (tdSelDate != null && !tdSelDate.equals(t.optString("date"))) continue;
             if (tdFilter.equals("todo") && t.optBoolean("done")) continue;
             if (tdFilter.equals("done") && !t.optBoolean("done")) continue;
+            // 非「已完成」筛选：往日勾完的不再出现在首页，今天刚勾完的还留着
+            if (!tdFilter.equals("done") && tdArchivedDone(t, today)) continue;
             if (tdFilter.equals("starred") && !t.optBoolean("starred")) continue;
             if (!tdCat.equals("全部类别") && !tdCat.equals(t.optString("category"))) continue;
             if (!q.isEmpty() && !(t.optString("title") + " " + t.optString("note") + " "
