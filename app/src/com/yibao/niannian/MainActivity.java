@@ -1145,8 +1145,7 @@ public class MainActivity extends Activity {
                     h2.put(o);
                 } catch (Exception ignored) {}
                 saveHistory(c.id, h2);
-                for (String part : splitReply(finalReply))
-                    addBubble(false, part, false);
+                renderReply(c, finalReply);
             });
         }).start();
     }
@@ -1528,7 +1527,8 @@ public class MainActivity extends Activity {
                     if ("user".equals(o.optString("role")))
                         addBubble(true, o.optString("content"), false);
                     else
-                        for (String part : splitReply(o.optString("content")))
+                        for (String part : splitReply(o.optString("content")
+                                .replaceAll("\\[画图:[\\s\\S]*?\\]", "")))
                             addBubble(false, part, false);
                 }
             }
@@ -2118,17 +2118,20 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {}
                 saveHistory(c.id, h2);
                 if ("chat".equals(screen) && current == c) {
-                    java.util.regex.Matcher dm = java.util.regex.Pattern
-                            .compile("\\[画图:([^\\]]+)\\]").matcher(finalReply);
-                    String drawPrompt = dm.find() ? dm.group(1).trim() : null;
-                    for (String part : splitReply(finalReply.replaceAll(
-                            "\\[画图:[^\\]]+\\]", "")))
-                        addBubble(false, part, false);
-                    if (drawPrompt != null && !drawPrompt.isEmpty())
-                        generateAndSendImage(c, drawPrompt);
+                    renderReply(c, finalReply);
                 }
             });
         }).start();
+    }
+
+    private void renderReply(Contact c, String reply) {
+        java.util.regex.Matcher dm = java.util.regex.Pattern
+                .compile("\\[画图:([\\s\\S]*?)\\]").matcher(reply);
+        String drawPrompt = dm.find() ? dm.group(1).trim() : null;
+        for (String part : splitReply(reply.replaceAll("\\[画图:[\\s\\S]*?\\]", "")))
+            addBubble(false, part, false);
+        if (drawPrompt != null && !drawPrompt.isEmpty())
+            generateAndSendImage(c, drawPrompt);
     }
 
     // 回复分气泡：||| 或换行分隔，每段一个气泡（和 DSH 一样）
@@ -2310,8 +2313,7 @@ public class MainActivity extends Activity {
                                             }
                                         }
                                     }
-                                    for (String part : splitReply(text))
-                                        addBubble(false, part, false);
+                                    renderReply(c, text);
                                 }
                             }
                             saveHistory(c.id, h);
