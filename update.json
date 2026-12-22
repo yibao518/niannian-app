@@ -1,1 +1,1 @@
-{"versionCode": 25, "versionName": "3.4", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v3.4：修复主题背景图把顶栏底栏撑大的问题，布局恢复原样。"}
+{"versionCode": 26, "versionName": "3.5", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v3.5：主题背景改为无固有尺寸绘制，顶栏底栏不再被撑大，布局恢复原样。"}

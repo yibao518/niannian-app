@@ -144,12 +144,11 @@ public class MainActivity extends Activity {
             case 6: res = R.drawable.theme_bg6; break;
             default: return new ColorDrawable(BG);
         }
-        BitmapFactory.Options opts = new BitmapFactory.Options();
-        opts.inSampleSize = 4;
-        BitmapDrawable d = new BitmapDrawable(getResources(),
-                BitmapFactory.decodeResource(getResources(), res, opts));
-        d.setGravity(Gravity.FILL);
-        return d;
+        // 用无固有尺寸的 drawable，避免大图把顶栏/底栏撑大
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return new TopCropDrawable(
+                BitmapFactory.decodeResource(getResources(), res),
+                dm.widthPixels, dm.heightPixels);
     }
     private Drawable pageBackgroundWhite() {
         return themed() ? pageBackground() : new ColorDrawable(Color.WHITE);
