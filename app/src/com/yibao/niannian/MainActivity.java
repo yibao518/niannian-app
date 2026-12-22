@@ -256,6 +256,7 @@ public class MainActivity extends Activity {
                 "我先睡一会儿……", "周日", 0,
                 "你是晕晕小猫，用简体中文陪怡宝聊天，总是困困的，回复简短。"));
         loadCustomContacts();
+        migrateApiVendors();
         showList();
     }
 
@@ -654,7 +655,7 @@ public class MainActivity extends Activity {
 
             box.addView(menuRow("主题", themeName(),
                     v -> showThemePicker()));
-            box.addView(menuRow("API 设置", hasApi() ? "已接入 · " + prefs.getString("model", "") : "还没接入，点这里填",
+            box.addView(menuRow("API 设置", hasApi() ? "已接入 · " + apiPref(current, "model", "") : "还没接入，点这里填",
                     v -> showSettings()));
             box.addView(menuRow("我的收藏", "长按消息收藏", v -> showFavorites()));
             box.addView(menuRow("实验室 · 预留功能", "DSH迁移/语音/识图/监督", v -> showLab()));
@@ -4910,7 +4911,91 @@ public class MainActivity extends Activity {
         return pool[new Random().nextInt(pool.length)];
     }
 
+    // ---- 每家服务商独立档案：openai / gemini / deepseek，互不打扰 ----
+    private static final String[][] API_VENDORS = {
+            {"openai", "OPENAI", "https://api.openai.com/v1", "gpt-4o-mini"},
+            {"gemini", "GEMINI",
+                    "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"},
+            {"deepseek", "DEEPSEEK", "https://api.deepseek.com/v1", "deepseek-chat"}};
+    private static final java.util.Map<String, String[]> API_VENDOR_MODELS =
+            new java.util.HashMap<>();
+    static {
+        API_VENDOR_MODELS.put("openai", new String[]{"gpt-4o-mini", "gpt-4o",
+                "gpt-4.1-mini", "gpt-4.1", "o4-mini"});
+        API_VENDOR_MODELS.put("gemini", new String[]{"gemini-2.5-flash",
+                "gemini-2.5-pro", "gemini-2.0-flash"});
+        API_VENDOR_MODELS.put("deepseek", new String[]{"deepseek-chat", "deepseek-reasoner"});
+    }
+
+    private static String vendorOfBase(String base) {
+        String b = base == null ? "" : base.toLowerCase();
+        if (b.contains("api.deepseek.com")) return "deepseek";
+        if (b.contains("generativelanguage.googleapis.com")) return "gemini";
+        return "openai";
+    }
+
+    private static String[] vendorRow(String vendor) {
+        for (String[] v : API_VENDORS) if (v[0].equals(vendor)) return v;
+        return API_VENDORS[0];
+    }
+
+    // 旧版单档案迁移：按地址判断归属，迁入对应服务商档案，Key 不丢
+    private void migrateApiVendors() {
+        if (prefs.getBoolean("api_vendor_migrated_v1", false)) return;
+        SharedPreferences.Editor ed = prefs.edit();
+        java.util.Set<String> suffixes = new java.util.HashSet<>();
+        suffixes.add("");
+        for (String k : prefs.getAll().keySet()) {
+            for (String f : new String[]{"base_url", "api_key", "model"}) {
+                if (k.equals(f)) suffixes.add("");
+                else if (k.startsWith(f + "_")) {
+                    String suf = k.substring(f.length());
+                    if (!suf.endsWith("_openai") && !suf.endsWith("_gemini")
+                            && !suf.endsWith("_deepseek")) suffixes.add(suf);
+                }
+            }
+        }
+        for (String suf : suffixes) {
+            String base = prefs.getString("base_url" + suf, "");
+            String key = prefs.getString("api_key" + suf, "");
+            String model = prefs.getString("model" + suf, "");
+            if (base.trim().isEmpty() && key.trim().isEmpty() && model.trim().isEmpty())
+                continue;
+            String vendor = vendorOfBase(base);
+            if (!prefs.contains("base_url" + suf + "_" + vendor))
+                ed.putString("base_url" + suf + "_" + vendor, base);
+            if (!prefs.contains("api_key" + suf + "_" + vendor))
+                ed.putString("api_key" + suf + "_" + vendor, key);
+            if (!prefs.contains("model" + suf + "_" + vendor))
+                ed.putString("model" + suf + "_" + vendor, model);
+            if (!prefs.contains("api_vendor" + suf))
+                ed.putString("api_vendor" + suf, vendor);
+        }
+        ed.putBoolean("api_vendor_migrated_v1", true);
+        ed.apply();
+    }
+
+    // 某个联系人（或全部默认）当前选中的服务商；联系人没单独选就跟随全部默认
+    private String apiVendorFor(Contact c) {
+        if (c != null) {
+            String own = prefs.getString("api_vendor_" + c.id, "");
+            if (!own.isEmpty()) return own;
+        }
+        String v = prefs.getString("api_vendor", "");
+        return v.isEmpty() ? "openai" : v;
+    }
+
     private String apiPref(Contact c, String field, String def) {
+        if ("base_url".equals(field) || "api_key".equals(field) || "model".equals(field)) {
+            String vendor = apiVendorFor(c);
+            if (c != null && prefs.contains(field + "_" + c.id + "_" + vendor))
+                return prefs.getString(field + "_" + c.id + "_" + vendor, def);
+            if (prefs.contains(field + "_" + vendor))
+                return prefs.getString(field + "_" + vendor, def);
+            if ("base_url".equals(field)) return vendorRow(vendor)[2];
+            if ("model".equals(field)) return vendorRow(vendor)[3];
+            return def;
+        }
         if (c != null && prefs.contains(field + "_" + c.id))
             return prefs.getString(field + "_" + c.id, def);
         return prefs.getString(field, def);
@@ -4920,15 +5005,21 @@ public class MainActivity extends Activity {
 
     private ChatGptAuth chatGpt() { return new ChatGptAuth(this, prefs); }
 
-    private void saveApiFields(String suffix, EditText base, EditText key, EditText model,
-                               EditText extra, EditText memory) {
+    private void saveApiFields(String suffix, String vendor, EditText base, EditText key,
+                               EditText model, EditText extra, EditText memory) {
         SharedPreferences.Editor ed = prefs.edit();
         String[][] pairs = {{"base_url", base.getText().toString().trim()},
                 {"api_key", key.getText().toString().trim()},
-                {"model", model.getText().toString().trim()},
-                {"extra_prompt", extra.getText().toString().trim()},
-                {"memory_note", memory.getText().toString().trim()}};
+                {"model", model.getText().toString().trim()}};
         for (String[] pair : pairs) {
+            String k = pair[0] + suffix + "_" + vendor;
+            if (pair[1].isEmpty() && !suffix.isEmpty()) ed.remove(k);
+            else ed.putString(k, pair[1]);
+        }
+        ed.putString("api_vendor" + suffix, vendor);
+        String[][] others = {{"extra_prompt", extra.getText().toString().trim()},
+                {"memory_note", memory.getText().toString().trim()}};
+        for (String[] pair : others) {
             if (pair[1].isEmpty() && !suffix.isEmpty()) ed.remove(pair[0] + suffix);
             else ed.putString(pair[0] + suffix, pair[1]);
         }
@@ -4948,7 +5039,7 @@ public class MainActivity extends Activity {
         String provider = providerFor(c);
         if ("chatgpt".equals(provider)) return chatGpt().connected();
         if ("local".equals(provider)) return false;
-        if (c == null) return !prefs.getString("api_key", "").trim().isEmpty();
+        if (c == null) return !apiPref(null, "api_key", "").trim().isEmpty();
         return !apiPref(c, "api_key", "").trim().isEmpty();
     }
 
@@ -5183,16 +5274,25 @@ public class MainActivity extends Activity {
 
 
         // 每个联系人分开管理：单独页只显示它自己的设置，留空=跟随全部默认
+        // 每家服务商再分开一份档案：点哪家显示哪家的地址/Key/模型
+        final String[] selectedVendor = {apiVendorFor(target)};
         java.util.function.Function<String, String> own = f ->
-                prefs.getString(f + suffix, target == null
-                        ? ("base_url".equals(f) ? "https://api.openai.com/v1"
-                        : "model".equals(f) ? "gpt-4o-mini" : "") : "");
-        EditText base = field("base", own.apply("base_url"),
-                target == null ? "https://api.openai.com/v1" : "留空跟随全部默认", false, false);
-        EditText key = field("key", own.apply("api_key"),
+                prefs.getString(f + suffix, "");
+        java.util.function.Function<String, String> ownVendor = f -> {
+            String v = prefs.getString(f + suffix + "_" + selectedVendor[0], null);
+            if (v != null) return v;
+            if (target == null) {
+                if ("base_url".equals(f)) return vendorRow(selectedVendor[0])[2];
+                if ("model".equals(f)) return vendorRow(selectedVendor[0])[3];
+            }
+            return "";
+        };
+        EditText base = field("base", ownVendor.apply("base_url"),
+                target == null ? vendorRow(selectedVendor[0])[2] : "留空跟随全部默认", false, false);
+        EditText key = field("key", ownVendor.apply("api_key"),
                 target == null ? "sk-…" : "留空跟随全部默认", true, false);
-        EditText model = field("model", own.apply("model"),
-                target == null ? "gpt-4o-mini" : "留空跟随全部默认", false, false);
+        EditText model = field("model", ownVendor.apply("model"),
+                target == null ? vendorRow(selectedVendor[0])[3] : "留空跟随全部默认", false, false);
         EditText extra = field("extra", own.apply("extra_prompt"),
                 "比如：回复更短一点，多用颜文字", false, true);
         EditText memory = field("memory", own.apply("memory_note"),
@@ -5219,7 +5319,7 @@ public class MainActivity extends Activity {
             chipP.rightMargin = dp(8);
             chip.setLayoutParams(chipP);
             chip.setOnClickListener(v -> {
-                saveApiFields(suffix, base, key, model, extra, memory);
+                saveApiFields(suffix, selectedVendor[0], base, key, model, extra, memory);
                 showSettingsFor(ct);
             });
             chips.addView(chip);
@@ -5251,6 +5351,7 @@ public class MainActivity extends Activity {
             pp.rightMargin = dp(6);
             chip.setLayoutParams(pp);
             chip.setOnClickListener(v -> {
+                saveApiFields(suffix, selectedVendor[0], base, key, model, extra, memory);
                 if (opt[0].isEmpty()) prefs.edit().remove(providerKey).apply();
                 else prefs.edit().putString(providerKey, opt[0]).apply();
                 showSettingsFor(target);
@@ -5262,24 +5363,43 @@ public class MainActivity extends Activity {
                 13, GREY, false));
 
 
+        TextView vendorTitle = tv("选一家填它的 API，三家分开存、互不打扰", 13, GREY, false);
+        vendorTitle.setPadding(0, dp(16), 0, dp(8));
+        box.addView(vendorTitle);
         LinearLayout presets = new LinearLayout(this);
         presets.setOrientation(LinearLayout.HORIZONTAL);
-        presets.setPadding(0, dp(14), 0, 0);
-        String[][] presetData = {
-                {"OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"},
-                {"Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"},
-                {"DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"}};
-        for (String[] p : presetData) {
+        java.util.List<Button> vendorButtons = new java.util.ArrayList<>();
+        for (String[] p : API_VENDORS) {
             Button b = new Button(this);
-            b.setText(p[0]);
+            b.setText(p[1]);
             b.setTextSize(14);
-            b.setTextColor(TEXT);
-            b.setBackground(round(Color.WHITE, 16));
-            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(40), 1);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(42), 1);
             bp.rightMargin = dp(8);
             b.setLayoutParams(bp);
-            b.setOnClickListener(v -> { base.setText(p[1]); model.setText(p[2]); });
+            b.setOnClickListener(v -> {
+                if (p[0].equals(selectedVendor[0])) return;
+                // 先把当前输入存回当前家档案，再加载目标家，填一半切换不丢
+                saveApiFields(suffix, selectedVendor[0], base, key, model, extra, memory);
+                selectedVendor[0] = p[0];
+                prefs.edit().putString("api_vendor" + suffix, p[0]).apply();
+                base.setText(ownVendor.apply("base_url"));
+                base.setHint(target == null ? p[2] : "留空跟随全部默认");
+                key.setText(ownVendor.apply("api_key"));
+                model.setText(ownVendor.apply("model"));
+                model.setHint(target == null ? p[3] : "留空跟随全部默认");
+                for (int i = 0; i < vendorButtons.size(); i++) {
+                    boolean sel = API_VENDORS[i][0].equals(selectedVendor[0]);
+                    vendorButtons.get(i).setTextColor(sel ? Color.WHITE : TEXT);
+                    vendorButtons.get(i).setBackground(round(sel ? TEXT : Color.WHITE, 16));
+                }
+            });
+            vendorButtons.add(b);
             presets.addView(b);
+        }
+        for (int i = 0; i < vendorButtons.size(); i++) {
+            boolean sel = API_VENDORS[i][0].equals(selectedVendor[0]);
+            vendorButtons.get(i).setTextColor(sel ? Color.WHITE : TEXT);
+            vendorButtons.get(i).setBackground(round(sel ? TEXT : Color.WHITE, 16));
         }
         box.addView(presets);
 
@@ -5294,6 +5414,48 @@ public class MainActivity extends Activity {
                         : InputType.TYPE_TEXT_VARIATION_PASSWORD)));
         box.addView(show);
         addField(box, "模型 Model", model);
+        Button pickVendorModel = bigButton("选模型 ▾", Color.WHITE, TEXT);
+        pickVendorModel.setOnClickListener(v -> {
+            String[] builtins = API_VENDOR_MODELS.get(selectedVendor[0]);
+            String[] items = new String[builtins.length + 1];
+            System.arraycopy(builtins, 0, items, 0, builtins.length);
+            items[builtins.length] = "从接口拉取模型列表…";
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle(vendorRow(selectedVendor[0])[1] + " 模型")
+                    .setItems(items, (d, which) -> {
+                        if (which < builtins.length) { model.setText(builtins[which]); return; }
+                        String b = base.getText().toString().trim();
+                        String k = key.getText().toString().trim();
+                        if (k.isEmpty()) { toast("先填 Key 再拉取哦"); return; }
+                        toast("正在拉模型列表…");
+                        new Thread(() -> {
+                            try {
+                                java.util.List<String> ids = ApiClient.listModels(b, k);
+                                runOnUiThread(() -> {
+                                    if (ids.isEmpty()) {
+                                        new android.app.AlertDialog.Builder(this)
+                                                .setTitle("没拉到模型")
+                                                .setMessage("接口回了，但列表是空的。检查一下地址和 Key，或者手动填模型名。")
+                                                .setPositiveButton("知道啦", null).show();
+                                        return;
+                                    }
+                                    new android.app.AlertDialog.Builder(this)
+                                            .setTitle("从接口拉到的模型")
+                                            .setItems(ids.toArray(new String[0]),
+                                                    (dd, w) -> model.setText(ids.get(w)))
+                                            .show();
+                                });
+                            } catch (Exception e) {
+                                runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
+                                        .setTitle("拉取失败")
+                                        .setMessage("没拉到：" + shortError(e)
+                                                + "。检查一下地址和 Key，或者从内置列表里选、手动填。")
+                                        .setPositiveButton("知道啦", null).show());
+                            }
+                        }).start();
+                    }).show();
+        });
+        box.addView(pickVendorModel);
         addCollapsibleField(box, "补充人设（可选）", extra);
         addCollapsibleField(box, "长期记忆（可选，每只小猫独立）", memory);
 
@@ -5302,7 +5464,7 @@ public class MainActivity extends Activity {
 
         Button save = bigButton("保存", GREEN, Color.WHITE);
         save.setOnClickListener(v -> {
-            saveApiFields(suffix, base, key, model, extra, memory);
+            saveApiFields(suffix, selectedVendor[0], base, key, model, extra, memory);
             status.setText(key.getText().toString().trim().isEmpty()
                     ? "已保存。没填 Key，先用本地小猫陪你聊。"
                     : "已保存，去和" + (target == null ? "小猫" : displayName(target)) + "说句话试试吧。");
@@ -5344,11 +5506,11 @@ public class MainActivity extends Activity {
         });
         box.addView(test);
 
-        Button clearKey = bigButton("清除 Key（回到本地小猫）", Color.WHITE, Color.rgb(250, 81, 81));
+        Button clearKey = bigButton("清除这一家的 Key", Color.WHITE, Color.rgb(250, 81, 81));
         clearKey.setOnClickListener(v -> {
             key.setText("");
-            prefs.edit().remove("api_key" + suffix).apply();
-            status.setText("Key 清掉啦，现在是本地小猫模式。");
+            prefs.edit().remove("api_key" + suffix + "_" + selectedVendor[0]).apply();
+            status.setText(vendorRow(selectedVendor[0])[1] + " 的 Key 清掉啦，其他家的还在。");
         });
         box.addView(clearKey);
 
