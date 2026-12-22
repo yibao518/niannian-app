@@ -87,9 +87,12 @@ public class MainActivity extends Activity {
     private boolean themed() { return themeId() > 0; }
     private String themeName() {
         switch (themeId()) {
-            case 1: return "星星小兔";
-            case 2: return "灰猫波点";
-            case 3: return "星星翅膀";
+            case 1: return "半调星星";
+            case 2: return "灰点条纹";
+            case 3: return "描边星星";
+            case 4: return "灰底爱心";
+            case 5: return "灰白格纹";
+            case 6: return "灰色格子";
             default: return "默认";
         }
     }
@@ -107,6 +110,11 @@ public class MainActivity extends Activity {
                 BG = Color.rgb(250,250,250); BAR = Color.rgb(255,255,255);
                 GREEN = Color.rgb(45,45,45); BUBBLE_ME = Color.rgb(195,195,195);
                 TEXT = Color.rgb(25,25,25); GREY = Color.rgb(115,115,115); LINE = Color.rgb(232,232,232);
+                break;
+            case 4: case 5: case 6:
+                BG = Color.rgb(240,240,240); BAR = Color.rgb(235,235,235);
+                GREEN = Color.rgb(40,40,40); BUBBLE_ME = Color.rgb(200,200,200);
+                TEXT = Color.rgb(25,25,25); GREY = Color.rgb(115,115,115); LINE = Color.rgb(220,220,220);
                 break;
             case 3:
                 BG = Color.rgb(222,222,222); BAR = Color.rgb(214,214,214);
@@ -126,22 +134,26 @@ public class MainActivity extends Activity {
         return d;
     }
     private Drawable pageBackground() {
+        int res;
         switch (themeId()) {
-            case 1: return tile(R.drawable.theme_dots);
-            case 2: return tile(R.drawable.theme_cat_dots);
-            case 3: return tile(R.drawable.theme_wing_dots);
+            case 1: res = R.drawable.theme_bg1; break;
+            case 2: res = R.drawable.theme_bg2; break;
+            case 3: res = R.drawable.theme_bg3; break;
+            case 4: res = R.drawable.theme_bg4; break;
+            case 5: res = R.drawable.theme_bg5; break;
+            case 6: res = R.drawable.theme_bg6; break;
             default: return new ColorDrawable(BG);
         }
+        BitmapDrawable d = new BitmapDrawable(getResources(),
+                BitmapFactory.decodeResource(getResources(), res));
+        d.setGravity(Gravity.FILL);
+        return d;
     }
     private Drawable pageBackgroundWhite() {
         return themed() ? pageBackground() : new ColorDrawable(Color.WHITE);
     }
     private Drawable topBackground() {
-        switch (themeId()) {
-            case 1: case 2: return tile(R.drawable.theme_bunny_top);
-            case 3: return tile(R.drawable.theme_wing_top);
-            default: return new ColorDrawable(BAR);
-        }
+        return themed() ? pageBackground() : new ColorDrawable(BAR);
     }
 
     // 聊天背景：按宽度等比缩放、锚定顶部裁切。键盘弹出时容器变矮，
@@ -536,7 +548,7 @@ public class MainActivity extends Activity {
     }
 
     private void showThemePicker() {
-        String[] names = {"默认主题", "星星小兔主题", "灰猫波点主题", "星星翅膀主题"};
+        String[] names = {"默认主题", "半调星星", "灰点条纹", "描边星星", "灰底爱心", "灰白格纹", "灰色格子"};
         new AlertDialog.Builder(this)
                 .setTitle("选择主题")
                 .setSingleChoiceItems(names, themeId(), (d, which) -> {
