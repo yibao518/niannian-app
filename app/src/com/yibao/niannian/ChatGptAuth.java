@@ -287,9 +287,30 @@ public class ChatGptAuth {
         for (int i = start; i < history.length(); i++) {
             JSONObject o = history.optJSONObject(i);
             if (o == null) continue;
-            input.put(new JSONObject()
-                    .put("role", o.optString("role", "user"))
-                    .put("content", o.optString("content", "")));
+            Object content = o.opt("content");
+            if (content instanceof JSONArray) {
+                JSONArray parts = new JSONArray();
+                JSONArray arr = (JSONArray) content;
+                for (int j = 0; j < arr.length(); j++) {
+                    JSONObject part = arr.optJSONObject(j);
+                    if (part == null) continue;
+                    if ("image_url".equals(part.optString("type"))) {
+                        JSONObject iu = part.optJSONObject("image_url");
+                        parts.put(new JSONObject().put("type", "input_image")
+                                .put("image_url", iu == null ? "" : iu.optString("url", "")));
+                    } else {
+                        parts.put(new JSONObject().put("type", "input_text")
+                                .put("text", part.optString("text", "")));
+                    }
+                }
+                input.put(new JSONObject()
+                        .put("role", o.optString("role", "user"))
+                        .put("content", parts));
+            } else {
+                input.put(new JSONObject()
+                        .put("role", o.optString("role", "user"))
+                        .put("content", o.optString("content", "")));
+            }
         }
         JSONObject body = new JSONObject();
         body.put("model", model.trim());

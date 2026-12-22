@@ -2862,6 +2862,74 @@ public class MainActivity extends Activity {
         return ApiClient.testConnection(base, key);
     }
 
+    // 把聊天里的图片转成模型能看的格式（base64），最近 3 张
+    private JSONArray visionHistory(JSONArray history) {
+        JSONArray out = new JSONArray();
+        int imagesLeft = 3;
+        for (int i = history.length() - 1; i >= 0; i--) {
+            JSONObject o = history.optJSONObject(i);
+            if (o == null) continue;
+            String content = o.optString("content", "");
+            boolean isImage = content.startsWith("[图片表情]") || content.startsWith("[图片]");
+            JSONObject copy = new JSONObject();
+            try {
+                copy.put("role", o.optString("role", "user"));
+                if (isImage && imagesLeft > 0) {
+                    String src = content.startsWith("[图片表情]")
+                            ? content.substring(6) : content.substring(4);
+                    String dataUrl = imageDataUrl(src);
+                    if (dataUrl != null) {
+                        imagesLeft--;
+                        JSONArray parts = new JSONArray();
+                        parts.put(new JSONObject().put("type", "text")
+                                .put("text", "（怡宝发来一张图片）"));
+                        parts.put(new JSONObject().put("type", "image_url")
+                                .put("image_url", new JSONObject().put("url", dataUrl)));
+                        copy.put("content", parts);
+                    } else {
+                        copy.put("content", "（怡宝发来一张图片）");
+                    }
+                } else if (isImage) {
+                    copy.put("content", "（怡宝发来一张图片）");
+                } else {
+                    copy.put("content", content);
+                }
+            } catch (Exception ignored) {}
+            JSONArray tmp = new JSONArray();
+            tmp.put(copy);
+            for (int j = 0; j < out.length(); j++) tmp.put(out.opt(j));
+            out = tmp;
+        }
+        return out;
+    }
+
+    private String imageDataUrl(String src) {
+        try {
+            android.graphics.Bitmap bmp;
+            if (src.startsWith("/")) {
+                bmp = android.graphics.BitmapFactory.decodeFile(src);
+            } else {
+                java.io.InputStream in = getContentResolver().openInputStream(Uri.parse(src));
+                bmp = android.graphics.BitmapFactory.decodeStream(in);
+                if (in != null) in.close();
+            }
+            if (bmp == null) return null;
+            int max = 1024;
+            if (bmp.getWidth() > max || bmp.getHeight() > max) {
+                float scale = (float) max / Math.max(bmp.getWidth(), bmp.getHeight());
+                bmp = android.graphics.Bitmap.createScaledBitmap(bmp,
+                        Math.round(bmp.getWidth() * scale),
+                        Math.round(bmp.getHeight() * scale), true);
+            }
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, bos);
+            return "data:image/jpeg;base64," + android.util.Base64.encodeToString(
+                    bos.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private String callApi(Contact c, JSONArray history) throws Exception {
         String persona = c.persona;
         String extra = apiPref(c, "extra_prompt", "").trim();
@@ -2874,7 +2942,7 @@ public class MainActivity extends Activity {
         persona += "\n回复像真人发微信一样分气泡：每句话单独一行，或者用 ||| 分隔，一次最多 4 个气泡，不要写成一大段。";
         persona += "\n你有画笔：怡宝让你画图、或你想发图片时，单独一行写 [画图:详细的英文画面描述]，App 会真的画出来发给她。不要说你不能画图。";
         persona += stickerInstruction();
-        String reply = chatAny(c, persona, history);
+        String reply = chatAny(c, persona, visionHistory(history));
         maybeAutoMemory(c, history);
         return reply;
     }
