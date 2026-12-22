@@ -3794,6 +3794,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
         addBubble(true, content, false);
+        addReadLabel(false);
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
@@ -3863,6 +3864,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
         addBubble(true, "[图片表情]" + uri, false);
+        addReadLabel(false);
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
@@ -4189,12 +4191,23 @@ public class MainActivity extends Activity {
         if (h.length() == 0) {
             addBubble(false, c.last, false);
         } else {
+            long prevTime = 0;
             for (int i = 0; i < h.length(); i++) {
                 JSONObject o = h.optJSONObject(i);
                 if (o != null) {
-                    if ("user".equals(o.optString("role")))
+                    long t = o.optLong("time", 0);
+                    if (t > 0 && (prevTime == 0 || t - prevTime > 5 * 60 * 1000))
+                        addTimeLabel(t);
+                    if (t > 0) prevTime = t;
+                    if ("user".equals(o.optString("role"))) {
                         addBubble(true, o.optString("content"), false);
-                    else
+                        boolean read = false;
+                        for (int j = i + 1; j < h.length(); j++) {
+                            JSONObject n = h.optJSONObject(j);
+                            if (n != null && "assistant".equals(n.optString("role"))) { read = true; break; }
+                        }
+                        addReadLabel(read);
+                    } else
                         for (String part : splitReply(o.optString("content")
                                 .replaceAll("\\[画图:[\\s\\S]*?\\]", "")))
                             addBubble(false, part, false);
@@ -4291,6 +4304,35 @@ public class MainActivity extends Activity {
 
     private void scrollBottom() {
         if (msgScroll != null) msgScroll.post(() -> msgScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+
+    private TextView lastReadLabel;
+    private void addTimeLabel(long t) {
+        if (t <= 0) return;
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat(
+                isToday(t) ? "HH:mm" : "M月d日 HH:mm", java.util.Locale.CHINA);
+        TextView label = tv(f.format(new java.util.Date(t)), 12, GREY, false);
+        label.setGravity(Gravity.CENTER);
+        label.setPadding(0, dp(2), 0, dp(10));
+        msgBox.addView(label);
+    }
+    private boolean isToday(long t) {
+        java.util.Calendar a = java.util.Calendar.getInstance();
+        java.util.Calendar b = java.util.Calendar.getInstance();
+        b.setTimeInMillis(t);
+        return a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR)
+                && a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR);
+    }
+    private void addReadLabel(boolean read) {
+        TextView label = tv(read ? "已读" : "未读", 11, GREY, false);
+        label.setGravity(Gravity.END);
+        label.setPadding(0, 0, dp(52), dp(8));
+        msgBox.addView(label);
+        if (!read) lastReadLabel = label;
+    }
+    private void markLastRead() {
+        if (lastReadLabel != null) { lastReadLabel.setText("已读"); lastReadLabel = null; }
     }
 
     private TextView addBubble(boolean mine, String text, boolean typing) {
@@ -4771,6 +4813,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
         addBubble(true, text, false);
+        addReadLabel(false);
         if (relayEnabled(c)) { sendViaRelay(c, text); return; }
         TextView typing = addBubble(false, "正在输入…", true);
 
@@ -4801,6 +4844,7 @@ public class MainActivity extends Activity {
     }
 
     private void renderReply(Contact c, String reply) {
+        markLastRead();
         notifyMessage(c, reply);
         java.util.regex.Matcher dm = java.util.regex.Pattern
                 .compile("\\[画图:([\\s\\S]*?)\\]").matcher(reply);
