@@ -52,9 +52,12 @@ import java.util.UUID;
  *   - 每条记录带 sync_id / updated_at(ms) / origin / deleted(墓碑)。
  *   - LWW：updated_at 大者胜；同时间 deleted 优先；再同则保留本地（保住本地媒体引用）。
  *   - 首次同步是并集：只在一边有的记录都保留，不覆盖丢数据。
- *   - 种子任务用确定性 id seed-task-<date>-<title 原文>，与空间 actions.ts 的
- *     `seed-task-${date}-${title}` 逐字一致（旧版 App 用标题哈希、与空间对不上，
- *     是重复条目的根源；旧哈希 id 在规范化时迁移成原文 id）；
+ *   - 种子任务规范 id 是哈希式 seed-task-<date>-<sha256(title) 前 16 位 hex>，
+ *     与空间 / Worker 一致。v7.0 误把规范 id 改成原文式
+ *     seed-task-<date>-<title 原文>：存活的哈希条目被改写成原文 id 后，
+ *     正好撞上原文墓碑被连坐杀掉（双杀清空待办）。修复后原文式只是 legacy：
+ *     只有存活的 legacy 记录迁移成哈希规范 id 并给 legacy id 补墓碑；
+ *     已删除的 legacy 墓碑绝不改写成规范 id，免得连坐杀存活者；
  *   - 次级去重：内容指纹相同（任务 标题+日期+备注 / 日记 日期+内容 /
  *     背单词 日期）自动合并为一条、另一条墓碑，保留已勾选与 completed_date；
  *     日记 / 背单词按天唯一，用 diary-<date> / vocab-<date>。
@@ -97,6 +100,11 @@ public class SyncClient {
 
     private static class FileSkip extends Exception {
         FileSkip(String msg) { super(msg); }
+    }
+
+    /** 远端三集合全空而本地有存活记录：中止同步，绝不推送、绝不覆盖本地。 */
+    private static class EmptyRemoteException extends Exception {
+        EmptyRemoteException(String msg) { super(msg); }
     }
 
     // 种子任务表（与 MainActivity.tdTasks 的种子一致）：旧记录补 sync_id 时按
@@ -308,12 +316,15 @@ public class SyncClient {
             }
         }
 
-        Map<String, JSONObject> oldBySyncId = new HashMap<>();
+        Map<String, List<JSONObject>> oldBySyncId = new HashMap<>();
         Map<String, List<JSONObject>> oldByFallback = new HashMap<>();
         Set<String> usedIds = new HashSet<>();
         for (JSONObject o : oldList) {
             String sid = o.optString("sync_id");
-            if (!sid.isEmpty()) { oldBySyncId.put(sid, o); usedIds.add(sid); }
+            if (!sid.isEmpty()) {
+                oldBySyncId.computeIfAbsent(sid, k -> new ArrayList<>()).add(o);
+                usedIds.add(sid);
+            }
             oldByFallback.computeIfAbsent(fallbackKey(kind, o), k -> new ArrayList<>()).add(o);
         }
         for (JSONObject o : newList) {
@@ -326,14 +337,9 @@ public class SyncClient {
         for (JSONObject rec : newList) {
             JSONObject old = null;
             String sid = rec.optString("sync_id");
-            if (!sid.isEmpty()) old = oldBySyncId.get(sid);
+            if (!sid.isEmpty()) old = pickUnmatched(oldBySyncId.get(sid), matchedOld);
             if (old == null) {
-                List<JSONObject> cands = oldByFallback.get(fallbackKey(kind, rec));
-                if (cands != null) {
-                    for (JSONObject c : cands) {
-                        if (!matchedOld.contains(c)) { old = c; break; }
-                    }
-                }
+                old = pickUnmatched(oldByFallback.get(fallbackKey(kind, rec)), matchedOld);
             }
             if (old != null) matchedOld.add(old);
             if (sid.isEmpty() && old != null) sid = old.optString("sync_id");
@@ -361,7 +367,15 @@ public class SyncClient {
             }
             out.put(rec);
         }
-        // 消失的旧记录 -> 墓碑（UI 已过滤掉墓碑，所以每次保存墓碑都会走这里，原样保留）
+        // 新列表里存活记录的 id 集合：UI 保存包含它即代表它活着。
+        Set<String> aliveNewIds = new HashSet<>();
+        for (JSONObject rec : toList(out)) {
+            if (!rec.optBoolean("deleted") && !rec.optString("sync_id").isEmpty())
+                aliveNewIds.add(rec.optString("sync_id"));
+        }
+        // 消失的旧记录 -> 墓碑（UI 已过滤掉墓碑，所以每次保存墓碑都会走这里，原样保留）。
+        // 但未匹配旧记录若与新列表存活记录同 id（重复双份的另一份、或同 id 旧墓碑），
+        // 绝不生成同 id 墓碑：那会把刚保存的存活者杀掉（v7.0 双杀之一）。
         for (JSONObject o : oldList) {
             if (matchedOld.contains(o)) continue;
             JSONObject tomb = copy(o);
@@ -371,6 +385,7 @@ public class SyncClient {
                 usedIds.add(sid);
                 putQuiet(tomb, "sync_id", sid);
             }
+            if (aliveNewIds.contains(sid)) continue;
             if (!tomb.optBoolean("deleted")) {
                 putQuiet(tomb, "deleted", true);
                 putQuiet(tomb, "updated_at", now);
@@ -380,12 +395,61 @@ public class SyncClient {
             out.put(tomb);
         }
         for (JSONObject tomb : seedTombs) out.put(tomb);
-        // 本地保存时也做次级去重：指纹相同的重复条目立刻合并+墓碑，不等下次同步
-        List<JSONObject> deduped = secondaryDedupe(kind, toList(out));
+        // 本地保存时也做次级去重：指纹相同的重复条目立刻合并+墓碑，不等下次同步。
+        // 去重给被合并条目补的墓碑若与存活本体同 id，cleanupSameId 会丢弃该墓碑
+        // （同 id 存活+墓碑并存时存活胜），只保留异 id 的墓碑去传播去重。
+        List<JSONObject> deduped = cleanupSameId(secondaryDedupe(kind, toList(out)));
         if ("tasks".equals(kind)) assignIntIds(deduped);
         JSONArray result = new JSONArray();
         for (JSONObject rec : deduped) result.put(rec);
         return result;
+    }
+
+    /** 从候选里挑一条还没匹配过的旧记录，存活的优先于墓碑。 */
+    private static JSONObject pickUnmatched(List<JSONObject> cands, Set<JSONObject> matched) {
+        if (cands == null) return null;
+        JSONObject tomb = null;
+        for (JSONObject c : cands) {
+            if (matched.contains(c)) continue;
+            if (!c.optBoolean("deleted")) return c;
+            if (tomb == null) tomb = c;
+        }
+        return tomb;
+    }
+
+    /**
+     * 同 sync_id 收尾：存活+墓碑并存时存活胜、丢弃该墓碑（UI 保存包含存活者
+     * 即代表它活着；去重补的同 id 墓碑也不能杀本体）。同 id 多条存活按
+     * pickWinner 留一条，同 id 多条墓碑留 updated_at 最大的一条。
+     * 真删除不受影响：真删除时同 id 只剩墓碑、没有存活孪生，墓碑照常保留传播。
+     */
+    static List<JSONObject> cleanupSameId(List<JSONObject> records) {
+        Map<String, JSONObject> aliveById = new LinkedHashMap<>();
+        Map<String, JSONObject> tombById = new LinkedHashMap<>();
+        List<JSONObject> noId = new ArrayList<>();
+        for (JSONObject rec : records) {
+            String sid = rec.optString("sync_id");
+            if (sid.isEmpty()) { noId.add(rec); continue; }
+            if (!rec.optBoolean("deleted")) {
+                JSONObject cur = aliveById.get(sid);
+                aliveById.put(sid, cur == null ? rec : pickWinner(cur, rec));
+            } else {
+                JSONObject cur = tombById.get(sid);
+                if (cur == null || rec.optLong("updated_at", 0) > cur.optLong("updated_at", 0))
+                    tombById.put(sid, rec);
+            }
+        }
+        // 按原顺序输出胜者，尽量不动 UI 已有排列
+        Set<JSONObject> winners = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        winners.addAll(aliveById.values());
+        for (Map.Entry<String, JSONObject> e : tombById.entrySet()) {
+            if (!aliveById.containsKey(e.getKey())) winners.add(e.getValue());
+        }
+        List<JSONObject> out = new ArrayList<>();
+        for (JSONObject rec : records) {
+            if (rec.optString("sync_id").isEmpty() || winners.contains(rec)) out.add(rec);
+        }
+        return out;
     }
 
     private static String kindOf(String prefKey) {
@@ -399,22 +463,25 @@ public class SyncClient {
         return "date:" + rec.optString("date");
     }
 
-    // 与空间逐字一致：seed-task-<date>-<title 原文>（actions.ts seedDeadlines /
-    // exportSyncState 兜底都是这个格式）。不要再哈希，哈希版与空间对不上会重复。
+    // 规范种子 id（与空间 / Worker 一致）：seed-task-<date>-<sha256(title) 前 16 位 hex>。
     static String seedSyncId(String date, String title) {
-        return "seed-task-" + date + "-" + (title == null ? "" : title);
-    }
-
-    private static String legacySeedSyncId(String date, String title) {
         return "seed-task-" + date + "-" + sha256Hex(title == null ? "" : title).substring(0, 16);
     }
 
+    // legacy 种子 id：v7.0 误用的原文式 seed-task-<date>-<title 原文>。
+    static String legacySeedSyncId(String date, String title) {
+        return "seed-task-" + date + "-" + (title == null ? "" : title);
+    }
+
     /**
-     * 旧版哈希种子 id 迁移成空间原文 id，合并时才能按 id 直接对上。
+     * 存活的 legacy 原文种子 id 迁移成哈希规范 id，合并时才能按 id 直接对上。
      * 返回被替换掉的旧 id（没迁移返回 null），调用方要给旧 id 补墓碑，
-     * 免得中转里旧哈希条目一直活着、每次同步又冒出来。
+     * 免得中转里旧原文条目一直活着、每次同步又冒出来。
+     * 已删除的 legacy 墓碑绝不迁移：改写成规范 id 会与规范存活者同 id，
+     * 墓碑 updated_at 更大时连坐杀掉存活者（v7.0 双杀的根源），原样保留即可。
      */
-    private static String canonicalizeSeedId(JSONObject rec) {
+    static String canonicalizeSeedId(JSONObject rec) {
+        if (rec.optBoolean("deleted")) return null;
         String sid = rec.optString("sync_id");
         if (!sid.startsWith("seed-task-")) return null;
         for (Object[] seed : SEED_TASKS) {
@@ -427,7 +494,7 @@ public class SyncClient {
         }
         String date = rec.optString("date");
         String title = rec.optString("title");
-        if (sid.equals(legacySeedSyncId(date, title))) {
+        if (!title.isEmpty() && sid.equals(legacySeedSyncId(date, title))) {
             putQuiet(rec, "sync_id", seedSyncId(date, title));
             return sid;
         }
@@ -471,24 +538,33 @@ public class SyncClient {
             String date = rec.optString("date");
             id = date.isEmpty() ? UUID.randomUUID().toString() : "vocab-" + date;
         }
-        if (usedIds.contains(id)) {
-            // 同日第二篇等极端情况：加随机后缀，两条都保留不互相覆盖
-            id = id + "-" + UUID.randomUUID().toString().substring(0, 8);
+        if (usedIds.contains(id) && !isDeterministicId(id)) {
+            // 只有随机 uuid 撞了才换一个；确定性 id（seed-task-/diary-/vocab-）
+            // 重复说明是同一逻辑记录，保留同 id 交 mergeKind / 去重合并，
+            // 绝不生成随机后缀变体 id（变体会越积越多、还会绕过去重）。
+            do { id = UUID.randomUUID().toString(); } while (usedIds.contains(id));
         }
         return id;
     }
 
+    private static boolean isDeterministicId(String id) {
+        return id != null && (id.startsWith("seed-task-")
+                || id.startsWith("diary-") || id.startsWith("vocab-"));
+    }
+
     /** 给本地原始数组每条补齐 sync_id/updated_at/deleted/origin（不盖新章）。 */
-    private static JSONArray normalizeLocal(String kind, JSONArray arr) {
+    static JSONArray normalizeLocal(String kind, JSONArray arr) {
         JSONArray out = new JSONArray();
         Set<String> used = new HashSet<>();
         for (JSONObject rec : toList(copy(arr))) {
             if ("tasks".equals(kind)) canonicalizeSeedId(rec);
             String sid = rec.optString("sync_id");
-            if (sid.isEmpty() || used.contains(sid)) {
+            if (sid.isEmpty()) {
                 sid = assignSyncId(kind, rec, used);
                 putQuiet(rec, "sync_id", sid);
             }
+            // 已有 id 即使重复也原样保留（确定性 id 重复=同一逻辑记录），
+            // 交 mergeKind 按 id 合并；不再改成随机后缀变体 id。
             used.add(sid);
             if (!rec.has("updated_at")) putQuiet(rec, "updated_at", 0);
             if (!rec.has("deleted")) putQuiet(rec, "deleted", false);
@@ -528,6 +604,12 @@ public class SyncClient {
             // 1) 拉远端
             JSONObject state = requestJson("GET", base + "/v1/state", token, null);
             state = unwrapState(state);
+            // 空远端防护：三集合全空而本地有存活记录，多半是中转数据出事，
+            // 中止同步报错，不推送、不覆盖本地（同步失败绝不清空本地）。
+            if (shouldAbortEmptyRemote(state, localTasks, localDiary, localVocab)) {
+                throw new EmptyRemoteException(
+                        "没同步上：中转返回了空数据，为防待办被清空已中止同步，本地数据没动。找 Muse 看看中转");
+            }
             Set<String> knownFileIds = new HashSet<>();
             JSONArray remoteTasks = convertRemote(ctx, base, token, "tasks",
                     state.optJSONArray("tasks"), localTasks, knownFileIds, notes);
@@ -555,6 +637,11 @@ public class SyncClient {
                     && mergedState.optJSONArray("diary") == null
                     && mergedState.optJSONArray("vocab") == null) {
                 mergedState = unwrapState(requestJson("GET", base + "/v1/state", token, null));
+            }
+            // merge 响应全空同理：不拿空结果覆盖本地，本地原样保留。
+            if (shouldAbortEmptyRemote(mergedState, mergedTasks, mergedDiary, mergedVocab)) {
+                throw new EmptyRemoteException(
+                        "没同步上：中转合并返回了空数据，为防待办被清空已中止同步，本地数据没动。找 Muse 看看中转");
             }
 
             // 5) 用最新本地（同步期间可能又改了）再和返回全量合并一次落盘，
@@ -609,6 +696,27 @@ public class SyncClient {
         return result;
     }
 
+    /** 远端三集合全空（缺字段 / 空数组）且本地任一集合有存活记录时应中止同步。 */
+    static boolean shouldAbortEmptyRemote(JSONObject state, JSONArray... localKinds) {
+        if (!stateIsEmpty(state)) return false;
+        for (JSONArray arr : localKinds) if (hasAlive(arr)) return true;
+        return false;
+    }
+
+    private static boolean stateIsEmpty(JSONObject state) {
+        if (state == null) return true;
+        for (String kind : new String[]{"tasks", "diary", "vocab"}) {
+            JSONArray arr = state.optJSONArray(kind);
+            if (arr != null && arr.length() > 0) return false;
+        }
+        return true;
+    }
+
+    private static boolean hasAlive(JSONArray arr) {
+        for (JSONObject rec : toList(arr)) if (!rec.optBoolean("deleted")) return true;
+        return false;
+    }
+
     private static JSONObject unwrapState(JSONObject o) {
         if (o == null) return new JSONObject();
         JSONObject inner = o.optJSONObject("state");
@@ -637,6 +745,7 @@ public class SyncClient {
     }
 
     private static String friendlyError(Exception e) {
+        if (e instanceof EmptyRemoteException) return e.getMessage();
         if (e instanceof HttpError) {
             int code = ((HttpError) e).code;
             if (code == 401 || code == 403) return "没同步上：令牌不对，检查一下实验室里的同步令牌";
@@ -649,7 +758,7 @@ public class SyncClient {
 
     // ---------------- 合并 ----------------
 
-    private static JSONArray mergeKind(String kind, JSONArray local, JSONArray remote) {
+    static JSONArray mergeKind(String kind, JSONArray local, JSONArray remote) {
         Map<String, JSONObject> byId = new LinkedHashMap<>();
         List<JSONObject> seedTombs = new ArrayList<>();
         for (JSONObject rec : toList(local)) {
@@ -685,12 +794,14 @@ public class SyncClient {
             }
         }
         List<JSONObject> merged = new ArrayList<>(byId.values());
-        // 旧哈希种子 id 的墓碑：同 id 已有更新的活记录时不覆盖
+        // legacy 原文种子 id 的墓碑：同 id 已有条目（存活或墓碑）时不重复加
         for (JSONObject tomb : seedTombs) {
             JSONObject cur = byId.get(tomb.optString("sync_id"));
             if (cur == null) merged.add(tomb);
         }
-        merged = secondaryDedupe(kind, merged);
+        // cleanupSameId：去重补的墓碑若与存活本体同 id 则丢弃（存活胜），
+        // 重复墓碑只留最新一条；异 id 墓碑（如 legacy 原文墓碑）照常保留传播。
+        merged = cleanupSameId(secondaryDedupe(kind, merged));
         if ("tasks".equals(kind)) assignIntIds(merged);
         JSONArray out = new JSONArray();
         for (JSONObject rec : merged) out.put(rec);
@@ -736,7 +847,7 @@ public class SyncClient {
 
     /**
      * 次级去重（内容指纹）：id 方案不一致时同一逻辑记录会出现两条
-     * （旧哈希种子 id vs 空间原文 id、uuid vs 确定性 id 等）。
+     * （legacy 原文种子 id vs 哈希规范 id、uuid vs 确定性 id 等）。
      * 指纹：任务 = 标题+日期+备注，日记 = 日期+内容，背单词 = 日期
      * （文本先 trim 并折叠连续空白）。指纹相同的活记录自动合并为一条：
      * 保留较新者为本体、另一条转墓碑推回去；已勾选与 completed_date
@@ -765,7 +876,7 @@ public class SyncClient {
         List<JSONObject> extraTombstones = new ArrayList<>();
         for (List<JSONObject> group : groups.values()) {
             if (group.size() < 2) continue;
-            // 本体优先序：空间原文种子 id > 较新 > 已勾选 > 有 completed_date
+            // 本体优先序：哈希规范种子 id > 较新 > 已勾选 > 有 completed_date
             List<JSONObject> sorted = new ArrayList<>(group);
             Collections.sort(sorted, (a, b) -> {
                 int c = Boolean.compare(isCanonicalSeed(b), isCanonicalSeed(a));
