@@ -475,7 +475,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < h.length(); i++) {
             JSONObject o = h.optJSONObject(i);
             if (o != null && "assistant".equals(o.optString("role"))
-                    && o.optLong("time", 0) > lastRead) n++;
+                    && o.optLong("time", 0) > lastRead)
+                n += Math.max(1, splitReply(o.optString("content", "")).size());
         }
         return n;
     }
@@ -678,7 +679,9 @@ public class MainActivity extends Activity {
         if (isPinned(c)) row.setBackgroundColor(Color.rgb(247, 247, 247));
 
         FrameLayout avatarWrap = new FrameLayout(this);
-        avatarWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(52)));
+        avatarWrap.setClipChildren(false);
+        avatarWrap.setClipToPadding(false);
+        avatarWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(56)));
         avatarWrap.addView(avatarView(c, 52));
         int unread = unreadOf(c);
         if (unread > 0) {
@@ -687,7 +690,7 @@ public class MainActivity extends Activity {
             badge.setBackground(round(Color.rgb(250, 81, 81), 10));
             FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(19), dp(19));
             bp.gravity = Gravity.TOP | Gravity.END;
-            bp.topMargin = -dp(4); bp.rightMargin = -dp(4);
+            bp.topMargin = 0; bp.rightMargin = 0;
             badge.setLayoutParams(bp);
             avatarWrap.addView(badge);
         }
