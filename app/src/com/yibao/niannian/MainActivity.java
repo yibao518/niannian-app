@@ -268,7 +268,7 @@ public class MainActivity extends Activity {
     }
 
     private ImageView avatarView(Contact c, int sizeDp) {
-        ImageView iv = avatarView(c, sizeDp);
+        ImageView iv = avatarView(c.avatar, sizeDp);
         String uri = prefs.getString("avatar_uri_" + c.id, "");
         if (!uri.isEmpty()) {
             try { iv.setImageURI(Uri.parse(uri)); } catch (Exception ignored) {}
