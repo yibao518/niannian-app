@@ -384,7 +384,7 @@ public class MainActivity extends Activity {
         else if ("friendsettings".equals(screen)) showProfile();
         else if ("remark".equals(screen)) showProfile();
         else if ("settings".equals(screen) && settingsContact != null) showChatInfo();
-        else if ("lab".equals(screen)) showTab("me");
+        else if ("lab".equals(screen) || "favorites".equals(screen)) showTab("me");
         else if ("groupcreate".equals(screen) || "addfriend".equals(screen)) showList();
         else if ("lightbox".equals(screen)) { if (momentsFilter != null || lightboxFromMoments) showMomentsOf(momentsFilter); else openChat(current); }
         else showList();
@@ -527,6 +527,7 @@ public class MainActivity extends Activity {
             box.addView(menuRow("API 设置", hasApi() ? "已接入 · " + prefs.getString("model", "") : "还没接入，点这里填",
                     v -> showSettings()));
             box.addView(menuRow("检查更新", "v2.6", v -> showSettings()));
+            box.addView(menuRow("我的收藏", "长按消息收藏", v -> showFavorites()));
             box.addView(menuRow("实验室 · 预留功能", "DSH迁移/语音/识图/监督", v -> showLab()));
             boolean anyDeleted = false;
             for (Contact c : contacts) if (prefs.getBoolean("deleted_" + c.id, false)) anyDeleted = true;
@@ -1615,6 +1616,7 @@ public class MainActivity extends Activity {
             }
             img.setScaleType(ImageView.ScaleType.FIT_CENTER);
             img.setLayoutParams(new LinearLayout.LayoutParams(dp(110), dp(110)));
+            img.setOnLongClickListener(v -> { showMessageMenu(text, mine); return true; });
             if (mine) {
                 row.addView(img);
                 ImageView av = avatarView(R.drawable.avatar_yibao, 40);
@@ -1657,6 +1659,9 @@ public class MainActivity extends Activity {
             return tv("", 1, TEXT, false);
         }
         TextView bubble = tv(text, 16, TEXT, false);
+        if (!typing) bubble.setOnLongClickListener(v -> {
+            showMessageMenu(text, mine); return true;
+        });
         bubble.setBackground(round(mine ? BUBBLE_ME : (themeId()==3 ? Color.rgb(238,238,238) : Color.WHITE), 8));
         bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
         bubble.setMaxWidth(dp(250));
@@ -1681,6 +1686,238 @@ public class MainActivity extends Activity {
         msgBox.addView(row);
         scrollBottom();
         return bubble;
+    }
+
+    private android.speech.tts.TextToSpeech tts;
+
+    private void showMessageMenu(String text, boolean mine) {
+        String[] actions = {"复制", "转发", "收藏", "删除", "多选",
+                "引用", "提醒", "朗读", "翻译", "搜一搜"};
+        new AlertDialog.Builder(this)
+                .setTitle("消息")
+                .setItems(actions, (d, which) -> {
+                    switch (actions[which]) {
+                        case "复制": {
+                            android.content.ClipboardManager cm =
+                                    (android.content.ClipboardManager)
+                                            getSystemService(CLIPBOARD_SERVICE);
+                            cm.setPrimaryClip(android.content.ClipData
+                                    .newPlainText("msg", text));
+                            toast("复制好啦");
+                            break;
+                        }
+                        case "转发": forwardMessages(new String[]{text}); break;
+                        case "收藏": {
+                            try {
+                                JSONArray fav = new JSONArray(
+                                        prefs.getString("favorites", "[]"));
+                                fav.put(new JSONObject()
+                                        .put("from", displayName(current))
+                                        .put("text", text)
+                                        .put("time", System.currentTimeMillis()));
+                                prefs.edit().putString("favorites", fav.toString()).apply();
+                                toast("收藏好啦，在「我 → 我的收藏」看");
+                            } catch (Exception ignored) {}
+                            break;
+                        }
+                        case "删除": deleteMessages(new String[]{text}); break;
+                        case "多选": multiSelect(); break;
+                        case "引用":
+                            if (input != null) {
+                                String q = text.length() > 30
+                                        ? text.substring(0, 30) + "…" : text;
+                                input.setText("「" + q + "」\n");
+                                input.setSelection(input.getText().length());
+                                input.requestFocus();
+                            }
+                            break;
+                        case "提醒": remindMessage(text); break;
+                        case "朗读":
+                            if (tts == null) tts = new android.speech.tts.TextToSpeech(this,
+                                    status -> {
+                                        if (status == android.speech.tts.TextToSpeech.SUCCESS) {
+                                            tts.setLanguage(java.util.Locale.CHINESE);
+                                            tts.speak(text,
+                                                    android.speech.tts.TextToSpeech.QUEUE_FLUSH,
+                                                    null, "msg");
+                                        }
+                                    });
+                            else tts.speak(text,
+                                    android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "msg");
+                            break;
+                        case "翻译": translateMessage(text); break;
+                        case "搜一搜":
+                            try {
+                                startActivity(new Intent(Intent.ACTION_WEB_SEARCH)
+                                        .putExtra(android.app.SearchManager.QUERY, text));
+                            } catch (Exception e) {
+                                try {
+                                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
+                                            "https://www.baidu.com/s?wd="
+                                                    + java.net.URLEncoder.encode(text, "UTF-8"))));
+                                } catch (Exception ignored) {}
+                            }
+                            break;
+                    }
+                }).show();
+    }
+
+    private void forwardMessages(String[] texts) {
+        java.util.List<Contact> targets = visibleContacts();
+        String[] names = new String[targets.size()];
+        for (int i = 0; i < targets.size(); i++) names[i] = displayName(targets.get(i));
+        new AlertDialog.Builder(this)
+                .setTitle("转发给")
+                .setItems(names, (d, which) -> {
+                    Contact t = targets.get(which);
+                    JSONArray h = history(t.id);
+                    try {
+                        for (String text : texts) {
+                            JSONObject o = new JSONObject();
+                            o.put("role", "user"); o.put("content", text);
+                            o.put("time", System.currentTimeMillis());
+                            h.put(o);
+                        }
+                    } catch (Exception ignored) {}
+                    saveHistory(t.id, h);
+                    toast("转发给" + displayName(t) + "啦");
+                }).show();
+    }
+
+    private void deleteMessages(String[] texts) {
+        JSONArray h = history(current.id);
+        java.util.List<String> pending = new java.util.ArrayList<>(
+                java.util.Arrays.asList(texts));
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < h.length(); i++) {
+            JSONObject o = h.optJSONObject(i);
+            if (o != null && pending.remove(o.optString("content"))) continue;
+            if (o != null) out.put(o);
+        }
+        saveHistory(current.id, out);
+        toast("删掉啦");
+        openChat(current);
+    }
+
+    private void multiSelect() {
+        JSONArray h = history(current.id);
+        java.util.List<String> msgs = new java.util.ArrayList<>();
+        for (int i = 0; i < h.length(); i++) {
+            JSONObject o = h.optJSONObject(i);
+            if (o != null) msgs.add(o.optString("content"));
+        }
+        if (msgs.isEmpty()) { toast("还没有消息"); return; }
+        String[] items = msgs.toArray(new String[0]);
+        boolean[] checked = new boolean[items.length];
+        new AlertDialog.Builder(this)
+                .setTitle("选择消息")
+                .setMultiChoiceItems(items, checked, (d, which, isChecked) ->
+                        checked[which] = isChecked)
+                .setPositiveButton("转发", (d, w) -> {
+                    java.util.List<String> sel = new java.util.ArrayList<>();
+                    for (int i = 0; i < items.length; i++) if (checked[i]) sel.add(items[i]);
+                    if (!sel.isEmpty()) forwardMessages(sel.toArray(new String[0]));
+                })
+                .setNegativeButton("删除", (d, w) -> {
+                    java.util.List<String> sel = new java.util.ArrayList<>();
+                    for (int i = 0; i < items.length; i++) if (checked[i]) sel.add(items[i]);
+                    if (!sel.isEmpty()) deleteMessages(sel.toArray(new String[0]));
+                })
+                .setNeutralButton("取消", null)
+                .show();
+    }
+
+    private void remindMessage(String text) {
+        String[] options = {"10 分钟后", "1 小时后", "明天这个时候"};
+        long[] delays = {10 * 60_000L, 60 * 60_000L, 24 * 60 * 60_000L};
+        new AlertDialog.Builder(this)
+                .setTitle("提醒我")
+                .setItems(options, (d, which) -> {
+                    try {
+                        Intent intent = new Intent(this, ReminderReceiver.class);
+                        intent.putExtra("text", text);
+                        android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(
+                                this, (int) (System.currentTimeMillis() % 100000), intent,
+                                android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                                        | android.app.PendingIntent.FLAG_IMMUTABLE);
+                        android.app.AlarmManager am =
+                                (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+                        am.set(android.app.AlarmManager.RTC_WAKEUP,
+                                System.currentTimeMillis() + delays[which], pi);
+                        toast("好，" + options[which] + "提醒你");
+                    } catch (Exception e) {
+                        toast("提醒没设上");
+                    }
+                }).show();
+    }
+
+    private void translateMessage(String text) {
+        if (!hasApi(current)) { toast("先接上 ChatGPT 或 API Key 才能翻译"); return; }
+        toast("翻译中……");
+        Contact c = current;
+        new Thread(() -> {
+            try {
+                JSONArray h = new JSONArray();
+                h.put(new JSONObject().put("role", "user").put("content", text));
+                String out = chatAny(c,
+                        "把用户的话翻译成另一种语言：中文译英文，英文译中文。只输出译文。",
+                        h);
+                runOnUiThread(() -> new AlertDialog.Builder(this)
+                        .setTitle("翻译").setMessage(out)
+                        .setPositiveButton("好", null).show());
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("翻译失败：" + shortError(e)));
+            }
+        }).start();
+    }
+
+    private void showFavorites() {
+        screen = "favorites";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar("我的收藏", true, null, ""));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(10), dp(16), dp(24));
+        try {
+            JSONArray fav = new JSONArray(prefs.getString("favorites", "[]"));
+            if (fav.length() == 0) box.addView(tv("还没有收藏，长按消息可以收藏", 14, GREY, false));
+            for (int i = fav.length() - 1; i >= 0; i--) {
+                JSONObject o = fav.optJSONObject(i);
+                if (o == null) continue;
+                TextView item = tv(o.optString("from") + "：" + o.optString("text"),
+                        15, TEXT, false);
+                item.setBackground(round(Color.WHITE, 10));
+                item.setPadding(dp(12), dp(10), dp(12), dp(10));
+                LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                ip.bottomMargin = dp(10);
+                item.setLayoutParams(ip);
+                final int idx = i;
+                item.setOnLongClickListener(v -> {
+                    new AlertDialog.Builder(this).setTitle("删除这条收藏？")
+                            .setPositiveButton("删除", (d, w) -> {
+                                try {
+                                    JSONArray f2 = new JSONArray(
+                                            prefs.getString("favorites", "[]"));
+                                    f2.remove(idx);
+                                    prefs.edit().putString("favorites", f2.toString()).apply();
+                                } catch (Exception ignored) {}
+                                showFavorites();
+                            }).setNegativeButton("取消", null).show();
+                    return true;
+                });
+                box.addView(item);
+            }
+        } catch (Exception ignored) {}
+        scroll.addView(box);
+        root.addView(scroll);
+        setRoot(root);
     }
 
     private void sendMessage() {
