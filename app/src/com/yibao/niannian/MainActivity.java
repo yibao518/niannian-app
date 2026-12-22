@@ -1145,8 +1145,8 @@ public class MainActivity extends Activity {
                     h2.put(o);
                 } catch (Exception ignored) {}
                 saveHistory(c.id, h2);
-                for (String part : finalReply.split("\n\n"))
-                    if (!part.trim().isEmpty()) addBubble(false, part.trim(), false);
+                for (String part : splitReply(finalReply))
+                    addBubble(false, part, false);
             });
         }).start();
     }
@@ -1524,8 +1524,13 @@ public class MainActivity extends Activity {
         } else {
             for (int i = 0; i < h.length(); i++) {
                 JSONObject o = h.optJSONObject(i);
-                if (o != null) addBubble("user".equals(o.optString("role")),
-                        o.optString("content"), false);
+                if (o != null) {
+                    if ("user".equals(o.optString("role")))
+                        addBubble(true, o.optString("content"), false);
+                    else
+                        for (String part : splitReply(o.optString("content")))
+                            addBubble(false, part, false);
+                }
             }
         }
 
@@ -1957,14 +1962,32 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {}
                 saveHistory(c.id, h2);
                 if ("chat".equals(screen) && current == c) {
-                    String[] parts = finalReply.split("\n\n");
-                    int n = Math.min(parts.length, 4);
-                    for (int i = 0; i < n; i++)
-                        if (!parts[i].trim().isEmpty()) addBubble(false, parts[i].trim(), false);
-                    if (parts.length > 4) addBubble(false, parts[4].trim(), false);
+                    for (String part : splitReply(finalReply))
+                        addBubble(false, part, false);
                 }
             });
         }).start();
+    }
+
+    // 回复分气泡：||| 或换行分隔，每段一个气泡（和 DSH 一样）
+    private java.util.List<String> splitReply(String reply) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (reply == null) return out;
+        for (String part : reply.split("\\|\\|\\||\\n+")) {
+            String t = part.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        if (out.size() > 6) {
+            java.util.List<String> capped = new java.util.ArrayList<>(out.subList(0, 5));
+            StringBuilder rest = new StringBuilder();
+            for (int i = 5; i < out.size(); i++) {
+                if (rest.length() > 0) rest.append("\n");
+                rest.append(out.get(i));
+            }
+            capped.add(rest.toString());
+            return capped;
+        }
+        return out;
     }
 
     private String shortError(Exception e) {
@@ -2122,9 +2145,8 @@ public class MainActivity extends Activity {
                                             }
                                         }
                                     }
-                                    for (String part : text.split("\\n\\n"))
-                                        if (!part.trim().isEmpty())
-                                            addBubble(false, part.trim(), false);
+                                    for (String part : splitReply(text))
+                                        addBubble(false, part, false);
                                 }
                             }
                             saveHistory(c.id, h);
@@ -2148,6 +2170,19 @@ public class MainActivity extends Activity {
         if (password) e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         e.setTag(label);
         return e;
+    }
+
+    private void addCollapsibleField(LinearLayout box, String label, EditText e) {
+        TextView l = tv(label + "  ▸", 14, GREY, true);
+        l.setPadding(0, dp(14), 0, dp(6));
+        e.setVisibility(View.GONE);
+        l.setOnClickListener(v -> {
+            boolean show = e.getVisibility() != View.VISIBLE;
+            e.setVisibility(show ? View.VISIBLE : View.GONE);
+            l.setText(label + (show ? "  ▾" : "  ▸"));
+        });
+        box.addView(l);
+        box.addView(e);
     }
 
     private void addField(LinearLayout box, String label, EditText e) {
@@ -2371,8 +2406,8 @@ public class MainActivity extends Activity {
                         : InputType.TYPE_TEXT_VARIATION_PASSWORD)));
         box.addView(show);
         addField(box, "模型 Model", model);
-        addField(box, "补充人设（可选）", extra);
-        addField(box, "长期记忆（可选，每只小猫独立）", memory);
+        addCollapsibleField(box, "补充人设（可选）", extra);
+        addCollapsibleField(box, "长期记忆（可选，每只小猫独立）", memory);
 
         TextView status = tv("", 14, GREY, false);
         status.setPadding(0, dp(14), 0, 0);
@@ -2652,6 +2687,7 @@ public class MainActivity extends Activity {
         if (prefs.getBoolean("lab_dsh_tarot", true)) {
             persona += "\n" + tarotDraw(history);
         }
+        persona += "\n回复像真人发微信一样分气泡：每句话单独一行，或者用 ||| 分隔，一次最多 4 个气泡，不要写成一大段。";
         persona += stickerInstruction();
         String reply = chatAny(c, persona, history);
         maybeAutoMemory(c, history);
