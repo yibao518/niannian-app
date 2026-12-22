@@ -893,88 +893,193 @@ public class MainActivity extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackgroundColor(Color.rgb(247, 247, 247));
         panel.setPadding(dp(10), dp(8), dp(10), dp(10));
+
+        java.util.List<String> tabs = new java.util.ArrayList<>();
+        tabs.add("🔍"); tabs.add("😀"); tabs.add("♡");
+        tabs.add("乖巧"); tabs.add("心动"); tabs.add("安慰");
+        try {
+            java.util.Iterator<String> keys = stickerCatalog().keys();
+            while (keys.hasNext()) tabs.add(keys.next());
+        } catch (Exception ignored) {}
+
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabScroll.addView(tabRow);
+        panel.addView(tabScroll);
+
         ScrollView scroll = new ScrollView(this);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(230)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(250)));
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(box);
+        panel.addView(scroll);
 
-        box.addView(tv("念念表情包 · 乖巧", 13, GREY, false));
-        box.addView(stickerGrid(c, new String[][]{{"我乖乖的"}, {"抱爱心"}}));
-        box.addView(tv("心动", 13, GREY, false));
-        box.addView(stickerGrid(c, new String[][]{{"星星眼"}, {"心动"}, {"盯"}}));
-        box.addView(tv("安慰", 13, GREY, false));
-        box.addView(stickerGrid(c, new String[][]{{"拍拍"}}));
+        java.util.List<TextView> tabViews = new java.util.ArrayList<>();
+        for (String tab : tabs) {
+            TextView t = tv(tab, tab.length() <= 2 ? 20 : 14, TEXT, false);
+            t.setPadding(dp(12), dp(7), dp(12), dp(7));
+            t.setOnClickListener(v -> {
+                for (TextView tv2 : tabViews) tv2.setBackgroundColor(Color.TRANSPARENT);
+                t.setBackgroundColor(Color.WHITE);
+                showEmojiTab(c, box, tab);
+            });
+            tabViews.add(t);
+            tabRow.addView(t);
+        }
+        tabViews.get(3).setBackgroundColor(Color.WHITE);
+        showEmojiTab(c, box, "乖巧");
+        return panel;
+    }
+
+    private void showEmojiTab(Contact c, LinearLayout box, String tab) {
+        box.removeAllViews();
+        if ("🔍".equals(tab)) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            EditText query = new EditText(this);
+            query.setHint("搜索表情，如 委屈 / 哭 / 睡 / 爱");
+            query.setSingleLine(true);
+            query.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.addView(query);
+            TextView btn = tv("搜索", 15, Color.rgb(70, 90, 120), true);
+            btn.setPadding(dp(12), dp(8), dp(12), dp(8));
+            row.addView(btn);
+            box.addView(row);
+            LinearLayout results = new LinearLayout(this);
+            results.setOrientation(LinearLayout.VERTICAL);
+            box.addView(results);
+            btn.setOnClickListener(v -> {
+                results.removeAllViews();
+                String q = query.getText().toString().trim();
+                if (q.isEmpty()) return;
+                java.util.Map<String, String> alias = new java.util.HashMap<>();
+                alias.put("哭", "委屈"); alias.put("睡", "困"); alias.put("困", "困");
+                alias.put("爱", "想你"); alias.put("亲", "想你"); alias.put("气", "生气");
+                alias.put("笑", "开心"); alias.put("摸", "摸头"); alias.put("萌", "卖萌");
+                alias.put("傲", "傲娇"); alias.put("无语", "无语"); alias.put("抽象", "抽象");
+                java.util.List<String> found = new java.util.ArrayList<>();
+                String[] mine = {"我乖乖的", "抱爱心", "拍拍", "星星眼", "心动", "盯"};
+                for (String n : mine) if (n.contains(q)) found.add(n);
+                try {
+                    JSONObject catalog = stickerCatalog();
+                    java.util.Iterator<String> keys = catalog.keys();
+                    while (keys.hasNext()) {
+                        String cat = keys.next();
+                        boolean match = cat.contains(q) || cat.equals(alias.get(q));
+                        JSONArray arr = catalog.getJSONArray(cat);
+                        for (int i = 0; i < arr.length(); i++) {
+                            String n = arr.getString(i);
+                            if (match || n.contains(q)) found.add(n);
+                        }
+                    }
+                } catch (Exception ignored) {}
+                if (found.isEmpty()) results.addView(tv("没找到这个表情", 13, GREY, false));
+                else {
+                    String[][] items = new String[found.size()][1];
+                    for (int i = 0; i < found.size(); i++) items[i][0] = found.get(i);
+                    results.addView(stickerGrid(c, items));
+                }
+            });
+            return;
+        }
+        if ("😀".equals(tab)) {
+            String recent = prefs.getString("recent_emojis", "");
+            if (!recent.isEmpty()) {
+                box.addView(tv("最近使用", 13, GREY, false));
+                box.addView(emojiGrid(c, recent));
+            }
+            String all = "😀😁😂🤣😊😍😘😎🤔😴😭😡🥺😳🙄😏🤤😇🥳🤯"
+                    + "👍👎👏🙏💪👌✌️🤞👀❤️💔💯🔥✨🎉🐱🐶🌙☀️"
+                    + "🍰🍜☕🍓🌸⭐💤💢💦🫠🥲😌😋🤗🫡😤😱🤩🥰";
+            box.addView(emojiGrid(c, all));
+            return;
+        }
+        if ("♡".equals(tab)) {
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = tv("添加的单个表情", 13, GREY, false);
+            title.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            head.addView(title);
+            TextView importBtn = tv("＋ 添加", 14, Color.rgb(70, 90, 120), true);
+            importBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+            importBtn.setOnClickListener(v -> {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("image/*");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                try { startActivityForResult(intent, 1006); }
+                catch (Exception e) { toast("相册打不开"); }
+            });
+            head.addView(importBtn);
+            box.addView(head);
+            try {
+                JSONArray arr = new JSONArray(prefs.getString("custom_emojis", "[]"));
+                LinearLayout row = null;
+                for (int i = 0; i < arr.length(); i++) {
+                    if (i % 5 == 0) {
+                        row = new LinearLayout(this);
+                        row.setOrientation(LinearLayout.HORIZONTAL);
+                        box.addView(row);
+                    }
+                    String uri = arr.optString(i);
+                    ImageView img = new ImageView(this);
+                    loadUriImage(img, uri);
+                    img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(64), dp(64));
+                    ip.setMargins(dp(4), dp(4), dp(4), dp(4));
+                    img.setLayoutParams(ip);
+                    img.setOnClickListener(v -> sendImageEmoji(c, uri));
+                    row.addView(img);
+                }
+                if (arr.length() == 0)
+                    box.addView(tv("还没有，点右上角添加你喜欢的表情图，动图也可以", 13, GREY, false));
+            } catch (Exception ignored) {}
+            return;
+        }
+        if ("乖巧".equals(tab)) {
+            box.addView(stickerGrid(c, new String[][]{{"我乖乖的"}, {"抱爱心"}}));
+            return;
+        }
+        if ("心动".equals(tab)) {
+            box.addView(stickerGrid(c, new String[][]{{"星星眼"}, {"心动"}, {"盯"}}));
+            return;
+        }
+        if ("安慰".equals(tab)) {
+            box.addView(stickerGrid(c, new String[][]{{"拍拍"}}));
+            return;
+        }
         try {
-            JSONObject catalog = stickerCatalog();
-            java.util.Iterator<String> keys = catalog.keys();
-            while (keys.hasNext()) {
-                String cat = keys.next();
-                JSONArray arr = catalog.getJSONArray(cat);
-                box.addView(tv(cat, 13, GREY, false));
+            JSONArray arr = stickerCatalog().optJSONArray(tab);
+            if (arr != null) {
                 String[][] items = new String[arr.length()][1];
                 for (int i = 0; i < arr.length(); i++) items[i][0] = arr.getString(i);
                 box.addView(stickerGrid(c, items));
             }
         } catch (Exception ignored) {}
+    }
 
-        String recent = prefs.getString("recent_emojis", "");
-        if (!recent.isEmpty()) {
-            box.addView(tv("最近使用", 13, GREY, false));
-            box.addView(emojiGrid(c, recent));
+    private void loadUriImage(ImageView img, String uri) {
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            try {
+                android.graphics.ImageDecoder.Source src = android.graphics.ImageDecoder
+                        .createSource(getContentResolver(), Uri.parse(uri));
+                android.graphics.drawable.Drawable d =
+                        android.graphics.ImageDecoder.decodeDrawable(src);
+                img.setImageDrawable(d);
+                if (d instanceof android.graphics.drawable.Animatable)
+                    ((android.graphics.drawable.Animatable) d).start();
+                return;
+            } catch (Exception ignored) {}
         }
-        box.addView(tv("所有表情", 13, GREY, false));
-        String all = "😀😁😂🤣😊😍😘😎🤔😴😭😡🥺😳🙄😏🤤😇🥳🤯"
-                + "👍👎👏🙏💪👌✌️🤞👀❤️💔💯🔥✨🎉🐱🐶🌙☀️"
-                + "🍰🍜☕🍓🌸⭐💤💢💦🫠🥲😌😋🤗🫡😤😱🤩🥰";
-        box.addView(emojiGrid(c, all));
-
-        LinearLayout customHead = new LinearLayout(this);
-        customHead.setOrientation(LinearLayout.HORIZONTAL);
-        customHead.setGravity(Gravity.CENTER_VERTICAL);
-        TextView customTitle = tv("我导入的表情", 13, GREY, false);
-        customTitle.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        customHead.addView(customTitle);
-        TextView importBtn = tv("＋ 导入", 14, Color.rgb(70, 90, 120), true);
-        importBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
-        importBtn.setOnClickListener(v -> {
-            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("image/*");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            try { startActivityForResult(intent, 1006); }
-            catch (Exception e) { toast("相册打不开"); }
-        });
-        customHead.addView(importBtn);
-        box.addView(customHead);
-        try {
-            JSONArray arr = new JSONArray(prefs.getString("custom_emojis", "[]"));
-            LinearLayout row = null;
-            for (int i = 0; i < arr.length(); i++) {
-                if (i % 5 == 0) {
-                    row = new LinearLayout(this);
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    box.addView(row);
-                }
-                String uri = arr.optString(i);
-                ImageView img = new ImageView(this);
-                img.setImageURI(Uri.parse(uri));
-                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(64), dp(64));
-                ip.setMargins(dp(4), dp(4), dp(4), dp(4));
-                img.setLayoutParams(ip);
-                img.setOnClickListener(v -> sendImageEmoji(c, uri));
-                row.addView(img);
-            }
-            if (arr.length() == 0)
-                box.addView(tv("还没有，点右上角导入你喜欢的表情图", 13, GREY, false));
-        } catch (Exception ignored) {}
-
-        scroll.addView(box);
-        panel.addView(scroll);
-        return panel;
+        img.setImageURI(Uri.parse(uri));
     }
 
     private LinearLayout stickerGrid(Contact c, String[][] items) {
@@ -1527,7 +1632,7 @@ public class MainActivity extends Activity {
         }
         if (text != null && text.startsWith("[图片表情]")) {
             ImageView img = new ImageView(this);
-            img.setImageURI(Uri.parse(text.substring("[图片表情]".length())));
+            loadUriImage(img, text.substring("[图片表情]".length()));
             img.setScaleType(ImageView.ScaleType.CENTER_CROP);
             img.setLayoutParams(new LinearLayout.LayoutParams(dp(110), dp(110)));
             img.setOnClickListener(v -> showImageLightbox(0,
