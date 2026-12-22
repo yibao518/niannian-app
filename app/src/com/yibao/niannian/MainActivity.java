@@ -905,6 +905,18 @@ public class MainActivity extends Activity {
         box.addView(stickerGrid(c, new String[][]{{"星星眼"}, {"心动"}, {"盯"}}));
         box.addView(tv("安慰", 13, GREY, false));
         box.addView(stickerGrid(c, new String[][]{{"拍拍"}}));
+        try {
+            JSONObject catalog = stickerCatalog();
+            java.util.Iterator<String> keys = catalog.keys();
+            while (keys.hasNext()) {
+                String cat = keys.next();
+                JSONArray arr = catalog.getJSONArray(cat);
+                box.addView(tv(cat, 13, GREY, false));
+                String[][] items = new String[arr.length()][1];
+                for (int i = 0; i < arr.length(); i++) items[i][0] = arr.getString(i);
+                box.addView(stickerGrid(c, items));
+            }
+        } catch (Exception ignored) {}
 
         String recent = prefs.getString("recent_emojis", "");
         if (!recent.isEmpty()) {
@@ -982,7 +994,7 @@ public class MainActivity extends Activity {
             cell.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             ImageView img = new ImageView(this);
-            img.setImageResource(stickerRes(name));
+            loadSticker(img, name);
             img.setScaleType(ImageView.ScaleType.CENTER_CROP);
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(58), dp(58));
             ip.setMargins(dp(3), dp(3), dp(3), dp(1));
@@ -1492,9 +1504,7 @@ public class MainActivity extends Activity {
         if (text != null && text.startsWith("[表情包:") && text.endsWith("]")) {
             String name = text.substring(5, text.length() - 1).trim();
             ImageView img = new ImageView(this);
-            int res = stickerRes(name);
-            if (res != 0) img.setImageResource(res);
-            else {
+            if (!loadSticker(img, name)) {
                 String uri = customStickerUri(name);
                 if (uri != null) img.setImageURI(Uri.parse(uri));
             }
@@ -2230,6 +2240,28 @@ public class MainActivity extends Activity {
         }
     }
 
+    private JSONObject stickerCatalogCache;
+    private JSONObject stickerCatalog() {
+        if (stickerCatalogCache != null) return stickerCatalogCache;
+        try {
+            java.io.InputStream in = getAssets().open("stickers/catalog.json");
+            byte[] buf = new byte[in.available()]; in.read(buf); in.close();
+            stickerCatalogCache = new JSONObject(new String(buf, "UTF-8"));
+        } catch (Exception e) { stickerCatalogCache = new JSONObject(); }
+        return stickerCatalogCache;
+    }
+
+    private boolean loadSticker(ImageView img, String name) {
+        int res = stickerRes(name);
+        if (res != 0) { img.setImageResource(res); return true; }
+        try {
+            java.io.InputStream in = getAssets().open("stickers/" + name + ".jpg");
+            Bitmap bmp = BitmapFactory.decodeStream(in); in.close();
+            if (bmp != null) { img.setImageBitmap(bmp); return true; }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
     private String customStickerUri(String name) {
         try {
             if (!name.startsWith("自定义")) return null;
@@ -2242,7 +2274,7 @@ public class MainActivity extends Activity {
 
     private String stickerInstruction() {
         StringBuilder sb = new StringBuilder(
-            "\n你有一个表情包库，合适的时候可以发一个表情包：单独一行写 [表情包:名字]，前后空一行。可用：我乖乖的（乖巧讨好）、抱爱心（喜欢撒娇）、拍拍（安慰哄人）、星星眼（崇拜期待）、心动（喜欢害羞）、盯（认真注视）");
+            "\n你有一个表情包库，合适的时候可以发一个表情包：单独一行写 [表情包:名字]，前后空一行。可用：我乖乖的、抱爱心、拍拍、星星眼、心动、盯；还有按情绪分类的库，名字是分类加数字：卖萌1-42、委屈1-20、抽象1-23、开心1-15、无语1-14、困1-14、想你1-7、摸头1-6、傲娇1-3、生气1-3。按当下情绪选分类，数字随便挑一个");
         try {
             int n = new JSONArray(prefs.getString("custom_emojis", "[]")).length();
             for (int i = 1; i <= n; i++) sb.append("、自定义").append(i);
