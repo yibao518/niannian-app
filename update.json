@@ -1,1 +1,1 @@
-{"versionCode": 58, "versionName": "6.7", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v6.7：每周日自动精简所有小猫的长期记忆，删重复留重要事实，实验室可手动立即精简。"}
+{"versionCode": 59, "versionName": "6.8", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v6.8：待办小猫可以和空间同步啦。在「我 → 实验室 → 待办同步」填好中转地址和令牌后，进待办页自动拉取合并、改完自动推送；没填令牌时和以前一样只存本地，不联网。"}

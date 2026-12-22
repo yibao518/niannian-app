@@ -450,7 +450,16 @@ public class MainActivity extends Activity {
 
     private boolean appForeground = true;
 
-    @Override protected void onResume() { super.onResume(); appForeground = true; maybeWeeklyMemorySummary(); }
+    @Override protected void onResume() {
+        super.onResume(); appForeground = true; maybeWeeklyMemorySummary();
+        if ("todo".equals(screen) && prefs != null) {
+            SyncClient.syncOnEnter(this, prefs, (ok, msg, changed) -> {
+                if (ok && changed && "todo".equals(screen) && tdEditId < 0
+                        && !"write-diary".equals(tdView) && !"add-task".equals(tdView))
+                    showTodo();
+            });
+        }
+    }
     @Override protected void onPause() { super.onPause(); appForeground = false; }
 
     private void notifyMessage(Contact c, String text) {
@@ -660,7 +669,7 @@ public class MainActivity extends Activity {
             box.addView(menuRow("API 设置", hasApi() ? "已接入 · " + apiPref(current, "model", "") : "还没接入，点这里填",
                     v -> showSettings()));
             box.addView(menuRow("我的收藏", "长按消息收藏", v -> showFavorites()));
-            box.addView(menuRow("实验室 · 预留功能", "DSH迁移/语音/识图/监督", v -> showLab()));
+            box.addView(menuRow("实验室 · 预留功能", "待办同步/DSH迁移/语音/识图", v -> showLab()));
             boolean anyDeleted = false;
             for (Contact c : contacts) if (prefs.getBoolean("deleted_" + c.id, false)) anyDeleted = true;
             if (anyDeleted) {
@@ -981,8 +990,42 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    // 本地增删改统一走这里：SyncClient.prepareSave 补 sync_id、给改过的记录
+    // 盖 updated_at、把消失的记录转 deleted 墓碑；然后防抖推送（没填令牌不联网）。
     private void tdSave(String prefKey, JSONArray arr) {
-        prefs.edit().putString(prefKey, arr.toString()).apply();
+        synchronized (SyncClient.DATA_LOCK) {
+            JSONArray prepared = SyncClient.prepareSave(prefKey, tdLoad(prefKey), arr);
+            prefs.edit().putString(prefKey, prepared.toString()).apply();
+        }
+        SyncClient.schedulePush(this, prefs);
+    }
+
+    // 种子/迁移等非用户改动走这里：不盖时间戳、不触发推送。
+    private void tdSaveQuiet(String prefKey, JSONArray arr) {
+        synchronized (SyncClient.DATA_LOCK) {
+            prefs.edit().putString(prefKey, arr.toString()).apply();
+        }
+    }
+
+    // UI 只看没删的；墓碑留在原始数组里等同步，界面上不显示也不计数。
+    private JSONArray tdVisible(JSONArray arr) {
+        JSONArray out = new JSONArray();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null && !o.optBoolean("deleted")) out.put(o);
+        }
+        return out;
+    }
+
+    private long tdRawMaxTaskId() {
+        JSONArray arr = tdLoad("td_tasks");
+        long max = 0;
+        if (arr != null) for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null) max = Math.max(max, o.optLong("id"));
+        }
+        return max;
     }
 
     private JSONObject tdTask(long id, String date, String title, String note,
@@ -998,7 +1041,7 @@ public class MainActivity extends Activity {
 
     private JSONArray tdTasks() {
         JSONArray arr = tdLoad("td_tasks");
-        if (arr != null) return arr;
+        if (arr != null) return tdVisible(arr);
         arr = new JSONArray();
         arr.put(tdTask(1, "2026-12-22", "周二校检", "", "生活", true, "", false));
         arr.put(tdTask(2, "2026-12-23", "犀牛建模第二个案例", "校企联合实践课检查，上周请假", "作业", true, "", false));
@@ -1036,22 +1079,30 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        tdSave("td_tasks", arr);
-        return arr;
+        // 种子 updated_at=0：哪边先改过哪边赢，首次同步不会拿种子盖掉对方的勾选
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject t = arr.optJSONObject(i);
+            if (t == null) continue;
+            try { t.put("updated_at", 0); t.put("origin", "seed"); }
+            catch (Exception ignored) {}
+        }
+        tdSaveQuiet("td_tasks", arr);
+        return tdVisible(arr);
     }
 
     private JSONArray tdVocab() {
         JSONArray arr = tdLoad("td_vocab");
-        if (arr != null) return arr;
+        if (arr != null) return tdVisible(arr);
         arr = new JSONArray();
         JSONObject o = new JSONObject();
         try {
             o.put("date", "2026-12-21"); o.put("new_count", 60);
             o.put("review_count", 35); o.put("study_minutes", 49); o.put("shot", "");
+            o.put("updated_at", 0); o.put("origin", "seed");
         } catch (Exception ignored) {}
         arr.put(o);
-        tdSave("td_vocab", arr);
-        return arr;
+        tdSaveQuiet("td_vocab", arr);
+        return tdVisible(arr);
     }
 
     private String tdDiaryTitle(JSONObject o) {
@@ -1075,11 +1126,12 @@ public class MainActivity extends Activity {
                 o.put("schedule", ""); o.put("ielts_note", "");
                 JSONArray m = new JSONArray(); m.put("res:td_snowman");
                 o.put("media", m);
+                o.put("updated_at", 0); o.put("origin", "seed");
             } catch (Exception ignored) {}
             arr.put(o);
-            tdSave("td_diary", arr);
+            tdSaveQuiet("td_diary", arr);
             prefs.edit().putBoolean("td_snowman_seeded", true).apply();
-            return arr;
+            return tdVisible(arr);
         }
         // 旧格式迁移：补标题；12-19 堆雪人补全文和照片（只补一次，不清用户数据）
         boolean changed = false;
@@ -1112,8 +1164,8 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception ignored) {}
         }
-        if (changed) tdSave("td_diary", arr);
-        return arr;
+        if (changed) tdSaveQuiet("td_diary", arr);
+        return tdVisible(arr);
     }
 
     private boolean tdIsVideo(String uriStr) {
@@ -1129,8 +1181,15 @@ public class MainActivity extends Activity {
 
     private void tdPlayVideo(String uriStr) {
         try {
+            Uri uri = Uri.parse(uriStr);
+            if ("file".equals(uri.getScheme())) {
+                // 同步下载的视频在私有目录，借 UpdateProvider 授权给外部播放器
+                String name = new File(uri.getPath()).getName();
+                uri = Uri.parse("content://com.yibao.niannian.fileprovider/sync/"
+                        + Uri.encode(name));
+            }
             Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(Uri.parse(uriStr), "video/*");
+            intent.setDataAndType(uri, "video/*");
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(intent);
         } catch (Exception e) { toast("视频打不开，换个播放器试试"); }
@@ -1631,12 +1690,13 @@ public class MainActivity extends Activity {
             del.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(32)));
             del.setOnClickListener(v -> {
                 JSONArray arr = tdTasks();
-                JSONArray next = new JSONArray();
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.optJSONObject(i);
-                    if (o != null && o.optLong("id") != id) next.put(o);
+                    if (o != null && o.optLong("id") == id) {
+                        try { o.put("deleted", true); } catch (Exception ignored) {}
+                    }
                 }
-                tdSave("td_tasks", next);
+                tdSave("td_tasks", arr);
                 tdConfirmDelId = -1;
                 showTodo();
             });
@@ -1911,12 +1971,13 @@ public class MainActivity extends Activity {
                 confirm.setPadding(dp(8), dp(6), dp(8), dp(6));
                 confirm.setOnClickListener(v -> {
                     JSONArray arr = tdTasks();
-                    JSONArray next = new JSONArray();
                     for (int i = 0; i < arr.length(); i++) {
                         JSONObject o = arr.optJSONObject(i);
-                        if (o != null && !o.optBoolean("done")) next.put(o);
+                        if (o != null && o.optBoolean("done")) {
+                            try { o.put("deleted", true); } catch (Exception ignored) {}
+                        }
                     }
-                    tdSave("td_tasks", next);
+                    tdSave("td_tasks", arr);
                     tdConfirmClear = false;
                     showTodo();
                 });
@@ -2188,12 +2249,13 @@ public class MainActivity extends Activity {
             undo.setPaintFlags(undo.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
             undo.setOnClickListener(v -> {
                 JSONArray a = tdVocab();
-                JSONArray next = new JSONArray();
                 for (int i = 0; i < a.length(); i++) {
                     JSONObject o = a.optJSONObject(i);
-                    if (o != null && !today.equals(o.optString("date"))) next.put(o);
+                    if (o != null && today.equals(o.optString("date"))) {
+                        try { o.put("deleted", true); } catch (Exception ignored) {}
+                    }
                 }
-                tdSave("td_vocab", next);
+                tdSave("td_vocab", a);
                 showTodo();
             });
             r.addView(undo);
@@ -2847,12 +2909,13 @@ public class MainActivity extends Activity {
                     del.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(32)));
                     del.setOnClickListener(v -> {
                         JSONArray arr = tdDiary();
-                        JSONArray next = new JSONArray();
                         for (int i = 0; i < arr.length(); i++) {
                             JSONObject o = arr.optJSONObject(i);
-                            if (o != null && !date.equals(o.optString("date"))) next.put(o);
+                            if (o != null && date.equals(o.optString("date"))) {
+                                try { o.put("deleted", true); } catch (Exception ignored) {}
+                            }
                         }
-                        tdSave("td_diary", next);
+                        tdSave("td_diary", arr);
                         tdConfirmDiaryDel = null;
                         showTodo();
                     });
@@ -2998,11 +3061,7 @@ public class MainActivity extends Activity {
             String title = titleIn.getText().toString().trim();
             if (title.isEmpty()) { err.setText("先写下要做的事哦"); return; }
             JSONArray arr = tdTasks();
-            long maxId = 0;
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o != null) maxId = Math.max(maxId, o.optLong("id"));
-            }
+            long maxId = tdRawMaxTaskId(); // 含墓碑，免得新任务和已删的撞 int id
             arr.put(tdTask(maxId + 1, tdAddDate, title,
                     noteIn.getText().toString().trim(), tdAddCat, starVal[0], timeVal[0], false));
             tdSave("td_tasks", arr);
@@ -3099,6 +3158,7 @@ public class MainActivity extends Activity {
     }
 
     private void showTodo() {
+        boolean tdEntering = !"todo".equals(screen);
         screen = "todo";
         FrameLayout root = new FrameLayout(this);
         root.setBackground(tdDotBg());
@@ -3230,6 +3290,17 @@ public class MainActivity extends Activity {
         nav.addView(navRow);
         root.addView(nav);
         setRoot(root);
+        if (tdEntering) {
+            // 进待办页拉取合并；失败静默（下次进入补），没填令牌完全不联网。
+            // 正在编辑/写日记时不刷新界面，免得冲掉没保存的输入。
+            SyncClient.syncOnEnter(this, prefs, (ok, msg, changed) -> {
+                if (!ok || !"todo".equals(screen)) return;
+                boolean safeToRefresh = tdEditId < 0
+                        && !"write-diary".equals(tdView) && !"add-task".equals(tdView);
+                if (msg.contains("没同步上")) tdNotice = msg;
+                if ((changed || msg.contains("没同步上")) && safeToRefresh) showTodo();
+            });
+        }
     }
 
     private void showThemePicker() {
@@ -5676,6 +5747,87 @@ public class MainActivity extends Activity {
         memCard.addView(memBtn);
         box.addView(memCard);
 
+        // 待办同步：填好地址+令牌才联网，没填时待办和以前一样只存本地。黑白灰，不用彩色。
+        LinearLayout syncCard = labCard("待办同步",
+                "把待办小猫的任务、日记、背单词和空间同步：进待办页自动拉取合并，"
+                + "改完几秒后自动推送，离线失败下次进入会补。令牌只存在这台手机里，"
+                + "导出数据时不会带上。没填令牌时完全不联网。");
+        EditText syncBase = field("sync_base",
+                prefs.getString("sync_base", SyncClient.DEFAULT_BASE),
+                SyncClient.DEFAULT_BASE, false, false);
+        EditText syncToken = field("sync_token", prefs.getString("sync_token", ""),
+                "同步令牌（填好才启用）", true, false);
+        addField(syncCard, "中转地址", syncBase);
+        addField(syncCard, "同步令牌", syncToken);
+        CheckBox syncShow = new CheckBox(this);
+        syncShow.setText("显示令牌");
+        syncShow.setTextSize(14);
+        syncShow.setTextColor(TEXT);
+        syncShow.setOnCheckedChangeListener((v, checked) -> syncToken.setInputType(
+                InputType.TYPE_CLASS_TEXT | (checked
+                        ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        : InputType.TYPE_TEXT_VARIATION_PASSWORD)));
+        syncCard.addView(syncShow);
+        TextView syncStatus = tv(SyncClient.statusText(prefs), 13, GREY, false);
+        syncStatus.setPadding(0, dp(10), 0, 0);
+        syncStatus.setLineSpacing(dp(2), 1f);
+        LinearLayout syncToggleRow = new LinearLayout(this);
+        syncToggleRow.setOrientation(LinearLayout.HORIZONTAL);
+        syncToggleRow.setGravity(Gravity.CENTER_VERTICAL);
+        syncToggleRow.setPadding(0, dp(8), 0, 0);
+        TextView syncToggleLabel = tv("启用待办同步", 14, TEXT, false);
+        syncToggleLabel.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        syncToggleRow.addView(syncToggleLabel);
+        Switch syncSwitch = new Switch(this);
+        syncSwitch.setChecked(SyncClient.enabled(prefs));
+        syncSwitch.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.rgb(23, 23, 23)));
+        syncSwitch.setTrackTintList(android.content.res.ColorStateList.valueOf(Color.rgb(200, 200, 200)));
+        syncSwitch.setOnCheckedChangeListener((v, checked) -> {
+            prefs.edit().putBoolean("sync_enabled", checked).apply();
+            syncStatus.setText(SyncClient.statusText(prefs));
+        });
+        syncToggleRow.addView(syncSwitch);
+        syncCard.addView(syncToggleRow);
+        Button syncNowBtn = bigButton("立即同步", Color.rgb(23, 23, 23), Color.WHITE);
+        Runnable saveSyncFields = () -> {
+            String b = syncBase.getText().toString().trim();
+            prefs.edit()
+                    .putString("sync_base", b.isEmpty() ? SyncClient.DEFAULT_BASE : b)
+                    .putString("sync_token", syncToken.getText().toString().trim())
+                    .putBoolean("sync_enabled", syncSwitch.isChecked())
+                    .apply();
+        };
+        syncNowBtn.setOnClickListener(v -> {
+            saveSyncFields.run();
+            if (!SyncClient.configured(prefs)) {
+                syncStatus.setText(SyncClient.statusText(prefs));
+                toast(SyncClient.token(prefs).isEmpty() ? "先填同步令牌哦" : "同步还没启用");
+                return;
+            }
+            syncNowBtn.setEnabled(false);
+            syncNowBtn.setText("正在同步…");
+            syncStatus.setText("正在同步…");
+            SyncClient.syncNow(this, prefs, (ok, msg, changed) -> {
+                syncNowBtn.setEnabled(true);
+                syncNowBtn.setText("立即同步");
+                syncStatus.setText(SyncClient.statusText(prefs));
+                toast(msg);
+            });
+        });
+        syncCard.addView(syncNowBtn);
+        Button syncSaveBtn = bigButton("保存同步设置", Color.WHITE, TEXT);
+        syncSaveBtn.setOnClickListener(v -> {
+            saveSyncFields.run();
+            syncStatus.setText(SyncClient.statusText(prefs));
+            toast(SyncClient.configured(prefs)
+                    ? "保存好啦，进待办页就会自动同步"
+                    : "保存好啦，还没填令牌，不会联网");
+        });
+        syncCard.addView(syncSaveBtn);
+        syncCard.addView(syncStatus);
+        box.addView(syncCard);
+
         LinearLayout data = labCard("数据导入 / 导出",
                 "导出聊天记录、人设和长期记忆（不含 API Key，Key 永远只留在这台手机里）。导出内容复制到剪贴板，可粘贴保存；导入时先把导出文本复制好，再点导入。");
         Button exportBtn = bigButton("导出数据（复制到剪贴板）", GREEN, Color.WHITE);
@@ -5700,6 +5852,7 @@ public class MainActivity extends Activity {
             for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
                 String k = e.getKey();
                 if (k.startsWith("api_key") || k.startsWith("siwc_") || k.equals("relay_token")
+                        || k.equals("sync_token")
                         || k.startsWith("memory_note_backup")) continue; // Key/令牌/记忆备份永不导出
                 data.put(k, e.getValue());
             }
@@ -5732,6 +5885,7 @@ public class MainActivity extends Activity {
                         while (keys.hasNext()) {
                             String k = keys.next();
                             if (k.startsWith("api_key") || k.startsWith("siwc_") || k.equals("relay_token")
+                                    || k.equals("sync_token")
                                     || k.startsWith("memory_note_backup")) continue;
                             Object val = data.opt(k);
                             if (val instanceof String) ed.putString(k, (String) val);
