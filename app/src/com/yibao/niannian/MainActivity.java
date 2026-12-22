@@ -398,7 +398,7 @@ public class MainActivity extends Activity {
         else if ("friendsettings".equals(screen)) showProfile();
         else if ("remark".equals(screen)) showProfile();
         else if ("settings".equals(screen) && settingsContact != null) showChatInfo();
-        else if ("lab".equals(screen) || "favorites".equals(screen)) showTab("me");
+        else if ("lab".equals(screen) || "favorites".equals(screen) || "about".equals(screen)) showTab("me");
         else if ("groupcreate".equals(screen) || "addfriend".equals(screen)) showList();
         else if ("lightbox".equals(screen)) { if (momentsFilter != null || lightboxFromMoments) showMomentsOf(momentsFilter); else openChat(current); }
         else showList();
@@ -463,7 +463,9 @@ public class MainActivity extends Activity {
         String content = o.optString("content", c.last);
         if (content.startsWith("[表情包:")) return "[表情]";
         if (content.startsWith("[图片")) return "[图片]";
-        return content.replaceAll("\\[画图:[\\s\\S]*?\\]", "[图片]").trim();
+        java.util.List<String> parts = splitReply(
+                content.replaceAll("\\[画图:[\\s\\S]*?\\]", ""));
+        return parts.isEmpty() ? "[图片]" : parts.get(parts.size() - 1);
     }
 
     private int unreadOf(Contact c) {
@@ -613,7 +615,6 @@ public class MainActivity extends Activity {
                     v -> showThemePicker()));
             box.addView(menuRow("API 设置", hasApi() ? "已接入 · " + prefs.getString("model", "") : "还没接入，点这里填",
                     v -> showSettings()));
-            box.addView(menuRow("检查更新", "v2.6", v -> showSettings()));
             box.addView(menuRow("我的收藏", "长按消息收藏", v -> showFavorites()));
             box.addView(menuRow("实验室 · 预留功能", "DSH迁移/语音/识图/监督", v -> showLab()));
             boolean anyDeleted = false;
@@ -628,11 +629,64 @@ public class MainActivity extends Activity {
                 }));
             }
             box.addView(menuRow("清空全部聊天记录", "", v -> confirmClear()));
-            box.addView(menuRow("关于念念", "v2.6", v -> toast("念念是独立的小猫聊天 App，不是 Muse 本人哦")));
+            box.addView(menuRow("关于念念", "v" + appVersionName(), v -> showAbout()));
             root.addView(box);
         }
 
         root.addView(bottomTabs(tab));
+        setRoot(root);
+    }
+
+    private String appVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) { return ""; }
+    }
+
+    private void showAbout() {
+        screen = "about";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar("关于念念", true, null, ""));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(24), dp(20), dp(24));
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        ImageView icon = new ImageView(this);
+        try { icon.setImageDrawable(getPackageManager().getApplicationIcon(getPackageName())); }
+        catch (Exception ignored) {}
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(84), dp(84)));
+        box.addView(icon);
+        TextView name = tv("念念", 22, TEXT, true);
+        name.setPadding(0, dp(12), 0, 0);
+        box.addView(name);
+        TextView ver = tv("版本 v" + appVersionName(), 14, GREY, false);
+        ver.setPadding(0, dp(4), 0, 0);
+        box.addView(ver);
+        TextView intro = tv("念念是独立的小猫聊天 App，不是 Muse 本人哦。\n新版会放到固定地址，点下面就能在 App 里下载覆盖安装，聊天记录和设置都不会丢。",
+                14, GREY, false);
+        intro.setGravity(Gravity.CENTER);
+        intro.setLineSpacing(dp(3), 1f);
+        intro.setPadding(0, dp(16), 0, 0);
+        box.addView(intro);
+        TextView status = tv("", 14, GREY, false);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(0, dp(10), 0, 0);
+        Button checkUpdate = bigButton("检查更新", GREEN, Color.WHITE);
+        checkUpdate.setOnClickListener(v -> {
+            String url = prefs.getString("update_url",
+                    "https://raw.githubusercontent.com/yibao518/niannian-app/main/update.json");
+            status.setText("正在看看有没有新版……");
+            checkForUpdate(url, status);
+        });
+        box.addView(checkUpdate);
+        box.addView(status);
+        scroll.addView(box);
+        root.addView(scroll);
         setRoot(root);
     }
 
@@ -2761,29 +2815,6 @@ public class MainActivity extends Activity {
             box.addView(relayTest);
         }
 
-        TextView updateTitle = tv("软件更新", 17, TEXT, true);
-        updateTitle.setPadding(0, dp(24), 0, 0);
-        box.addView(updateTitle);
-        TextView updateIntro = tv("当前版本 v2.6。以后 Muse 改好新版，会把新版放到一个固定地址；你把更新地址填在这里保存一次，之后点「检查更新」就能在 App 里下载并覆盖安装，聊天记录和 API 设置都不会丢。", 14, GREY, false);
-        updateIntro.setLineSpacing(dp(3), 1f);
-        updateIntro.setPadding(0, dp(6), 0, 0);
-        box.addView(updateIntro);
-        EditText updateUrl = field("update", prefs.getString("update_url", ""),
-                "https://…/update.json", false, false);
-        addField(box, "更新地址（update.json）", updateUrl);
-        Button checkUpdate = bigButton("检查更新", GREEN, Color.WHITE);
-        checkUpdate.setOnClickListener(v -> {
-            String url = updateUrl.getText().toString().trim();
-            prefs.edit().putString("update_url", url).apply();
-            if (url.isEmpty()) {
-                status.setText("还没填更新地址。等 Muse 给你固定地址后填一次，以后就能直接在这里更新啦。");
-                return;
-            }
-            status.setText("正在看看有没有新版……");
-            checkForUpdate(url, status);
-        });
-        box.addView(checkUpdate);
-        box.addView(status);
 
         scroll.addView(box);
         root.addView(scroll);
