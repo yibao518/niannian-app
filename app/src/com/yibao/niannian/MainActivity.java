@@ -198,6 +198,7 @@ public class MainActivity extends Activity {
     private View rootView;
     private float touchDownX;
     private float touchDownY;
+    private TextView pullDots;
     private boolean edgeTracking;
     private String composeSavedText = "";
     private String composeImageUri = "";
@@ -385,14 +386,38 @@ public class MainActivity extends Activity {
                     break;
             }
         }
-        if ("list".equals(screen)) {
+        if ("list".equals(screen) && rootView instanceof LinearLayout) {
             switch (e.getAction()) {
                 case MotionEvent.ACTION_DOWN:
                     touchDownY = e.getRawY();
+                    if (pullDots == null || pullDots.getParent() != rootView) {
+                        pullDots = tv("●", 10, GREY, false);
+                        pullDots.setGravity(Gravity.CENTER);
+                        pullDots.setLayoutParams(new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, 0));
+                        ((LinearLayout) rootView).addView(pullDots, 0);
+                    }
                     break;
+                case MotionEvent.ACTION_MOVE: {
+                    float dy = e.getRawY() - touchDownY;
+                    if (dy > 0 && pullDots != null) {
+                        int h = (int) Math.min(dy * 0.55f, dp(190));
+                        pullDots.getLayoutParams().height = h;
+                        pullDots.requestLayout();
+                        pullDots.setText(dy > dp(190) ? "●  ●  ●" : "●");
+                    }
+                    break;
+                }
                 case MotionEvent.ACTION_UP:
-                    if (e.getRawY() - touchDownY > dp(140)) showTodoPanel();
+                case MotionEvent.ACTION_CANCEL: {
+                    float dy = e.getRawY() - touchDownY;
+                    if (pullDots != null) {
+                        pullDots.getLayoutParams().height = 0;
+                        pullDots.requestLayout();
+                    }
+                    if (dy > dp(280)) showTodoPanel();
                     break;
+                }
             }
         }
         return super.dispatchTouchEvent(e);
