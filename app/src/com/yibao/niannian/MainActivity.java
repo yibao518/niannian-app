@@ -1774,17 +1774,26 @@ public class MainActivity extends Activity {
 
     private ChatGptAuth chatGpt() { return new ChatGptAuth(this, prefs); }
 
-    private boolean useChatGpt() {
-        return prefs.getBoolean("siwc_use", true) && chatGpt().connected();
+    // 每个联系人自由选择走哪条：chatgpt（Plus套餐）/ apikey / local；没单独选的跟随全部默认
+    private String providerFor(Contact c) {
+        String own = prefs.getString("provider_" + c.id, "");
+        if (!own.isEmpty()) return own;
+        return prefs.getString("provider", chatGpt().connected() ? "chatgpt" : "apikey");
     }
 
     private boolean hasApi(Contact c) {
-        return useChatGpt() || !apiPref(c, "api_key", "").trim().isEmpty();
+        String provider = providerFor(c);
+        if ("chatgpt".equals(provider)) return chatGpt().connected();
+        if ("local".equals(provider)) return false;
+        return !apiPref(c, "api_key", "").trim().isEmpty();
     }
 
     private String chatAny(Contact c, String persona, JSONArray history) throws Exception {
-        if (useChatGpt())
+        if ("chatgpt".equals(providerFor(c))) {
+            if (!chatGpt().connected())
+                throw new Exception("ChatGPT 还没连接，去「我 → API 设置」登录");
             return chatGpt().chat(chatGpt().model(), persona, history);
+        }
         return ApiClient.chat(
                 apiPref(c, "base_url", "https://api.openai.com/v1"),
                 apiPref(c, "api_key", "").trim(),
@@ -1953,7 +1962,7 @@ public class MainActivity extends Activity {
                 siwcStatus.setText("正在打开浏览器登录……授权完回到这里就好。");
                 auth.signIn((ok, msg) -> runOnUiThread(() -> {
                     if (ok) {
-                        prefs.edit().putBoolean("siwc_use", true).apply();
+                        prefs.edit().putString("provider", "chatgpt").apply();
                         toast("ChatGPT 连接好啦");
                         showSettingsFor(target);
                     } else {
@@ -1963,13 +1972,6 @@ public class MainActivity extends Activity {
             });
             box.addView(siwcBtn);
         } else {
-            CheckBox useBox = new CheckBox(this);
-            useBox.setText("优先用 ChatGPT 套餐额度（关掉则用下面的 API Key）");
-            useBox.setTextSize(14);
-            useBox.setChecked(prefs.getBoolean("siwc_use", true));
-            useBox.setOnCheckedChangeListener((v, checked) ->
-                    prefs.edit().putBoolean("siwc_use", checked).apply());
-            box.addView(useBox);
             Button pickModel = bigButton("选择模型", Color.WHITE, TEXT);
             pickModel.setOnClickListener(v -> {
                 siwcStatus.setText("正在拉模型列表……");
@@ -2049,6 +2051,41 @@ public class MainActivity extends Activity {
         }
         chipScroll.addView(chips);
         box.addView(chipScroll);
+        // 这个联系人（或全部默认）走哪条通道
+        TextView providerTitle = tv((target == null ? "全部默认" : displayName(target))
+                + " 走哪条通道", 15, TEXT, true);
+        providerTitle.setPadding(0, dp(16), 0, dp(8));
+        box.addView(providerTitle);
+        LinearLayout providerRow = new LinearLayout(this);
+        providerRow.setOrientation(LinearLayout.HORIZONTAL);
+        String providerKey = target == null ? "provider" : "provider_" + target.id;
+        String currentProvider = prefs.getString(providerKey,
+                target == null ? (chatGpt().connected() ? "chatgpt" : "apikey") : "");
+        String[][] providerOptions = target == null
+                ? new String[][]{{"chatgpt", "ChatGPT Plus"}, {"apikey", "API Key"}, {"local", "本地小猫"}}
+                : new String[][]{{"", "跟随默认"}, {"chatgpt", "ChatGPT Plus"},
+                        {"apikey", "API Key"}, {"local", "本地小猫"}};
+        for (String[] opt : providerOptions) {
+            boolean selected = opt[0].equals(currentProvider);
+            TextView chip = tv(opt[1], 13, selected ? Color.WHITE : TEXT, selected);
+            chip.setGravity(Gravity.CENTER);
+            chip.setBackground(round(selected ? TEXT : Color.WHITE, 16));
+            chip.setPadding(dp(10), dp(8), dp(10), dp(8));
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            pp.rightMargin = dp(6);
+            chip.setLayoutParams(pp);
+            chip.setOnClickListener(v -> {
+                if (opt[0].isEmpty()) prefs.edit().remove(providerKey).apply();
+                else prefs.edit().putString(providerKey, opt[0]).apply();
+                showSettingsFor(target);
+            });
+            providerRow.addView(chip);
+        }
+        box.addView(providerRow);
+        box.addView(tv("每只小猫可以单独选：比如念念走 ChatGPT Plus，其他走 DeepSeek 的 API Key。API Key 在下面填，每只小猫也能单独填地址和模型。",
+                13, GREY, false));
+
 
         LinearLayout presets = new LinearLayout(this);
         presets.setOrientation(LinearLayout.HORIZONTAL);
