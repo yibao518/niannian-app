@@ -100,18 +100,18 @@ public class MainActivity extends Activity {
         switch (themeId()) {
             case 1:
                 BG = Color.rgb(252,252,252); BAR = Color.rgb(248,248,248);
-                GREEN = Color.rgb(70,70,70); BUBBLE_ME = Color.rgb(226,226,226);
-                TEXT = Color.rgb(40,40,40); GREY = Color.rgb(150,150,150); LINE = Color.rgb(230,230,230);
+                GREEN = Color.rgb(30,30,30); BUBBLE_ME = Color.rgb(205,205,205);
+                TEXT = Color.rgb(20,20,20); GREY = Color.rgb(120,120,120); LINE = Color.rgb(230,230,230);
                 break;
             case 2:
                 BG = Color.rgb(250,250,250); BAR = Color.rgb(255,255,255);
-                GREEN = Color.rgb(95,95,95); BUBBLE_ME = Color.rgb(233,233,233);
-                TEXT = Color.rgb(45,45,45); GREY = Color.rgb(155,155,155); LINE = Color.rgb(232,232,232);
+                GREEN = Color.rgb(45,45,45); BUBBLE_ME = Color.rgb(195,195,195);
+                TEXT = Color.rgb(25,25,25); GREY = Color.rgb(115,115,115); LINE = Color.rgb(232,232,232);
                 break;
             case 3:
                 BG = Color.rgb(222,222,222); BAR = Color.rgb(214,214,214);
-                GREEN = Color.rgb(75,75,75); BUBBLE_ME = Color.rgb(255,255,255);
-                TEXT = Color.rgb(42,42,42); GREY = Color.rgb(125,125,125); LINE = Color.rgb(205,205,205);
+                GREEN = Color.rgb(35,35,40); BUBBLE_ME = Color.rgb(255,255,255);
+                TEXT = Color.rgb(22,22,26); GREY = Color.rgb(105,105,112); LINE = Color.rgb(205,205,205);
                 break;
             default:
                 BG = Color.rgb(237,237,237); BAR = Color.rgb(237,237,237);
