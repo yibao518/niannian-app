@@ -1772,8 +1772,24 @@ public class MainActivity extends Activity {
 
     private boolean hasApi() { return hasApi(current); }
 
+    private ChatGptAuth chatGpt() { return new ChatGptAuth(this, prefs); }
+
+    private boolean useChatGpt() {
+        return prefs.getBoolean("siwc_use", true) && chatGpt().connected();
+    }
+
     private boolean hasApi(Contact c) {
-        return !apiPref(c, "api_key", "").trim().isEmpty();
+        return useChatGpt() || !apiPref(c, "api_key", "").trim().isEmpty();
+    }
+
+    private String chatAny(Contact c, String persona, JSONArray history) throws Exception {
+        if (useChatGpt())
+            return chatGpt().chat(chatGpt().model(), persona, history);
+        return ApiClient.chat(
+                apiPref(c, "base_url", "https://api.openai.com/v1"),
+                apiPref(c, "api_key", "").trim(),
+                apiPref(c, "model", "gpt-4o-mini"),
+                persona, history);
     }
 
     // ---------- Muse 中继模式（仅念念；填了后端地址+设备令牌才启用） ----------
@@ -1918,6 +1934,75 @@ public class MainActivity extends Activity {
                 + "接入后，小猫会用你自己的 API 回复。支持 OpenAI 兼容接口（OpenAI / Gemini / DeepSeek 等）。\n\nKey 只保存在这台手机里，不要发给任何人。注意：ChatGPT Plus、Gemini Pro 这类订阅不等于 API 额度，API 要在对应平台单独开通。\n\n不填 Key 也能聊，会用本地小猫回复。", 14, GREY, false);
         intro.setLineSpacing(dp(3), 1f);
         box.addView(intro);
+        // Sign in with ChatGPT（官方 OAuth，用 Plus/Pro 套餐额度）
+        TextView siwcTitle = tv("用 ChatGPT 登录", 17, TEXT, true);
+        siwcTitle.setPadding(0, dp(18), 0, 0);
+        box.addView(siwcTitle);
+        ChatGptAuth auth = chatGpt();
+        TextView siwcStatus = tv(auth.connected()
+                ? "已连接：" + auth.email() + "\nChatGPT 套餐额度已启用"
+                        + (auth.model().isEmpty() ? "" : "\n模型：" + auth.model())
+                : "用你的 ChatGPT Plus/Pro 账号登录，就能用套餐额度聊天，不用填 API Key。授权在系统浏览器里完成，令牌只存在这台手机里。",
+                14, GREY, false);
+        siwcStatus.setLineSpacing(dp(3), 1f);
+        siwcStatus.setPadding(0, dp(6), 0, 0);
+        box.addView(siwcStatus);
+        if (!auth.connected()) {
+            Button siwcBtn = bigButton("Continue with ChatGPT", Color.BLACK, Color.WHITE);
+            siwcBtn.setOnClickListener(v -> {
+                siwcStatus.setText("正在打开浏览器登录……授权完回到这里就好。");
+                auth.signIn((ok, msg) -> runOnUiThread(() -> {
+                    if (ok) {
+                        prefs.edit().putBoolean("siwc_use", true).apply();
+                        toast("ChatGPT 连接好啦");
+                        showSettingsFor(target);
+                    } else {
+                        siwcStatus.setText("没连上：" + msg);
+                    }
+                }));
+            });
+            box.addView(siwcBtn);
+        } else {
+            CheckBox useBox = new CheckBox(this);
+            useBox.setText("优先用 ChatGPT 套餐额度（关掉则用下面的 API Key）");
+            useBox.setTextSize(14);
+            useBox.setChecked(prefs.getBoolean("siwc_use", true));
+            useBox.setOnCheckedChangeListener((v, checked) ->
+                    prefs.edit().putBoolean("siwc_use", checked).apply());
+            box.addView(useBox);
+            Button pickModel = bigButton("选择模型", Color.WHITE, TEXT);
+            pickModel.setOnClickListener(v -> {
+                siwcStatus.setText("正在拉模型列表……");
+                new Thread(() -> {
+                    try {
+                        java.util.List<String[]> models = auth.listModels();
+                        String[] names = new String[models.size()];
+                        for (int i = 0; i < models.size(); i++)
+                            names[i] = models.get(i)[1] + "（" + models.get(i)[0] + "）";
+                        runOnUiThread(() -> new AlertDialog.Builder(this)
+                                .setTitle("选择模型")
+                                .setItems(names, (d, which) -> {
+                                    prefs.edit().putString("siwc_model", models.get(which)[0]).apply();
+                                    showSettingsFor(target);
+                                }).show());
+                    } catch (Exception e) {
+                        runOnUiThread(() -> siwcStatus.setText("拉不到模型：" + shortError(e)));
+                    }
+                }).start();
+            });
+            box.addView(pickModel);
+            Button siwcOut = bigButton("断开 ChatGPT", Color.WHITE, Color.rgb(250, 81, 81));
+            siwcOut.setOnClickListener(v -> {
+                auth.disconnect();
+                toast("已断开");
+                showSettingsFor(target);
+            });
+            box.addView(siwcOut);
+        }
+        TextView apiKeyTitle = tv("或者用 API Key", 17, TEXT, true);
+        apiKeyTitle.setPadding(0, dp(18), 0, 0);
+        box.addView(apiKeyTitle);
+
 
         EditText base = field("base", apiPref(target, "base_url", "https://api.openai.com/v1"),
                 "https://api.openai.com/v1", false, false);
@@ -2221,7 +2306,7 @@ public class MainActivity extends Activity {
             JSONObject data = new JSONObject();
             for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
                 String k = e.getKey();
-                if (k.startsWith("api_key") || k.equals("relay_token")) continue; // Key/令牌永不导出
+                if (k.startsWith("api_key") || k.startsWith("siwc_") || k.equals("relay_token")) continue; // Key/令牌永不导出
                 data.put(k, e.getValue());
             }
             out.put("data", data);
@@ -2252,7 +2337,7 @@ public class MainActivity extends Activity {
                         java.util.Iterator<String> keys = data.keys();
                         while (keys.hasNext()) {
                             String k = keys.next();
-                            if (k.startsWith("api_key") || k.equals("relay_token")) continue;
+                            if (k.startsWith("api_key") || k.startsWith("siwc_") || k.equals("relay_token")) continue;
                             Object val = data.opt(k);
                             if (val instanceof String) ed.putString(k, (String) val);
                             else if (val instanceof Boolean) ed.putBoolean(k, (Boolean) val);
@@ -2285,11 +2370,7 @@ public class MainActivity extends Activity {
             persona += "\n" + tarotDraw(history);
         }
         persona += stickerInstruction();
-        String reply = ApiClient.chat(
-                apiPref(c, "base_url", "https://api.openai.com/v1"),
-                apiPref(c, "api_key", "").trim(),
-                apiPref(c, "model", "gpt-4o-mini"),
-                persona, history);
+        String reply = chatAny(c, persona, history);
         maybeAutoMemory(c, history);
         return reply;
     }
@@ -2313,11 +2394,7 @@ public class MainActivity extends Activity {
                         + (existing.isEmpty() ? "（空）" : existing)
                         + "\n\n聊天记录：\n" + histCopy.toString());
                 h.put(ask);
-                String out = ApiClient.chat(
-                        apiPref(c, "base_url", "https://api.openai.com/v1"),
-                        apiPref(c, "api_key", "").trim(),
-                        apiPref(c, "model", "gpt-4o-mini"),
-                        "你负责整理长期记忆，只输出提炼出的事实行。", h).trim();
+                String out = chatAny(c, "你负责整理长期记忆，只输出提炼出的事实行。", h).trim();
                 if (out.isEmpty() || out.equals("无")) return;
                 StringBuilder merged = new StringBuilder(existing);
                 for (String line : out.split("\n")) {
