@@ -144,8 +144,10 @@ public class MainActivity extends Activity {
             case 6: res = R.drawable.theme_bg6; break;
             default: return new ColorDrawable(BG);
         }
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = 4;
         BitmapDrawable d = new BitmapDrawable(getResources(),
-                BitmapFactory.decodeResource(getResources(), res));
+                BitmapFactory.decodeResource(getResources(), res, opts));
         d.setGravity(Gravity.FILL);
         return d;
     }
