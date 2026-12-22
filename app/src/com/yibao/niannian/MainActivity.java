@@ -225,6 +225,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2001);
+        }
         prefs = getSharedPreferences("niannian", MODE_PRIVATE);
         applyThemeColors();
         contacts.add(new Contact("niannian", "念念", R.drawable.avatar_niannian,
@@ -399,15 +404,87 @@ public class MainActivity extends Activity {
         else showList();
     }
 
+    private boolean appForeground = true;
+
+    @Override protected void onResume() { super.onResume(); appForeground = true; }
+    @Override protected void onPause() { super.onPause(); appForeground = false; }
+
+    private void notifyMessage(Contact c, String text) {
+        if (appForeground && "chat".equals(screen) && current == c) return;
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        "niannian_msg", "念念消息", android.app.NotificationManager.IMPORTANCE_HIGH);
+                nm.createNotificationChannel(ch);
+            }
+            Intent intent = new Intent(this, MainActivity.class);
+            intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 0, intent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                            | android.app.PendingIntent.FLAG_IMMUTABLE);
+            String body = text.replaceAll("\\[表情包:[^\\]]+\\]", "[表情]")
+                    .replaceAll("\\[画图:[\\s\\S]*?\\]", "[图片]");
+            if (body.length() > 60) body = body.substring(0, 60) + "…";
+            android.app.Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
+                    ? new android.app.Notification.Builder(this, "niannian_msg")
+                    : new android.app.Notification.Builder(this);
+            b.setSmallIcon(android.R.drawable.sym_action_chat)
+                    .setContentTitle(displayName(c))
+                    .setContentText(body)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+            nm.notify(c.id.hashCode(), b.build());
+        } catch (Exception ignored) {}
+    }
+
+    private String formatListTime(long t) {
+        if (t <= 0) return "";
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(t);
+        java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", Locale.CHINA);
+        if (now.get(java.util.Calendar.YEAR) == cal.get(java.util.Calendar.YEAR)
+                && now.get(java.util.Calendar.DAY_OF_YEAR) == cal.get(java.util.Calendar.DAY_OF_YEAR))
+            return hm.format(cal.getTime());
+        now.add(java.util.Calendar.DAY_OF_YEAR, -1);
+        if (now.get(java.util.Calendar.YEAR) == cal.get(java.util.Calendar.YEAR)
+                && now.get(java.util.Calendar.DAY_OF_YEAR) == cal.get(java.util.Calendar.DAY_OF_YEAR))
+            return "昨天";
+        return new java.text.SimpleDateFormat("M月d日", Locale.CHINA).format(cal.getTime());
+    }
+
     private String lastMessage(Contact c) {
         JSONArray h = history(c.id);
         if (h.length() == 0) return c.last;
         JSONObject o = h.optJSONObject(h.length() - 1);
-        return o == null ? c.last : o.optString("content", c.last);
+        if (o == null) return c.last;
+        String content = o.optString("content", c.last);
+        if (content.startsWith("[表情包:")) return "[表情]";
+        if (content.startsWith("[图片")) return "[图片]";
+        return content.replaceAll("\\[画图:[\\s\\S]*?\\]", "[图片]").trim();
     }
 
     private int unreadOf(Contact c) {
-        return prefs.getBoolean("read_" + c.id, false) ? 0 : c.unread;
+        JSONArray h = history(c.id);
+        if (h.length() == 0)
+            return prefs.getBoolean("read_" + c.id, false) ? 0 : c.unread;
+        long lastRead = prefs.getLong("last_read_" + c.id, 0);
+        int n = 0;
+        for (int i = 0; i < h.length(); i++) {
+            JSONObject o = h.optJSONObject(i);
+            if (o != null && "assistant".equals(o.optString("role"))
+                    && o.optLong("time", 0) > lastRead) n++;
+        }
+        return n;
+    }
+
+    private String lastTimeOf(Contact c) {
+        JSONArray h = history(c.id);
+        if (h.length() == 0) return c.time;
+        JSONObject o = h.optJSONObject(h.length() - 1);
+        return o == null ? c.time : formatListTime(o.optLong("time", 0));
     }
 
     private void showList() { showTab("wechat"); }
@@ -626,7 +703,7 @@ public class MainActivity extends Activity {
         last.setPadding(0, dp(3), 0, 0);
         mid.addView(last);
         row.addView(mid);
-        row.addView(tv(c.time, 12, GREY, false));
+        row.addView(tv(lastTimeOf(c), 12, GREY, false));
         row.setOnClickListener(v -> openChat(c));
         return row;
     }
@@ -667,7 +744,7 @@ public class MainActivity extends Activity {
                 if (total > 0) {
                     TextView badge = tv(String.valueOf(total), 10, Color.WHITE, true);
                     badge.setGravity(Gravity.CENTER);
-                    badge.setBackground(round(TEXT, 9));
+                    badge.setBackground(round(Color.rgb(250, 81, 81), 9));
                     FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(18), dp(18));
                     bp.gravity = Gravity.TOP | Gravity.END;
                     badge.setLayoutParams(bp);
@@ -1500,7 +1577,8 @@ public class MainActivity extends Activity {
         current = c;
         screen = "chat";
         startRelayPolling(c);
-        prefs.edit().putBoolean("read_" + c.id, true).apply();
+        prefs.edit().putBoolean("read_" + c.id, true)
+                .putLong("last_read_" + c.id, System.currentTimeMillis()).apply();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -2142,6 +2220,7 @@ public class MainActivity extends Activity {
     }
 
     private void renderReply(Contact c, String reply) {
+        notifyMessage(c, reply);
         java.util.regex.Matcher dm = java.util.regex.Pattern
                 .compile("\\[画图:([\\s\\S]*?)\\]").matcher(reply);
         String drawPrompt = dm.find() ? dm.group(1).trim() : null;
