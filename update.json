@@ -1,1 +1,1 @@
-{"versionCode": 63, "versionName": "7.2", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.2：修复待办页与空间规则不一致——前一天勾掉的任务不再留在首页（只进已完成，今天勾的仍留首页），去掉「null 前」标签。同步回来的空值不再被误读。"}
+{"versionCode": 64, "versionName": "7.3", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.3：待办页与空间对齐四处——背单词按月查看按真实年月（左右滑/箭头切月、跨年进位、不能滑到未来）；底部中间加号完整显示不截断；每天自动一条背单词待办（打卡自动勾选、昨日未完成不堆积）；背单词页加打卡日历（连续/累计签到，累计含12月前6天基线，与空间一致）。"}

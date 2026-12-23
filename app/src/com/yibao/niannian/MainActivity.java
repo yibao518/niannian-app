@@ -783,7 +783,7 @@ public class MainActivity extends Activity {
     private int tdPoke = -1;
     private boolean tdConfirmClear = false, tdPlusOpen = false, tdShowMore = false;
     private long tdEditId = -1, tdConfirmDelId = -1;
-    private String tdVocabRange = "week", tdDiaryDate = null, tdDiaryMood = "";
+    private String tdVocabRange = "week", tdVocabMonthKey = null, tdDiaryDate = null, tdDiaryMood = "";
     private String tdAddTitle = "", tdAddDate = null, tdAddCat = "日常";
     private Typeface tdFont;
     private android.animation.ObjectAnimator tdCdAnim;
@@ -2493,6 +2493,268 @@ public class MainActivity extends Activity {
 
     private String tdPendingShot = "";
 
+
+    // 累计签到基线：2026-12 之前已签到的 6 天（她不背单词日历截图累计 23
+    // = 12 月已签 17 + 6），与空间同一代码常量，不随同步翻倍/回退；
+    // 累计 = 存活打卡日数（按日期去重）+ 6，今天打卡后 18 + 6 = 24。
+    private static final int TD_VOCAB_BASELINE_DAYS = 6;
+
+    private int tdVocabTotalDays(JSONArray arr) {
+        java.util.Set<String> dates = new java.util.HashSet<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String d = tdStr(o, "date").trim();
+            if (d.matches("\\d{4}-\\d{2}-\\d{2}")) dates.add(d);
+        }
+        return dates.size() + TD_VOCAB_BASELINE_DAYS;
+    }
+
+    // 月份导航：打卡日历与数据分析共用所选年月，默认当前年月，
+    // 左右滑/点箭头切月、跨年自动进位，不能滑到未来月份（同空间）。
+    private String tdVocabMonthKey(String today) {
+        String cur = today.substring(0, 7);
+        if (tdVocabMonthKey == null || tdVocabMonthKey.compareTo(cur) > 0)
+            tdVocabMonthKey = cur;
+        return tdVocabMonthKey;
+    }
+
+    private String tdVocabMonthLabel(String monthKey) {
+        java.util.Calendar c = tdParse(monthKey + "-01");
+        return c.get(java.util.Calendar.YEAR) + "年"
+                + (c.get(java.util.Calendar.MONTH) + 1) + "月";
+    }
+
+    private boolean tdVocabCanNextMonth(String today) {
+        return tdVocabMonthKey(today).compareTo(today.substring(0, 7)) < 0;
+    }
+
+    private void tdShiftVocabMonth(int delta) {
+        String today = tdToday();
+        java.util.Calendar c = tdParse(tdVocabMonthKey(today) + "-01");
+        c.add(java.util.Calendar.MONTH, delta);
+        String key = tdKey(c).substring(0, 7);
+        if (key.compareTo(today.substring(0, 7)) > 0) return;
+        tdVocabMonthKey = key;
+        showTodo();
+    }
+
+    private TextView tdMonthArrow(String glyph, boolean enabled, int delta) {
+        TextView t = tdText(glyph, 16, TD_INK, false, 20);
+        t.setGravity(Gravity.CENTER);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(Color.WHITE);
+        g.setStroke(dp(2), TD_SOFT);
+        t.setBackground(g);
+        t.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
+        t.setAlpha(enabled ? 1f : 0.3f);
+        if (enabled) t.setOnClickListener(v -> tdShiftVocabMonth(delta));
+        return t;
+    }
+
+    // 横向滑动切月份：纵向滚动交给 ScrollView，横向位移够大才切（同空间阈值）。
+    private void tdAttachMonthSwipe(View view, boolean enabled) {
+        if (!enabled) return;
+        final float[] down = new float[2];
+        view.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                down[0] = e.getX(); down[1] = e.getY();
+            } else if (e.getAction() == MotionEvent.ACTION_UP) {
+                float dx = e.getX() - down[0];
+                float dy = e.getY() - down[1];
+                if (Math.abs(dx) > dp(56) && Math.abs(dx) > Math.abs(dy) * 1.5f)
+                    tdShiftVocabMonth(dx < 0 ? 1 : -1);
+            }
+            return false;
+        });
+    }
+
+    // 每日背单词待办（与空间同口径）：sync_id 确定性 vocab-task-<date>，
+    // 空间/App 谁先生成都是同一条，同步合并只剩一份。App 本地生成时
+    // updated_at 压到当天零点：她在空间手动删掉这条的墓碑（时间更晚）
+    // 能压过本地生成，不会把删掉的待办复活；本地已有墓碑则不重建。
+    // 过去未完成的 vocab-task-* 自动归档，不堆逾期欠账；手动任务不碰。
+    private void tdEnsureDailyVocabTask() {
+        String today = tdToday();
+        JSONArray raw = tdLoad("td_tasks");
+        if (raw == null) { tdTasks(); raw = tdLoad("td_tasks"); }
+        if (raw == null) return;
+        String syncId = "vocab-task-" + today;
+        JSONObject existing = null;
+        boolean tombToday = false, changed = false;
+        for (int i = 0; i < raw.length(); i++) {
+            JSONObject o = raw.optJSONObject(i);
+            if (o == null) continue;
+            String sid = tdStr(o, "sync_id");
+            String date = tdStr(o, "date");
+            try {
+                if (sid.startsWith("vocab-task-") && date.compareTo(today) < 0
+                        && !o.optBoolean("done") && !o.optBoolean("deleted")) {
+                    o.put("deleted", true);
+                    changed = true;
+                }
+            } catch (Exception ignored) {}
+            if (syncId.equals(sid) && o.optBoolean("deleted")) tombToday = true;
+            if (!o.optBoolean("deleted") && today.equals(date)
+                    && "背单词".equals(tdStr(o, "title").trim())
+                    && (syncId.equals(sid) || "不背单词打卡".equals(tdStr(o, "note").trim()))) {
+                if (existing == null || syncId.equals(sid)) existing = o;
+            }
+        }
+        boolean checkedIn = tdVocabOn(tdVocab(), today) != null;
+        try {
+            if (existing == null && !tombToday) {
+                JSONObject t = tdTask(tdRawMaxTaskId() + 1, today, "背单词",
+                        "不背单词打卡", "雅思", false, "", checkedIn);
+                t.put("sync_id", syncId);
+                t.put("completed_date", checkedIn ? today : "");
+                t.put("updated_at", tdParse(today).getTimeInMillis());
+                t.put("origin", "app");
+                t.put("deleted", false);
+                raw.put(t);
+                changed = true;
+            } else if (existing != null && checkedIn
+                    && (!existing.optBoolean("done")
+                        || tdStr(existing, "completed_date").trim().isEmpty())) {
+                existing.put("done", true);
+                existing.put("completed_date", today);
+                changed = true;
+            }
+        } catch (Exception ignored) {}
+        if (changed) tdSave("td_tasks", tdVisible(raw));
+    }
+
+    // 打卡/撤销时同步勾选或取消当天「背单词」待办（同空间）；
+    // 待办不存在或已被她手动删掉则不重建，尊重删除。
+    private void tdSetVocabTaskDone(String date, boolean done) {
+        JSONArray raw = tdLoad("td_tasks");
+        if (raw == null) return;
+        String syncId = "vocab-task-" + date;
+        JSONObject target = null;
+        for (int i = 0; i < raw.length(); i++) {
+            JSONObject o = raw.optJSONObject(i);
+            if (o == null || o.optBoolean("deleted")) continue;
+            String sid = tdStr(o, "sync_id");
+            if (date.equals(tdStr(o, "date"))
+                    && "背单词".equals(tdStr(o, "title").trim())
+                    && (syncId.equals(sid) || "不背单词打卡".equals(tdStr(o, "note").trim()))) {
+                if (target == null || syncId.equals(sid)) target = o;
+            }
+        }
+        if (target == null) return;
+        if (target.optBoolean("done") == done
+                && (!done || date.equals(tdStr(target, "completed_date").trim()))) return;
+        try {
+            target.put("done", done);
+            target.put("completed_date", done ? date : "");
+        } catch (Exception ignored) {}
+        tdSave("td_tasks", tdVisible(raw));
+    }
+
+    // 打卡日历：黑白灰版（同空间）。已打卡黑底白字实心圆，今天描边，
+    // 未来日期置灰；与数据分析共用所选年月，左右滑/点箭头切月。
+    private LinearLayout tdVocabCalendar(JSONArray arr, String today,
+                                         int streak, int totalDays) {
+        String monthKey = tdVocabMonthKey(today);
+        LinearLayout card = tdCard(20, 5);
+        LinearLayout.LayoutParams cardLp = (LinearLayout.LayoutParams) card.getLayoutParams();
+        cardLp.topMargin = dp(16); // mt-4
+        cardLp.bottomMargin = 0;
+        LinearLayout head = tdRow();
+        head.addView(tdImg(R.drawable.td_paw_solid, 16, 16));
+        head.addView(tdSpacer(8, 1)); // gap-2
+        head.addView(tdLine(tdTv("打卡日历", 18, TD_INK, true), 28));
+        View sp = new View(this);
+        sp.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
+        head.addView(sp);
+        head.addView(tdMonthArrow("‹", true, -1));
+        TextView title = tdLine(tdTv(tdVocabMonthLabel(monthKey), 16, TD_INK, true), 24);
+        title.setGravity(Gravity.CENTER);
+        title.setLayoutParams(new LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT));
+        head.addView(title);
+        head.addView(tdMonthArrow("›", tdVocabCanNextMonth(today), 1));
+        card.addView(head);
+        LinearLayout weekRow = tdRow();
+        weekRow.setPadding(0, dp(12), 0, 0); // mt-3
+        for (String w : new String[]{"周一", "周二", "周三", "周四", "周五", "周六", "周日"}) {
+            TextView t = tdText(w, 11, TD_DIM, false, 16);
+            t.setGravity(Gravity.CENTER);
+            t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            weekRow.addView(t);
+        }
+        card.addView(weekRow);
+        java.util.Calendar first = tdParse(monthKey + "-01");
+        int daysInMonth = first.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
+        int firstOffset = (first.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7; // 周一=0
+        int cells = firstOffset + daysInMonth;
+        int rows = (cells + 6) / 7;
+        for (int r = 0; r < rows; r++) {
+            LinearLayout row = tdRow();
+            if (r == 0) row.setPadding(0, dp(6), 0, 0); // mt-1.5
+            for (int col = 0; col < 7; col++) {
+                LinearLayout cell = new LinearLayout(this);
+                cell.setGravity(Gravity.CENTER);
+                cell.setPadding(0, dp(2), 0, dp(2)); // py-0.5
+                cell.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                int day = r * 7 + col - firstOffset + 1;
+                if (day >= 1 && day <= daysInMonth) {
+                    String key = tdShift(monthKey + "-01", day - 1);
+                    boolean checked = tdVocabOn(arr, key) != null;
+                    boolean isToday = key.equals(today);
+                    boolean isFuture = key.compareTo(today) > 0;
+                    TextView t = tdText(String.valueOf(day), 14,
+                            checked ? Color.WHITE : isFuture ? TD_SOFT : TD_INK,
+                            checked || isToday, 20);
+                    t.setGravity(Gravity.CENTER);
+                    GradientDrawable g = new GradientDrawable();
+                    g.setShape(GradientDrawable.OVAL);
+                    g.setColor(checked ? TD_INK : Color.TRANSPARENT);
+                    if (isToday) g.setStroke(dp(2), TD_INK);
+                    t.setBackground(g);
+                    t.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36))); // h-9 w-9
+                    cell.addView(t);
+                }
+                row.addView(cell);
+            }
+            card.addView(row);
+        }
+        View cut = new View(this) {
+            @Override protected void onDraw(Canvas c) {
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                paint.setColor(TD_SOFT);
+                paint.setStrokeWidth(dp(2));
+                paint.setPathEffect(new android.graphics.DashPathEffect(
+                        new float[]{dp(5), dp(4)}, 0));
+                c.drawLine(0, dp(1), getWidth(), dp(1), paint);
+            }
+        };
+        LinearLayout.LayoutParams cutLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2));
+        cutLp.topMargin = dp(12); // mt-3
+        cut.setLayoutParams(cutLp);
+        card.addView(cut);
+        LinearLayout stats = tdRow();
+        stats.setPadding(0, dp(12), 0, 0); // pt-3
+        String[][] statVals = {{"连续签到", String.valueOf(streak)},
+                {"累计签到", String.valueOf(totalDays)}};
+        for (String[] sv : statVals) {
+            LinearLayout c = new LinearLayout(this);
+            c.setOrientation(LinearLayout.VERTICAL);
+            c.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            c.addView(tdText(sv[0], 12, TD_DIM, false, 16));
+            c.addView(tdBigNumUnit(Integer.parseInt(sv[1]), "天"));
+            stats.addView(c);
+        }
+        card.addView(stats);
+        TextView note = tdText("12 月之前的 6 天已计入累计；左右滑可以看别的月份",
+                11, TD_DIM, false, 16);
+        note.setPadding(0, dp(4), 0, 0); // mt-1
+        card.addView(note);
+        tdAttachMonthSwipe(card, true);
+        return card;
+    }
+
     private void tdVocabPage(LinearLayout box) {
         String today = tdToday();
         JSONArray arr = tdVocab();
@@ -2574,6 +2836,7 @@ public class MainActivity extends Activity {
                     }
                 }
                 tdSave("td_vocab", a);
+                tdSetVocabTaskDone(today, false);
                 showTodo();
             });
             r.addView(undo);
@@ -2626,15 +2889,19 @@ public class MainActivity extends Activity {
                 JSONArray a = tdVocab();
                 a.put(o);
                 tdSave("td_vocab", a);
+                tdSetVocabTaskDone(today, true);
                 tdPendingShot = "";
                 showTodo();
             }));
             card.addView(err);
         }
         box.addView(card);
+        // 打卡日历（与数据分析共用所选年月，同空间顺序：打卡卡→日历→分析）
+        box.addView(tdVocabCalendar(arr, today, streak, tdVocabTotalDays(arr)));
         // 数据分析 mt-6 px-1 gap-2
         LinearLayout aHead = tdRow();
-        aHead.setPadding(dp(4), dp(24), dp(4), dp(12));
+        aHead.setPadding(dp(4), dp(24), dp(4),
+                tdVocabRange.equals("month") ? 0 : dp(12));
         aHead.addView(tdImg(R.drawable.td_paw_solid, 16, 16));
         aHead.addView(tdSpacer(8, 1));
         aHead.addView(tdLine(tdTv("背单词数据分析", 18, TD_INK, true), 28));
@@ -2651,36 +2918,60 @@ public class MainActivity extends Activity {
             aHead.addView(rc);
         }
         box.addView(aHead);
+        String monthKey = tdVocabMonthKey(today);
+        String monthLabel = tdVocabMonthLabel(monthKey);
+        if (tdVocabRange.equals("month")) {
+            LinearLayout mNav = tdRow();
+            mNav.setGravity(Gravity.CENTER);
+            mNav.setPadding(dp(4), dp(12), dp(4), 0); // mt-3 px-1
+            mNav.addView(tdMonthArrow("‹", true, -1));
+            TextView mTitle = tdLine(tdTv(monthLabel, 18, TD_INK, true), 28);
+            mTitle.setGravity(Gravity.CENTER);
+            mTitle.setLayoutParams(new LinearLayout.LayoutParams(
+                    dp(112), ViewGroup.LayoutParams.WRAP_CONTENT)); // min-w-28
+            mNav.addView(mTitle);
+            mNav.addView(tdMonthArrow("›", tdVocabCanNextMonth(today), 1));
+            TextView hint = tdText("左右滑切换月份", 11, TD_DIM, false, 16);
+            hint.setPadding(dp(8), 0, 0, 0);
+            mNav.addView(hint);
+            tdAttachMonthSwipe(mNav, true);
+            box.addView(mNav);
+        }
         java.util.List<String> keys = new ArrayList<>();
         if (tdVocabRange.equals("week")) {
             for (int i = 6; i >= 0; i--) keys.add(tdShift(today, -i));
         } else {
-            java.util.Calendar c = tdParse(today);
+            java.util.Calendar c = tdParse(monthKey + "-01");
             int days = c.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
-            String first = tdKey(tdParse(today.substring(0, 8) + "01"));
-            for (int i = 0; i < days; i++) keys.add(tdShift(first, i));
+            for (int i = 0; i < days; i++) keys.add(tdShift(monthKey + "-01", i));
         }
         java.util.List<int[]> data = new ArrayList<>();
         java.util.List<String> labels = new ArrayList<>();
         int sumNew = 0, sumRev = 0, sumMin = 0;
-        int[] todayData = {0, 0, 0};
+        // 当日数字永远是今天的，不随所选月份变（同空间）
+        JSONObject todayObj = tdVocabOn(arr, today);
+        int[] todayData = todayObj == null ? new int[]{0, 0, 0}
+                : new int[]{todayObj.optInt("new_count"), todayObj.optInt("review_count"),
+                        todayObj.optInt("study_minutes")};
         for (String key : keys) {
             JSONObject o = tdVocabOn(arr, key);
             int[] d = o == null ? new int[]{0,0,0}
                     : new int[]{o.optInt("new_count"), o.optInt("review_count"), o.optInt("study_minutes")};
             data.add(d);
             sumNew += d[0]; sumRev += d[1]; sumMin += d[2];
-            if (key.equals(today)) todayData = d;
             java.util.Calendar c = tdParse(key);
-            labels.add(key.equals(today) ? "今日"
+            labels.add(tdVocabRange.equals("week") && key.equals(today) ? "今日"
                     : tdVocabRange.equals("week")
                         ? (c.get(java.util.Calendar.MONTH) + 1) + "-"
                             + String.format(Locale.US, "%02d", c.get(java.util.Calendar.DAY_OF_MONTH))
                         : String.valueOf(c.get(java.util.Calendar.DAY_OF_MONTH)));
         }
-        String rangeName = tdVocabRange.equals("week") ? "最近一周" : "本月";
+        String rangeName = tdVocabRange.equals("week") ? "最近一周" : monthLabel;
         LinearLayout barCard = tdCard(20, 5);
-        ((LinearLayout.LayoutParams) barCard.getLayoutParams()).bottomMargin = 0;
+        LinearLayout.LayoutParams barCardLp = (LinearLayout.LayoutParams) barCard.getLayoutParams();
+        barCardLp.bottomMargin = 0;
+        if (tdVocabRange.equals("month")) barCardLp.topMargin = dp(12); // mt-3
+        tdAttachMonthSwipe(barCard, tdVocabRange.equals("month"));
         LinearLayout bh = tdRow();
         bh.addView(tdLine(tdTv("单词输入量", 16, TD_INK, true), 24));
         View sp3 = new View(this);
@@ -2695,8 +2986,12 @@ public class MainActivity extends Activity {
         barLp.topMargin = dp(8); // mt-2
         bar.setLayoutParams(barLp);
         barCard.addView(bar);
-        if (arr.length() == 0) {
-            TextView emptyChart = tdText("还没有打卡数据，今天背完打卡，这里就会长出小柱子", 12, TD_DIM, false, 16);
+        boolean monthEmpty = tdVocabRange.equals("month")
+                && sumNew + sumRev + sumMin == 0;
+        if (arr.length() == 0 || monthEmpty) {
+            TextView emptyChart = tdText(monthEmpty && arr.length() > 0
+                    ? monthLabel + "还没有打卡记录，左右滑看看别的月份"
+                    : "还没有打卡数据，今天背完打卡，这里就会长出小柱子", 12, TD_DIM, false, 16);
             emptyChart.setGravity(Gravity.CENTER);
             emptyChart.setPadding(0, dp(4), 0, 0);
             barCard.addView(emptyChart);
@@ -2725,6 +3020,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lineLp = (LinearLayout.LayoutParams) lineCard.getLayoutParams();
         lineLp.topMargin = dp(16); // mt-4
         lineLp.bottomMargin = 0;
+        tdAttachMonthSwipe(lineCard, tdVocabRange.equals("month"));
         LinearLayout lh = tdRow();
         lh.addView(tdLine(tdTv("学习时长", 16, TD_INK, true), 24));
         lh.addView(tdSpacer(8, 1));
@@ -2761,7 +3057,7 @@ public class MainActivity extends Activity {
         tot.setPadding(0, dp(12), 0, 0);
         tot.addView(tdImg(R.drawable.td_paw_solid, 12, 12));
         tot.addView(tdSpacer(4, 1));
-        tot.addView(tdText("累计打卡 " + arr.length() + " 天 · 累计新词 " + totNew
+        tot.addView(tdText("累计打卡 " + tdVocabTotalDays(arr) + " 天 · 累计新词 " + totNew
                 + " 词 · 累计复习 " + totRev + " 词 · 累计时长 " + totMin + " 分钟", 12, TD_DIM, false, 16));
         lineCard.addView(tot);
         box.addView(lineCard);
@@ -2781,13 +3077,17 @@ public class MainActivity extends Activity {
         return r;
     }
 
-    // text-3xl 数字 + ml-1 text-sm dim「词」
     private TextView tdBigNum(int n) {
+        return tdBigNumUnit(n, "词");
+    }
+
+    // text-3xl 数字 + ml-1 text-sm dim 单位（词/天）
+    private TextView tdBigNumUnit(int n, String unit) {
         TextView t = tdLine(tdTv(String.valueOf(n), 30, TD_INK, true), 36);
         android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder();
         b.append(String.valueOf(n));
         int st = b.length();
-        b.append(" 词");
+        b.append(" ").append(unit);
         b.setSpan(new android.text.style.RelativeSizeSpan(14f / 30f), st, b.length(),
                 android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         b.setSpan(new android.text.style.ForegroundColorSpan(TD_DIM), st, b.length(),
@@ -3566,12 +3866,15 @@ public class MainActivity extends Activity {
         screen = "todo";
         FrameLayout root = new FrameLayout(this);
         root.setBackground(tdDotBg());
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
         ScrollView scroll = new ScrollView(this);
         scroll.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(20), dp(16), dp(144)); // px-4 pt-5 pb-36
+        tdEnsureDailyVocabTask();
         JSONArray tasks = tdTasks();
         switch (tdView) {
             case "vocab": tdVocabPage(box); break;
@@ -3654,6 +3957,9 @@ public class MainActivity extends Activity {
             }
         };
         nav.setOrientation(LinearLayout.VERTICAL);
+        // nav 不能裁切子视图，不然中间上移的圆形加号会被底栏上沿截断（同空间）
+        nav.setClipChildren(false);
+        nav.setClipToPadding(false);
         nav.setBackgroundColor(Color.argb(242, 255, 255, 255)); // surface/95
         FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -3665,6 +3971,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
         nav.addView(navLine);
         LinearLayout navRow = tdRow();
+        navRow.setClipChildren(false);
+        navRow.setClipToPadding(false);
         navRow.setGravity(Gravity.BOTTOM);
         navRow.setPadding(dp(8), dp(6), dp(8), 0); // px-2 pt-1.5（底部 safe 区由系统栏外边距承担）
         boolean homeActive = tdView.equals("home") && !tdFilter.equals("done");
@@ -3679,7 +3987,9 @@ public class MainActivity extends Activity {
         LinearLayout plus = new LinearLayout(this);
         plus.setOrientation(LinearLayout.VERTICAL);
         plus.setGravity(Gravity.CENTER_HORIZONTAL);
-        plus.setPadding(0, dp(2), 0, dp(2)); // py-0.5
+        plus.setClipChildren(false);
+        plus.setClipToPadding(false);
+        plus.setPadding(0, dp(4), 0, dp(4)); // py-1（同空间）
         plus.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         if (tdView.equals("write-diary") || tdView.equals("add-task") || tdPlusOpen) {
             GradientDrawable pg = new GradientDrawable();
@@ -3690,7 +4000,7 @@ public class MainActivity extends Activity {
         cdWrap.setClipChildren(false);
         cdWrap.setClipToPadding(false);
         LinearLayout.LayoutParams cdWrapLp = new LinearLayout.LayoutParams(dp(58), dp(58));
-        cdWrapLp.topMargin = -dp(12); // -mt-3，唱片探出导航顶边
+        cdWrapLp.topMargin = -dp(14); // -mt-3.5，唱片探出导航顶边（同空间）
         cdWrap.setLayoutParams(cdWrapLp);
         ImageView cd = tdImg(R.drawable.td_cd, 58, 58);
         cd.setLayoutParams(new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER));
