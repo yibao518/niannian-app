@@ -1238,9 +1238,35 @@ public class MainActivity extends Activity {
         return tdVisible(arr);
     }
 
+    // 2026-12-23 她纠正：打卡只保留真实两天（12-21、12-22），此前按截图
+    // 导入的 15 天历史打卡全部删除。本地若已同步到这 15 条，打开待办时
+    // 立刻转墓碑（updated_at 抬到现在）并推送，中转/空间的旧存活副本
+    // 按 LWW 压不过墓碑，不会复活；App 也不再自动导入/生成历史打卡，
+    // 种子只剩 12-21 一条真实记录（见下）。
+    private static final java.util.Set<String> TD_VOCAB_PURGED_DATES =
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04",
+                    "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08",
+                    "2026-12-09", "2026-12-11", "2026-12-15", "2026-12-16",
+                    "2026-12-17", "2026-12-18", "2026-12-20"));
+
     private JSONArray tdVocab() {
         JSONArray arr = tdLoad("td_vocab");
-        if (arr != null) return tdVisible(arr);
+        if (arr != null) {
+            boolean purged = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && !o.optBoolean("deleted")
+                        && TD_VOCAB_PURGED_DATES.contains(tdStr(o, "date").trim())) {
+                    try { o.put("deleted", true); } catch (Exception ignored) {}
+                    purged = true;
+                }
+            }
+            // tdSave 经 prepareSave 给墓碑盖新 updated_at 并防抖推送；
+            // 传原始数组（含墓碑）不会误杀 21/22 存活记录。
+            if (purged) tdSave("td_vocab", arr);
+            return tdVisible(arr);
+        }
         arr = new JSONArray();
         JSONObject o = new JSONObject();
         try {
@@ -2396,18 +2422,98 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    // 背单词图表（黑白灰）：柱状图点某天弹明细浮层（日期+星期、新词/复习），
+    // 时长曲线点某天看当天分钟数，同空间。点同一天或点绘图区外空白收起；
+    // 位移超过点击阈值不算点击，横滑够大仍切月（按月查看时），纵滑交给
+    // 外层 ScrollView 拦截，不与切月/滚动手势冲突。浮层画在图表内，
+    // 不占布局、位置不动。
     private class TdChart extends View {
         final java.util.List<int[]> data; // new, review, minutes
         final java.util.List<String> labels;
+        final java.util.List<String> keys; // yyyy-MM-dd，与 data 一一对应
         final boolean line;
-        TdChart(java.util.List<int[]> data, java.util.List<String> labels, boolean line) {
+        final boolean monthSwipe;
+        int selected = -1;
+        float downX, downY;
+        TdChart(java.util.List<int[]> data, java.util.List<String> labels,
+                java.util.List<String> keys, boolean line, boolean monthSwipe) {
             super(MainActivity.this);
-            this.data = data; this.labels = labels; this.line = line;
+            this.data = data; this.labels = labels; this.keys = keys;
+            this.line = line; this.monthSwipe = monthSwipe;
+            setContentDescription(line ? "学习时长曲线，点某天看当天分钟数"
+                    : "单词输入量柱状图，点某天看学习和复习词数");
         }
+
+        private int padL() { return dp(26); }
+        private int padR() { return dp(8); }
+        private int padT() { return dp(20); }
+        private int padB() { return dp(22); }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getX(); downY = e.getY();
+                    return true;
+                case MotionEvent.ACTION_UP: {
+                    float dx = e.getX() - downX;
+                    float dy = e.getY() - downY;
+                    // 横滑切月：与卡片横滑同阈值（图表消费了触摸，
+                    // 卡片的横滑监听收不到，这里自己处理，免得手势失效）
+                    if (monthSwipe && Math.abs(dx) > dp(56)
+                            && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                        tdShiftVocabMonth(dx < 0 ? 1 : -1);
+                        return true;
+                    }
+                    // 位移超过点击阈值是滑动不是点击，不选也不收起
+                    if (Math.hypot(dx, dy) > dp(12)) return true;
+                    performClick();
+                    int idx = indexAt(e.getX(), e.getY());
+                    selected = (idx < 0 || idx == selected) ? -1 : idx;
+                    setContentDescription(selected < 0
+                            ? (line ? "学习时长曲线，点某天看当天分钟数"
+                                    : "单词输入量柱状图，点某天看学习和复习词数")
+                            : tooltipText(selected));
+                    invalidate();
+                    return true;
+                }
+                case MotionEvent.ACTION_CANCEL:
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        @Override public boolean performClick() {
+            super.performClick();
+            return true;
+        }
+
+        // 点在绘图区内按列选最近的一天；绘图区外（轴标签/空白）返回 -1 收起
+        private int indexAt(float x, float y) {
+            int n = data.size();
+            if (n == 0) return -1;
+            if (x < padL() || x > getWidth() - padR()
+                    || y < 0 || y > getHeight() - padB()) return -1;
+            float slot = (getWidth() - padL() - padR()) / (float) n;
+            int idx = (int) ((x - padL()) / slot);
+            return Math.max(0, Math.min(n - 1, idx));
+        }
+
+        private String tooltipText(int i) {
+            java.util.Calendar c = tdParse(keys.get(i));
+            String[] wd = {"日", "一", "二", "三", "四", "五", "六"};
+            String date = (c.get(java.util.Calendar.MONTH) + 1) + "月"
+                    + c.get(java.util.Calendar.DAY_OF_MONTH) + "日（周"
+                    + wd[c.get(java.util.Calendar.DAY_OF_WEEK) - 1] + "）";
+            int[] d = data.get(i);
+            return line ? date + "学习时长" + d[2] + "分钟"
+                    : date + "学习" + d[0] + "词 复习" + d[1] + "词";
+        }
+
         @Override protected void onDraw(Canvas c) {
             super.onDraw(c);
             int w = getWidth(), h = getHeight();
-            int padL = dp(26), padR = dp(8), padT = dp(20), padB = dp(22);
+            int padL = padL(), padR = padR(), padT = padT(), padB = padB();
             int max = 10;
             for (int[] d : data) max = Math.max(max, line ? d[2] : d[0] + d[1]);
             max = (int) Math.ceil(max * 1.18);
@@ -2428,6 +2534,17 @@ public class MainActivity extends Activity {
             float slot = (w - padL - padR) / (float) Math.max(n, 1);
             float baseY = h - padB;
             float chartH = h - padT - padB;
+            // 选中列的竖向虚线引导（黑白灰）
+            if (selected >= 0 && selected < n) {
+                float cx = padL + slot * selected + slot / 2;
+                p.setColor(Color.rgb(184, 184, 184));
+                p.setStrokeWidth(dp(1));
+                p.setPathEffect(new android.graphics.DashPathEffect(
+                        new float[]{dp(3), dp(3)}, 0));
+                c.drawLine(cx, padT, cx, baseY, p);
+                p.setPathEffect(null);
+            }
+            float selTopY = baseY;
             if (!line) {
                 float barW = Math.min(dp(22), slot * 0.55f);
                 for (int i = 0; i < n; i++) {
@@ -2441,6 +2558,17 @@ public class MainActivity extends Activity {
                         p.setColor(Color.rgb(184, 184, 184));
                         c.drawRoundRect(cx - barW / 2, baseY - newH - revH, cx + barW / 2,
                                 baseY - newH + dp(4), dp(6), dp(6), p);
+                    }
+                    if (i == selected) {
+                        selTopY = baseY - newH - revH;
+                        // 选中柱描边（零值天也给一个小标记框）
+                        p.setColor(TD_INK);
+                        p.setStyle(Paint.Style.STROKE);
+                        p.setStrokeWidth(dp(2));
+                        float top = Math.min(selTopY, baseY - dp(6));
+                        c.drawRoundRect(cx - barW / 2 - dp(2), top - dp(2),
+                                cx + barW / 2 + dp(2), baseY + dp(1), dp(6), dp(6), p);
+                        p.setStyle(Paint.Style.FILL);
                     }
                     if (n <= 7 && d[0] + d[1] > 0) {
                         p.setColor(TD_DIM);
@@ -2461,10 +2589,13 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < n; i++) {
                     float cx = padL + slot * i + slot / 2;
                     float cy = baseY - chartH * data.get(i)[2] / max;
-                    p.setColor(Color.WHITE);
-                    c.drawCircle(cx, cy, dp(3.5f), p);
+                    boolean sel = i == selected;
+                    if (sel) selTopY = cy;
+                    float r = sel ? dp(6) : dp(3.5f);
+                    p.setColor(sel ? TD_INK : Color.WHITE);
+                    c.drawCircle(cx, cy, r, p);
                     p.setColor(TD_INK); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2));
-                    c.drawCircle(cx, cy, dp(3.5f), p);
+                    c.drawCircle(cx, cy, r, p);
                     p.setStyle(Paint.Style.FILL);
                     if (n <= 7 && data.get(i)[2] > 0) {
                         p.setColor(TD_DIM);
@@ -2480,6 +2611,42 @@ public class MainActivity extends Activity {
                 String s = labels.get(i);
                 c.drawText(s, cx - p.measureText(s) / 2, h - dp(6), p);
             }
+            // 明细浮层：黑底白字小药丸 + 小三角指向选中柱/点，横向钳在图内
+            if (selected >= 0 && selected < n) {
+                String text = tooltipText(selected);
+                p.setTextSize(dp(12));
+                p.setFakeBoldText(true);
+                float textW = p.measureText(text);
+                float pillW = textW + dp(20);
+                float pillH = dp(28);
+                float cx = padL + slot * selected + slot / 2;
+                float left = Math.max(dp(2), Math.min(cx - pillW / 2, w - pillW - dp(2)));
+                float top = selTopY - pillH - dp(10);
+                if (top < dp(2)) top = Math.min(selTopY + dp(12), baseY - pillH - dp(2));
+                p.setColor(TD_INK);
+                c.drawRoundRect(left, top, left + pillW, top + pillH,
+                        dp(14), dp(14), p);
+                // 小三角：浮层在柱上方时朝下、在下方时朝上
+                boolean above = top + pillH <= selTopY;
+                float triCx = Math.max(left + dp(14), Math.min(cx, left + pillW - dp(14)));
+                android.graphics.Path tri = new android.graphics.Path();
+                if (above) {
+                    tri.moveTo(triCx - dp(5), top + pillH - dp(1));
+                    tri.lineTo(triCx + dp(5), top + pillH - dp(1));
+                    tri.lineTo(triCx, top + pillH + dp(5));
+                } else {
+                    tri.moveTo(triCx - dp(5), top + dp(1));
+                    tri.lineTo(triCx + dp(5), top + dp(1));
+                    tri.lineTo(triCx, top - dp(5));
+                }
+                tri.close();
+                c.drawPath(tri, p);
+                p.setColor(Color.WHITE);
+                Paint.FontMetrics fm = p.getFontMetrics();
+                float baseline = top + pillH / 2 - (fm.ascent + fm.descent) / 2;
+                c.drawText(text, left + (pillW - textW) / 2, baseline, p);
+                p.setFakeBoldText(false);
+            }
         }
     }
 
@@ -2494,11 +2661,9 @@ public class MainActivity extends Activity {
     private String tdPendingShot = "";
 
 
-    // 累计签到基线：2026-12 之前已签到的 6 天（她不背单词日历截图累计 23
-    // = 12 月已签 17 + 6），与空间同一代码常量，不随同步翻倍/回退；
-    // 累计 = 存活打卡日数（按日期去重）+ 6，今天打卡后 18 + 6 = 24。
-    private static final int TD_VOCAB_BASELINE_DAYS = 6;
-
+    // 累计签到 = 存活打卡日数（按日期去重），无基线常量：
+    // 2026-12-23 她纠正后只剩真实两天（12-21、12-22），累计 2 天，
+    // 今天打卡后累计 3 天。
     private int tdVocabTotalDays(JSONArray arr) {
         java.util.Set<String> dates = new java.util.HashSet<>();
         for (int i = 0; i < arr.length(); i++) {
@@ -2507,7 +2672,7 @@ public class MainActivity extends Activity {
             String d = tdStr(o, "date").trim();
             if (d.matches("\\d{4}-\\d{2}-\\d{2}")) dates.add(d);
         }
-        return dates.size() + TD_VOCAB_BASELINE_DAYS;
+        return dates.size();
     }
 
     // 月份导航：打卡日历与数据分析共用所选年月，默认当前年月，
@@ -2747,7 +2912,7 @@ public class MainActivity extends Activity {
             stats.addView(c);
         }
         card.addView(stats);
-        TextView note = tdText("12 月之前的 6 天已计入累计；左右滑可以看别的月份",
+        TextView note = tdText("左右滑可以看别的月份",
                 11, TD_DIM, false, 16);
         note.setPadding(0, dp(4), 0, 0); // mt-1
         card.addView(note);
@@ -2980,7 +3145,8 @@ public class MainActivity extends Activity {
         bh.addView(tdLegendDot(TD_INK, "学习"));
         bh.addView(tdLegendDot(Color.rgb(184,184,184), "复习"));
         barCard.addView(bh);
-        TdChart bar = new TdChart(data, labels, false);
+        TdChart bar = new TdChart(data, labels, keys, false,
+                tdVocabRange.equals("month"));
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(208)); // h-52
         barLp.topMargin = dp(8); // mt-2
@@ -3032,7 +3198,8 @@ public class MainActivity extends Activity {
         lh.addView(tdLine(tdTv(String.valueOf(todayData[2]), 16, TD_INK, true), 24));
         lh.addView(tdText(" 分钟", 12, TD_DIM, false, 16));
         lineCard.addView(lh);
-        TdChart line = new TdChart(data, labels, true);
+        TdChart line = new TdChart(data, labels, keys, true,
+                tdVocabRange.equals("month"));
         LinearLayout.LayoutParams lineChartLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(176)); // h-44
         lineChartLp.topMargin = dp(8);

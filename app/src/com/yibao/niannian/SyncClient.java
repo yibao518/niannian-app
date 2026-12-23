@@ -143,6 +143,29 @@ public class SyncClient {
         {10, "2027-01-10", "取消订阅 VPN"},
     };
 
+    // 2026-12-23 她纠正删除的 15 天导入历史打卡（只保留真实的
+    // 2026-12-21、12-22）。任一端再冒出这些日期的存活 vocab 记录，
+    // 一律转墓碑且 updated_at 抬过该存活副本，防旧副本同步复活。
+    private static final Set<String> PURGED_VOCAB_DATES = new HashSet<>(
+            java.util.Arrays.asList(
+                    "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04",
+                    "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08",
+                    "2026-12-09", "2026-12-11", "2026-12-15", "2026-12-16",
+                    "2026-12-17", "2026-12-18", "2026-12-20"));
+
+    /** 存活的被删导入打卡转墓碑；返回是否改动。21/22 等真实记录不动。 */
+    static boolean purgeVocabRecord(String kind, JSONObject rec) {
+        if (!"vocab".equals(kind) || rec == null || rec.optBoolean("deleted"))
+            return false;
+        if (!PURGED_VOCAB_DATES.contains(str(rec, "date").trim())) return false;
+        long stamp = Math.max(System.currentTimeMillis(),
+                rec.optLong("updated_at", 0) + 1);
+        putQuiet(rec, "deleted", true);
+        putQuiet(rec, "updated_at", stamp);
+        putQuiet(rec, "origin", "app");
+        return true;
+    }
+
     // ---------------- 配置 ----------------
 
     public static String normalizeBase(String base) {
@@ -336,6 +359,8 @@ public class SyncClient {
                 if (oldSid != null) seedTombs.add(seedTombstone(o, oldSid));
             }
         }
+        // 被删的导入历史打卡即使被 UI 数组带回来也只存墓碑（盖章走下面流程）
+        for (JSONObject o : newList) purgeVocabRecord(kind, o);
 
         Map<String, List<JSONObject>> oldBySyncId = new HashMap<>();
         Map<String, List<JSONObject>> oldByFallback = new HashMap<>();
@@ -579,6 +604,7 @@ public class SyncClient {
         Set<String> used = new HashSet<>();
         for (JSONObject rec : toList(copy(arr))) {
             if ("tasks".equals(kind)) canonicalizeSeedId(rec);
+            purgeVocabRecord(kind, rec);
             String sid = str(rec, "sync_id");
             if (sid.isEmpty()) {
                 sid = assignSyncId(kind, rec, used);
@@ -787,6 +813,7 @@ public class SyncClient {
                 String oldSid = canonicalizeSeedId(rec);
                 if (oldSid != null) seedTombs.add(seedTombstone(rec, oldSid));
             }
+            purgeVocabRecord(kind, rec);
             String sid = str(rec, "sync_id");
             JSONObject cur = byId.get(sid);
             if (cur == null) byId.put(sid, copy(rec));
@@ -802,6 +829,7 @@ public class SyncClient {
                 String oldSid = canonicalizeSeedId(rec);
                 if (oldSid != null) seedTombs.add(seedTombstone(rec, oldSid));
             }
+            purgeVocabRecord(kind, rec);
             String sid = str(rec, "sync_id");
             JSONObject cur = byId.get(sid);
             if (cur == null) {

@@ -1,1 +1,1 @@
-{"versionCode": 64, "versionName": "7.3", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.3：待办页与空间对齐四处——背单词按月查看按真实年月（左右滑/箭头切月、跨年进位、不能滑到未来）；底部中间加号完整显示不截断；每天自动一条背单词待办（打卡自动勾选、昨日未完成不堆积）；背单词页加打卡日历（连续/累计签到，累计含12月前6天基线，与空间一致）。"}
+{"versionCode": 65, "versionName": "7.4", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.4：背单词图表可以点啦——点柱子看那天学习/复习词数，点时长曲线看当天分钟数（最近一周和按月查看都可以，点空白或再点一次收起）；打卡只保留真实的两天（12月21、22日），导入的历史打卡已删，连续2天、累计2天，今天打卡后连续3天。"}
