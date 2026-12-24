@@ -210,15 +210,39 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 : "gemini".equals(vendor) ? "gemini-2.5-flash" : "gpt-4o-mini";
         String extra = first(prefs, "extra_prompt_" + id, "extra_prompt");
         String memory = first(prefs, "memory_note_" + id, "memory_note");
-        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        String when = hour < 12 ? "上午" : hour < 18 ? "下午" : "傍晚";
+        long now = System.currentTimeMillis();
+        JSONArray stored;
+        try { stored = new JSONArray(prefs.getString("history_" + id, "[]")); }
+        catch (Exception e) { stored = new JSONArray(); }
+        long lastTime = 0;
+        for (int i = stored.length() - 1; i >= 0; i--) {
+            JSONObject o = stored.optJSONObject(i);
+            long t = o == null ? 0 : o.optLong("time", 0);
+            if (t > 0) { lastTime = t; break; }
+        }
         String persona = "你是" + name + "，一只陪怡宝聊天的小猫。用简体中文，"
-                + "现在是" + when + "，主动给怡宝发一条消息关心她日常，"
+                + "主动给怡宝发一条消息关心她日常，"
                 + "一两句、具体真实、轻松可爱，不要模板情话，不要堆待办，不要说教。"
                 + (extra.isEmpty() ? "" : "\n补充人设：" + extra)
-                + (memory.isEmpty() ? "" : "\n你记得的她：" + memory);
+                + (memory.isEmpty() ? "" : "\n你记得的她：" + memory)
+                + TimeSense.proactivePrompt(now, lastTime);
+        // 带最近几条并标发送时间：昨天的话题只能问后续，不能当今天继续。
         JSONArray hist = new JSONArray();
-        hist.put(new JSONObject().put("role", "user").put("content", "（主动发一条）"));
+        int start = Math.max(0, stored.length() - 8);
+        for (int i = start; i < stored.length(); i++) {
+            JSONObject o = stored.optJSONObject(i);
+            if (o == null) continue;
+            String content = o.optString("content", "");
+            if (content.startsWith("[图片")) content = "（怡宝发来一张图片）";
+            else if (content.startsWith("[视频]")) content = "（怡宝发来一段视频）";
+            else if (content.startsWith("[表情包:")) content = "（怡宝发来一个表情包）";
+            hist.put(new JSONObject()
+                    .put("role", o.optString("role", "user"))
+                    .put("content", TimeSense.messageStamp(o.optLong("time", 0), now)
+                            + content));
+        }
+        hist.put(new JSONObject().put("role", "user")
+                .put("content", "（现在主动发一条贴合当前时段的消息）"));
         String out = ApiClient.chat(base, key, model, persona, hist);
         return out == null ? null : out.replaceAll("\\|\\|\\|", "\n").trim();
     }
@@ -229,13 +253,31 @@ public class ProactiveReceiver extends BroadcastReceiver {
     }
 
     private String localText(String id, Random rnd) {
-        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        String[] morning = {"怡宝，醒啦？昨晚睡得怎么样", "早上好呀，今天也要好好吃饭",
-                "我刚伸了个懒腰，你呢，起床没有"};
-        String[] afternoon = {"怡宝，下午啦，眼睛歇一会儿再看屏幕嘛", "在忙什么呀，记得喝口水",
-                "我晒太阳晒得暖乎乎的，你那边怎么样"};
-        String[] evening = {"怡宝，晚饭吃了吗", "今天过得怎么样呀，跟我说说",
-                "天黑啦，路上小心，回来陪我聊会儿"};
+        Calendar cal = Calendar.getInstance();
+        int hour = cal.get(Calendar.HOUR_OF_DAY);
+        int minuteOfDay = hour * 60 + cal.get(Calendar.MINUTE);
+        int dow = cal.get(Calendar.DAY_OF_WEEK);
+        boolean afternoonClass = (dow == Calendar.MONDAY || dow == Calendar.WEDNESDAY)
+                && minuteOfDay >= 15 * 60 && minuteOfDay < 18 * 60 + 10;
+        boolean eveningClass = (dow == Calendar.THURSDAY || dow == Calendar.FRIDAY)
+                && minuteOfDay >= 19 * 60 && minuteOfDay < 22 * 60 + 10;
+        boolean morningClass = dow == Calendar.THURSDAY
+                && minuteOfDay >= 9 * 60 && minuteOfDay < 13 * 60;
+        String[] morning = morningClass
+                ? new String[]{"怡宝，上午课间看到再回我就行，早饭吃了吗",
+                        "综合设计课上到一半啦，眼睛歇一下", "我刚伸了个懒腰，你上午累不累"}
+                : new String[]{"怡宝，醒啦？昨晚睡得怎么样", "早上好呀，今天也要好好吃饭",
+                        "我刚伸了个懒腰，你呢，起床没有"};
+        String[] afternoon = afternoonClass
+                ? new String[]{"怡宝，下午课间看到再回我就行，记得喝口水",
+                        "上课辛苦啦，眼睛歇一会儿再看屏幕嘛", "我晒太阳晒得暖乎乎的，你那边怎么样"}
+                : new String[]{"怡宝，下午啦，眼睛歇一会儿再看屏幕嘛", "在忙什么呀，记得喝口水",
+                        "我晒太阳晒得暖乎乎的，你那边怎么样"};
+        String[] evening = eveningClass
+                ? new String[]{"怡宝，绘本课下课再回我就行，晚饭吃了吗",
+                        "晚上上课辛苦啦，课间歇一会儿", "今天过得怎么样呀，下课跟我说说"}
+                : new String[]{"怡宝，晚饭吃了吗", "今天过得怎么样呀，跟我说说",
+                        "天黑啦，路上小心，回来陪我聊会儿"};
         String[] generic;
         switch (id) {
             case "bodian":
@@ -263,8 +305,8 @@ public class ProactiveReceiver extends BroadcastReceiver {
                         "刚想到你，就来看看你在干嘛", "今天有没有什么小事想跟我念叨的"};
         }
         String[] byTime = hour < 12 ? morning : hour < 18 ? afternoon : evening;
-        // 一半按时段关心，一半按小猫性格
-        String[] src = rnd.nextBoolean() ? byTime : generic;
+        // 约八成按时段和课表关心，两成按小猫性格，和普通回复同一口径
+        String[] src = rnd.nextInt(10) < 8 ? byTime : generic;
         return src[rnd.nextInt(src.length)];
     }
 

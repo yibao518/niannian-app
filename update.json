@@ -1,1 +1,1 @@
-{"versionCode": 67, "versionName": "7.6", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.6：聊天里能拍摄啦，点加号选「拍摄」，可以拍照片、录视频（最长3分钟），拍完先预览，确认再发送；照片点开看大图，视频带封面和时长、点开播放，长按还能保存到相册。小猫能看照片回复，视频会看封面跟你聊。第一次拍会申请相机权限，录视频还要麦克风，允许一下就好。"}
+{"versionCode": 68, "versionName": "7.7", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.7：小猫学会看时间啦。每个联系人回复前都会知道现在是几点、星期几、什么时段，也记得上一条是今天还是昨天发的；昨天说困，第二天会问昨晚睡好了吗，不会还当成今天。早上问睡眠早饭，中午傍晚问吃饭，上课时短聊，晚上关心背单词和作业，深夜轻轻提醒休息。本地小猫和主动消息也按同一套时间来。"}

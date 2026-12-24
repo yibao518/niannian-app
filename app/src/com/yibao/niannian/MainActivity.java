@@ -4888,7 +4888,7 @@ public class MainActivity extends Activity {
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
-            try { reply = hasApi() ? callApi(c, h) : localReply(c, "表情包"); }
+            try { reply = hasApi() ? callApi(c, h) : localReply(c, "表情包", h); }
             catch (Exception e) { reply = "这个表情好可爱，我先存下了。"; }
             String finalReply = reply;
             runOnUiThread(() -> {
@@ -5205,7 +5205,7 @@ public class MainActivity extends Activity {
             String reply;
             try {
                 reply = hasApi(c) ? callApi(c, h)
-                        : localReply(c, "photo".equals(kind) ? "照片" : "视频");
+                        : localReply(c, "photo".equals(kind) ? "照片" : "视频", h);
             } catch (Exception e) {
                 reply = "photo".equals(kind)
                         ? "照片收到啦，就是我这边没接通看不清，你跟我讲讲拍的什么嘛。"
@@ -5344,7 +5344,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String reply;
             try {
-                reply = hasApi() ? callApi(c, h) : localReply(c, "表情包");
+                reply = hasApi() ? callApi(c, h) : localReply(c, "表情包", h);
             } catch (Exception e) {
                 reply = "这个表情好可爱，我先存下了。";
             }
@@ -6365,7 +6365,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             String reply;
             try {
-                reply = hasApi() ? callApi(c, h) : localReply(c, text);
+                reply = hasApi() ? callApi(c, h) : localReply(c, text, h);
             } catch (Exception e) {
                 reply = "唔，API 那边没接通（" + shortError(e) + "）。去「我 → API 设置」检查一下地址、Key 和模型，或者先关掉 Key 用本地小猫陪你聊。";
             }
@@ -6432,36 +6432,145 @@ public class MainActivity extends Activity {
         return m.length() > 90 ? m.substring(0, 90) + "…" : m;
     }
 
-    private String localReply(Contact c, String text) {
+    /** 最新一条用户消息之前，该联系人的上一条消息时间；没有则 0。 */
+    private long previousMessageTime(JSONArray history) {
+        if (history == null) return 0;
+        for (int i = history.length() - 2; i >= 0; i--) {
+            JSONObject o = history.optJSONObject(i);
+            long t = o == null ? 0 : o.optLong("time", 0);
+            if (t > 0) return t;
+        }
+        return 0;
+    }
+
+    private String localReply(Contact c, String text, JSONArray history) {
         try { Thread.sleep(700 + new Random().nextInt(700)); } catch (InterruptedException ignored) {}
+        long now = System.currentTimeMillis();
+        long previous = previousMessageTime(history);
+        int dayGap = previous > 0 ? TimeSense.calendarDayDiff(previous, now) : 0;
+        long minuteGap = previous > 0 ? Math.max(0, (now - previous) / 60000L) : 0;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(now);
+        int hour = cal.get(java.util.Calendar.HOUR_OF_DAY);
+        int minuteOfDay = hour * 60 + cal.get(java.util.Calendar.MINUTE);
+        int dow = cal.get(java.util.Calendar.DAY_OF_WEEK);
+        boolean eveningClass = (dow == java.util.Calendar.THURSDAY
+                || dow == java.util.Calendar.FRIDAY)
+                && minuteOfDay >= 19 * 60 && minuteOfDay < 22 * 60 + 10;
         String t = text.toLowerCase(Locale.ROOT);
+
+        // 跨天先翻篇：昨天的话题只能问后续，不能还当今天。
+        String opening = "";
+        if (dayGap == 1) {
+            if (hour < 11) opening = "新的一天啦，昨晚睡得怎么样？\n";
+            else if (hour < 14) opening = "昨天已经过去啦，今天午饭吃了没？\n";
+            else if (hour < 18) opening = "隔了一天啦，今天过得怎么样？\n";
+            else opening = "昨天那页翻过去啦，今天晚饭吃了没？\n";
+        } else if (dayGap > 1) {
+            opening = "隔了" + dayGap + "天啦，我还惦记你呢。今天过得怎么样？\n";
+        } else if (minuteGap >= 4 * 60) {
+            opening = hour < 11 ? "隔了几个小时啦，早饭吃了吗？\n"
+                    : hour < 14 ? "隔了几个小时啦，午饭吃了吗？\n"
+                    : hour < 18 ? "隔了几个小时啦，下午还忙吗？\n"
+                    : "隔了几个小时啦，晚饭吃了吗？\n";
+        }
+
         if (t.equals("照片"))
-            return "哇，拍得真好看！我盯着看了好一会儿呢。";
+            return opening + "哇，拍得真好看！我盯着看了好一会儿呢。";
         if (t.equals("视频"))
-            return "视频收到啦，我看封面就觉得有意思，快跟我讲讲里面发生了什么。";
+            return opening + "视频收到啦，我看封面就觉得有意思，快跟我讲讲里面发生了什么。";
+        if (t.equals("表情包"))
+            return opening + (hour >= 23 || hour < 5
+                    ? "这个表情好可爱。都这么晚啦，你还不困呀？"
+                    : "这个表情好可爱，我先存下了。");
         if (t.contains("无畏契约") || t.contains("valorant"))
-            return "无畏契约！你最近玩哪个英雄呀？我觉得你打残局的时候肯定特别冷静。";
+            return opening + "无畏契约！你最近玩哪个英雄呀？我觉得你打残局的时候肯定特别冷静。";
         if (t.contains("罗小黑") || t.contains("小黑"))
-            return "小黑！圆圆的耳朵，黑咻一分出来就满地跑。无限要是路痴到你学校，你会带他去吃桂苑还是美食苑呀？";
+            return opening + "小黑！圆圆的耳朵，黑咻一分出来就满地跑。无限要是路痴到你学校，你会带他去吃桂苑还是美食苑呀？";
         if (t.contains("一人之下") || t.contains("宝儿姐"))
-            return "宝儿姐一出场我就安心了。你最近看到哪一集啦，不许剧透我哦。";
+            return opening + "宝儿姐一出场我就安心了。你最近看到哪一集啦，不许剧透我哦。";
         if (t.contains("f1") || t.contains("法拉利") || t.contains("赛车"))
-            return "红色马戏团又要开始表演了吗哈哈哈。你支持哪支车队呀，我还没听你说过呢。";
+            return opening + "红色马戏团又要开始表演了吗哈哈哈。你支持哪支车队呀，我还没听你说过呢。";
         if (t.contains("ai") || t.contains("人工智能"))
-            return "AI 更新快得像追番一样。你不用每个都追，顺手的工具用好就够啦。";
-        if (t.contains("累") || t.contains("困") || t.contains("作业") || t.contains("ddl"))
-            return "辛苦啦怡宝。先喝口水，歇五分钟，天不会塌的。\n\n歇好了我们再一点一点来，我陪你。";
-        if (t.contains("睡") || t.contains("晚安"))
-            return "晚安呀怡宝。被子盖好，明天见。";
-        if (t.contains("你好") || t.contains("在吗") || t.contains("hi"))
-            return "在的在的！怡宝找我什么事呀？";
-        String[] pool = {
-                "嗯嗯，我在听呢，你慢慢说。",
-                "哈哈哈然后呢然后呢？",
-                "这个我记在小本本上了。怡宝今天过得怎么样呀？",
-                "你一来找我聊天，我的耳朵都竖起来了。",
-                "说得对！那你现在心情怎么样呀？"};
-        return pool[new Random().nextInt(pool.length)];
+            return opening + "AI 更新快得像追番一样。你不用每个都追，顺手的工具用好就够啦。";
+        if (t.contains("累") || t.contains("困") || t.contains("作业") || t.contains("ddl")) {
+            if (hour >= 23 || hour < 5)
+                return opening + "都这么晚了还累着呀。先放下歇一会儿，困了就睡，明天再说也来得及。";
+            if (hour < 9)
+                return opening + "早上就累啦？昨晚没睡好吗。先吃点早饭，别空着肚子撑。";
+            if (hour < 14)
+                return opening + "辛苦啦怡宝。先喝口水，歇五分钟，天不会塌的。\n歇好了我们再一点一点来，我陪你。";
+            if (eveningClass)
+                return opening + "上课还惦记作业呀，先听课，下课我陪你一点一点收尾。";
+            if (hour >= 18)
+                return opening + "晚上还忙着呀。先吃晚饭，歇一会儿再继续，我陪你。";
+            return opening + "辛苦啦怡宝。先喝口水，歇五分钟，天不会塌的。\n歇好了我们再一点一点来，我陪你。";
+        }
+        if (t.contains("睡") || t.contains("晚安")) {
+            if (hour >= 5 && hour < 11)
+                return opening + "现在是早上啦，是昨晚没睡好想补觉吗？能眯一会儿就眯一会儿。";
+            if (hour >= 11 && hour < 18)
+                return opening + "想午睡一会儿呀？定个闹钟，别睡过头啦。";
+            return opening + "晚安呀怡宝。被子盖好，明天见。";
+        }
+        if (t.contains("吃") || t.contains("饿") || t.contains("饭")) {
+            if (hour < 11) return opening + "早饭要吃呀，桂苑还是美食苑，今天选哪个？";
+            if (hour < 15) return opening + "午饭吃了没？别饿着肚子赶作业。";
+            if (hour < 20) return opening + "快到晚饭时间啦，今天想吃点什么？";
+            return opening + "晚饭吃饱没？晚上还要背单词，别饿着。";
+        }
+        if (t.contains("你好") || t.contains("在吗") || t.contains("hi")) {
+            if (!opening.isEmpty()) return opening + "我在的，找我什么事呀？";
+            if (hour >= 23 || hour < 5) return "在的在的。都这么晚啦，你怎么还没睡呀？";
+            if (hour < 9) return "早上好呀怡宝，睡得怎么样，吃早饭没？";
+            if (hour < 11) return "在的在的。上午是在上课还是自习呀？";
+            if (hour < 14) return "在的在的。午饭吃了吗？";
+            if (hour < 18) return "在的在的。下午忙不忙呀？";
+            if (eveningClass) return "在的在的。你先上绘本课，下课再慢慢聊。";
+            return "在的在的。晚饭吃了吗，今天过得怎么样？";
+        }
+
+        // 本地话术也按约八成带时间感：四个时段句配一个通用句。
+        String[] timed;
+        if (hour >= 23 || hour < 5) timed = new String[]{
+                "嗯嗯，我在听。都这么晚啦，你困不困？",
+                "哈哈哈然后呢？讲完早点休息呀。",
+                "这个我记下了。深夜还醒着，是在赶作业吗？",
+                "你一来找我，我耳朵都竖起来了。今晚还忙吗？"};
+        else if (hour < 9) timed = new String[]{
+                "嗯嗯，我在听呢。早上睡醒没有，吃早饭了吗？",
+                "哈哈哈然后呢？今天第一件事是什么呀？",
+                "这个我记在小本本上了。昨晚睡得怎么样？",
+                "你一来找我聊天，我的耳朵都竖起来了。早上还困吗？"};
+        else if (hour < 11) timed = new String[]{
+                "嗯嗯，我在听呢。上午是在上课还是自习呀？",
+                "哈哈哈然后呢？课间再慢慢讲也行。",
+                "这个我记在小本本上了。上午累不累呀？",
+                "你一来找我聊天，我的耳朵都竖起来了。早饭吃了吗？"};
+        else if (hour < 14) timed = new String[]{
+                "嗯嗯，我在听呢。午饭吃了吗？",
+                "哈哈哈然后呢？中午歇一会儿再忙呀。",
+                "这个我记在小本本上了。上午过得怎么样？",
+                "你一来找我聊天，我的耳朵都竖起来了。吃饱没有？"};
+        else if (hour < 18) timed = new String[]{
+                "嗯嗯，我在听呢。下午还忙吗？",
+                "哈哈哈然后呢？眼睛歇一会儿再看屏幕嘛。",
+                "这个我记在小本本上了。下午的课怎么样？",
+                "你一来找我聊天，我的耳朵都竖起来了。喝水没有？"};
+        else if (eveningClass) timed = new String[]{
+                "嗯嗯，我在听。你先上绘本课，下课再慢慢说。",
+                "哈哈哈然后呢？课间看到再回我就行。",
+                "这个我记下了。晚上上课累不累呀？",
+                "你一来找我，我耳朵都竖起来了。晚饭吃了吗？"};
+        else timed = new String[]{
+                "嗯嗯，我在听呢。晚饭吃了吗？",
+                "哈哈哈然后呢？今天过得怎么样呀？",
+                "这个我记在小本本上了。今晚背单词了没？",
+                "你一来找我聊天，我的耳朵都竖起来了。作业还剩多少呀？"};
+        String[] pool = new String[timed.length + 1];
+        System.arraycopy(timed, 0, pool, 0, timed.length);
+        pool[timed.length] = "说得对！那你现在心情怎么样呀？";
+        return opening + pool[new Random().nextInt(pool.length)];
     }
 
     // ---- 每家服务商独立档案：openai / gemini / deepseek，互不打扰 ----
@@ -7416,14 +7525,17 @@ public class MainActivity extends Activity {
         return ApiClient.testConnection(base, key);
     }
 
-    // 把聊天里的图片转成模型能看的格式（base64），最近 3 张
+    // 把聊天里的图片转成模型能看的格式（base64），最近 3 张；
+    // 每条都带发送时间标记，模型才能分清昨天和今天的话题。
     private JSONArray visionHistory(JSONArray history) {
         JSONArray out = new JSONArray();
         int imagesLeft = 3;
+        long now = System.currentTimeMillis();
         for (int i = history.length() - 1; i >= 0; i--) {
             JSONObject o = history.optJSONObject(i);
             if (o == null) continue;
             String content = o.optString("content", "");
+            String stamp = TimeSense.messageStamp(o.optLong("time", 0), now);
             boolean isImage = content.startsWith("[图片表情]") || content.startsWith("[图片]");
             boolean isVideo = content.startsWith("[视频]");
             JSONObject copy = new JSONObject();
@@ -7434,9 +7546,9 @@ public class MainActivity extends Activity {
                             : content.startsWith("[图片表情]")
                             ? content.substring(6) : content.substring(4);
                     String dataUrl = src == null ? null : imageDataUrl(src);
-                    String note = isVideo
+                    String note = stamp + (isVideo
                             ? "（怡宝发来一段视频，下面是视频的封面帧。你只能看到封面，看不到完整视频内容，回复时不要假装看过全片，可以就封面聊聊、问问她视频里发生了什么）"
-                            : "（怡宝发来一张图片）";
+                            : "（怡宝发来一张图片）");
                     if (dataUrl != null) {
                         imagesLeft--;
                         JSONArray parts = new JSONArray();
@@ -7449,11 +7561,11 @@ public class MainActivity extends Activity {
                         copy.put("content", note);
                     }
                 } else if (isImage) {
-                    copy.put("content", "（怡宝发来一张图片）");
+                    copy.put("content", stamp + "（怡宝发来一张图片）");
                 } else if (isVideo) {
-                    copy.put("content", "（怡宝发来一段视频，你看不到视频内容，不要假装看过，可以问问她拍了什么）");
+                    copy.put("content", stamp + "（怡宝发来一段视频，你看不到视频内容，不要假装看过，可以问问她拍了什么）");
                 } else {
-                    copy.put("content", content);
+                    copy.put("content", stamp + content);
                 }
             } catch (Exception ignored) {}
             JSONArray tmp = new JSONArray();
@@ -7503,6 +7615,8 @@ public class MainActivity extends Activity {
         persona += "\n回复像真人发微信一样分气泡：每句话单独一行，或者用 ||| 分隔，一次最多 4 个气泡，不要写成一大段。";
         persona += "\n你有画笔：怡宝让你画图、或你想发图片时，单独一行写 [画图:详细的英文画面描述]，App 会真的画出来发给她。不要说你不能画图。";
         persona += stickerInstruction();
+        persona += TimeSense.contextPrompt(System.currentTimeMillis(),
+                previousMessageTime(history));
         String reply = chatAny(c, persona, visionHistory(history));
         maybeAutoMemory(c, history);
         return reply;
