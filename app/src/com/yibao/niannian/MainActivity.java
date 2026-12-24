@@ -212,6 +212,9 @@ public class MainActivity extends Activity {
     private View emojiPanelView;
     private View emojiButtonView;
     private boolean lightboxFromMoments = false;
+    private String pendingCaptureKind = "";   // photo / video，拍摄返回后预览用
+    private String pendingCapturePath = "";
+    private String pendingCaptureContactId = "";
     private volatile boolean memorySummaryRunning = false;
 
     private static class Contact {
@@ -464,6 +467,8 @@ public class MainActivity extends Activity {
         else if ("todo".equals(screen)) { tdMusicStop(); showList(); }
         else if ("groupcreate".equals(screen) || "addfriend".equals(screen)) showList();
         else if ("lightbox".equals(screen)) { if (momentsFilter != null || lightboxFromMoments) showMomentsOf(momentsFilter); else openChat(current); }
+        else if ("capturepreview".equals(screen)) cancelCapture();
+        else if ("videoplayer".equals(screen)) openChat(current);
         else showList();
     }
 
@@ -569,6 +574,7 @@ public class MainActivity extends Activity {
         if (o == null) return c.last;
         String content = o.optString("content", c.last);
         if (content.startsWith("[表情包:")) return "[表情]";
+        if (content.startsWith("[视频]")) return "[视频]";
         if (content.startsWith("[图片")) return "[图片]";
         java.util.List<String> parts = splitReply(
                 content.replaceAll("\\[画图:[\\s\\S]*?\\]", ""));
@@ -4937,6 +4943,391 @@ public class MainActivity extends Activity {
         return grid;
     }
 
+
+    // ---------- v7.6 拍摄 / 录制视频发送（系统相机，文件存 App 私有目录） ----------
+    private void showCaptureSheet(Contact c) {
+        new AlertDialog.Builder(this)
+                .setItems(new String[]{"拍照片", "录制视频"}, (d, which) ->
+                        startCapture(c, which == 0 ? "photo" : "video"))
+                .show();
+    }
+
+    private void startCapture(Contact c, String kind) {
+        pendingCaptureKind = kind;
+        pendingCaptureContactId = c.id;
+        java.util.List<String> need = new ArrayList<>();
+        if (checkSelfPermission(android.Manifest.permission.CAMERA)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add(android.Manifest.permission.CAMERA);
+        if ("video".equals(kind)
+                && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add(android.Manifest.permission.RECORD_AUDIO);
+        if (!need.isEmpty()) {
+            requestPermissions(need.toArray(new String[0]), 2002);
+            return;
+        }
+        launchCapture(c, kind);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != 2002) return;
+        boolean ok = grantResults.length > 0;
+        for (int r : grantResults)
+            if (r != android.content.pm.PackageManager.PERMISSION_GRANTED) ok = false;
+        Contact c = contactById(pendingCaptureContactId);
+        if (c == null) c = current;
+        if (ok && c != null && !pendingCaptureKind.isEmpty()) {
+            launchCapture(c, pendingCaptureKind);
+        } else {
+            new AlertDialog.Builder(this)
+                    .setTitle("需要相机权限")
+                    .setMessage("video".equals(pendingCaptureKind)
+                            ? "录视频要用到相机和麦克风，允许了才能拍。也可以去系统设置里给念念打开。"
+                            : "拍照片要用到相机，允许了才能拍。也可以去系统设置里给念念打开。")
+                    .setNegativeButton("先不拍了", null)
+                    .setPositiveButton("去设置", (d, w) -> {
+                        try {
+                            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:" + getPackageName()));
+                            startActivity(i);
+                        } catch (Exception ignored) {}
+                    }).show();
+        }
+    }
+
+    private void launchCapture(Contact c, String kind) {
+        try {
+            java.io.File dir = new java.io.File(getFilesDir(), "chat_media");
+            if (!dir.exists()) dir.mkdirs();
+            boolean photo = "photo".equals(kind);
+            java.io.File f = new java.io.File(dir, (photo ? "photo_" : "video_")
+                    + System.currentTimeMillis() + (photo ? ".jpg" : ".mp4"));
+            pendingCaptureKind = kind;
+            pendingCapturePath = f.getAbsolutePath();
+            pendingCaptureContactId = c.id;
+            // 拍摄时进程可能被系统回收，待处理信息落盘，回来还能接着预览发送
+            prefs.edit().putString("pending_capture_kind", kind)
+                    .putString("pending_capture_path", pendingCapturePath)
+                    .putString("pending_capture_contact", c.id).apply();
+            Uri uri = Uri.parse("content://com.yibao.niannian.fileprovider/chat_media/"
+                    + Uri.encode(f.getName()));
+            Intent intent = new Intent(photo ? MediaStore.ACTION_IMAGE_CAPTURE
+                    : MediaStore.ACTION_VIDEO_CAPTURE);
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, uri);
+            if (!photo) {
+                intent.putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1);
+                intent.putExtra(MediaStore.EXTRA_DURATION_LIMIT, 180);
+            }
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            intent.setClipData(ClipData.newRawUri("capture", uri));
+            java.util.List<android.content.pm.ResolveInfo> apps = getPackageManager()
+                    .queryIntentActivities(intent,
+                            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            if (apps.isEmpty()) { toast("这台手机没有可用的相机"); return; }
+            for (android.content.pm.ResolveInfo ri : apps) {
+                try {
+                    grantUriPermission(ri.activityInfo.packageName, uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Exception ignored) {}
+            }
+            startActivityForResult(intent, photo ? 1012 : 1013);
+        } catch (Exception e) {
+            toast("相机打不开：" + shortError(e));
+        }
+    }
+
+    private void restorePendingCapture() {
+        if (pendingCapturePath.isEmpty())
+            pendingCapturePath = prefs.getString("pending_capture_path", "");
+        if (pendingCaptureKind.isEmpty())
+            pendingCaptureKind = prefs.getString("pending_capture_kind", "");
+        if (pendingCaptureContactId.isEmpty())
+            pendingCaptureContactId = prefs.getString("pending_capture_contact", "");
+    }
+
+    private void clearPendingCapture(boolean deleteFile) {
+        restorePendingCapture();
+        if (deleteFile && !pendingCapturePath.isEmpty()) {
+            try { new java.io.File(pendingCapturePath).delete(); } catch (Exception ignored) {}
+            try { new java.io.File(pendingCapturePath + ".cover.jpg").delete(); }
+            catch (Exception ignored) {}
+        }
+        pendingCaptureKind = ""; pendingCapturePath = ""; pendingCaptureContactId = "";
+        prefs.edit().remove("pending_capture_kind").remove("pending_capture_path")
+                .remove("pending_capture_contact").apply();
+    }
+
+    private void cancelCapture() {
+        restorePendingCapture();
+        Contact c = contactById(pendingCaptureContactId);
+        if (c == null) c = current;
+        clearPendingCapture(true);
+        if (c != null) openChat(c); else showList();
+    }
+
+    // 拍完先处理再预览：照片按 EXIF 转正并压到 2048 内，视频抽封面帧
+    private void prepareCapturePreview() {
+        restorePendingCapture();
+        final String kind = pendingCaptureKind;
+        final String path = pendingCapturePath;
+        toast("处理中…");
+        new Thread(() -> {
+            try {
+                if ("photo".equals(kind)) normalizePhoto(path);
+                else videoCoverPath(path);
+            } catch (Exception ignored) {}
+            runOnUiThread(() -> showCapturePreview(kind, path));
+        }).start();
+    }
+
+    private void normalizePhoto(String path) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, bounds);
+        int sample = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2;
+        BitmapFactory.Options opt = new BitmapFactory.Options();
+        opt.inSampleSize = sample;
+        Bitmap bmp = BitmapFactory.decodeFile(path, opt);
+        if (bmp == null) return;
+        int rotate = 0;
+        try {
+            android.media.ExifInterface exif = new android.media.ExifInterface(path);
+            int ori = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL);
+            if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_90) rotate = 90;
+            else if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_180) rotate = 180;
+            else if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_270) rotate = 270;
+        } catch (Exception ignored) {}
+        if (rotate != 0) {
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.postRotate(rotate);
+            bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+        }
+        java.io.File tmp = new java.io.File(path + ".tmp");
+        try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+            bmp.compress(Bitmap.CompressFormat.JPEG, 90, os);
+        }
+        if (tmp.length() > 0) {
+            java.io.File orig = new java.io.File(path);
+            orig.delete();
+            tmp.renameTo(orig);
+        } else tmp.delete();
+    }
+
+    private void showCapturePreview(String kind, String path) {
+        restorePendingCapture();
+        final Contact c = contactById(pendingCaptureContactId) != null
+                ? contactById(pendingCaptureContactId) : current;
+        if (c == null) { clearPendingCapture(true); showList(); return; }
+        current = c;
+        screen = "capturepreview";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.BLACK);
+        root.addView(topBar("photo".equals(kind) ? "预览照片" : "预览视频",
+                true, null, ""));
+        FrameLayout stage = new FrameLayout(this);
+        stage.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        if ("photo".equals(kind)) {
+            ImageView img = new ImageView(this);
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            img.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            img.setImageURI(Uri.fromFile(new java.io.File(path)));
+            stage.addView(img);
+        } else {
+            android.widget.VideoView vv = new android.widget.VideoView(this);
+            vv.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                    Gravity.CENTER));
+            vv.setVideoPath(path);
+            android.widget.MediaController mc = new android.widget.MediaController(this);
+            mc.setAnchorView(vv);
+            vv.setMediaController(mc);
+            vv.setOnPreparedListener(mp -> { mp.setLooping(true); vv.start(); });
+            stage.addView(vv);
+        }
+        root.addView(stage);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(Color.WHITE);
+        bar.setPadding(dp(12), dp(10), dp(12), dp(10));
+        Button cancel = bigButton("取消", Color.WHITE, TEXT);
+        cancel.setLayoutParams(new LinearLayout.LayoutParams(0, dp(46), 1));
+        cancel.setOnClickListener(v -> cancelCapture());
+        bar.addView(cancel);
+        Button retake = bigButton("重拍", Color.WHITE, TEXT);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, dp(46), 1);
+        rlp.leftMargin = dp(10);
+        retake.setLayoutParams(rlp);
+        retake.setOnClickListener(v -> {
+            clearPendingCapture(true);
+            startCapture(c, kind);
+        });
+        bar.addView(retake);
+        Button send = bigButton("发送", GREEN, Color.WHITE);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(46), 1);
+        slp.leftMargin = dp(10);
+        send.setLayoutParams(slp);
+        send.setOnClickListener(v -> {
+            clearPendingCapture(false);
+            openChat(c);
+            sendCapturedMedia(c, kind, path);
+        });
+        bar.addView(send);
+        root.addView(bar);
+        setRoot(root);
+    }
+
+    private void sendCapturedMedia(Contact c, String kind, String path) {
+        String content = ("photo".equals(kind) ? "[图片]" : "[视频]") + path;
+        JSONArray h = history(c.id);
+        try {
+            JSONObject o = new JSONObject();
+            o.put("role", "user"); o.put("content", content);
+            o.put("time", System.currentTimeMillis());
+            h.put(o);
+        } catch (Exception ignored) {}
+        saveHistory(c.id, h);
+        addBubble(true, content, false);
+        addReadLabel(false, true);
+        TextView typing = addBubble(false, "正在输入…", true);
+        new Thread(() -> {
+            String reply;
+            try {
+                reply = hasApi(c) ? callApi(c, h)
+                        : localReply(c, "photo".equals(kind) ? "照片" : "视频");
+            } catch (Exception e) {
+                reply = "photo".equals(kind)
+                        ? "照片收到啦，就是我这边没接通看不清，你跟我讲讲拍的什么嘛。"
+                        : "视频收到啦，我先看封面，你跟我讲讲里面发生了什么嘛。";
+            }
+            String finalReply = reply;
+            runOnUiThread(() -> {
+                if (msgBox != null && typing.getParent() != null)
+                    msgBox.removeView((View) typing.getParent());
+                JSONArray h2 = history(c.id);
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("role", "assistant"); o.put("content", finalReply);
+                    o.put("time", System.currentTimeMillis());
+                    h2.put(o);
+                } catch (Exception ignored) {}
+                saveHistory(c.id, h2);
+                renderReply(c, finalReply);
+            });
+        }).start();
+    }
+
+    // 视频封面帧缓存到视频旁边（.cover.jpg），气泡和视觉识别都用它
+    private String videoCoverPath(String videoPath) {
+        try {
+            java.io.File cover = new java.io.File(videoPath + ".cover.jpg");
+            if (cover.exists() && cover.length() > 0) return cover.getAbsolutePath();
+            android.media.MediaMetadataRetriever mmr =
+                    new android.media.MediaMetadataRetriever();
+            mmr.setDataSource(videoPath);
+            Bitmap frame = mmr.getFrameAtTime(500000,
+                    android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (frame == null) frame = mmr.getFrameAtTime(0);
+            mmr.release();
+            if (frame == null) return null;
+            try (java.io.FileOutputStream os = new java.io.FileOutputStream(cover)) {
+                frame.compress(Bitmap.CompressFormat.JPEG, 85, os);
+            }
+            return cover.getAbsolutePath();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Bitmap videoCoverBitmap(String videoPath) {
+        try {
+            String cover = videoCoverPath(videoPath);
+            if (cover != null) return BitmapFactory.decodeFile(cover);
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private long videoDurationMs(String videoPath) {
+        try {
+            android.media.MediaMetadataRetriever mmr =
+                    new android.media.MediaMetadataRetriever();
+            mmr.setDataSource(videoPath);
+            String d = mmr.extractMetadata(
+                    android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+            mmr.release();
+            return d == null ? 0 : Long.parseLong(d);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private String formatDuration(long ms) {
+        long sec = Math.max(0, ms / 1000);
+        return String.format(Locale.US, "%d:%02d", sec / 60, sec % 60);
+    }
+
+    private void playChatVideo(String path) {
+        if (!new java.io.File(path).exists()) { toast("这个视频文件不见了"); return; }
+        screen = "videoplayer";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.BLACK);
+        root.addView(topBar("视频", true, null, ""));
+        android.widget.VideoView vv = new android.widget.VideoView(this);
+        vv.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        vv.setVideoPath(path);
+        android.widget.MediaController mc = new android.widget.MediaController(this);
+        mc.setAnchorView(vv);
+        vv.setMediaController(mc);
+        vv.setOnPreparedListener(mp -> vv.start());
+        vv.setOnClickListener(v -> {
+            if (vv.isPlaying()) vv.pause(); else vv.start();
+        });
+        root.addView(vv);
+        setRoot(root);
+    }
+
+    private void saveVideoToGallery(String path) {
+        try {
+            java.io.File src = new java.io.File(path);
+            if (!src.exists()) { toast("这个视频文件不见了"); return; }
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(MediaStore.Video.Media.DISPLAY_NAME, src.getName());
+            cv.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+            Uri collection;
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                cv.put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/念念");
+                collection = MediaStore.Video.Media.getContentUri(
+                        MediaStore.VOLUME_EXTERNAL_PRIMARY);
+            } else {
+                collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+            }
+            Uri uri = getContentResolver().insert(collection, cv);
+            if (uri == null) { toast("保存失败"); return; }
+            try (java.io.InputStream in = new java.io.FileInputStream(src);
+                 java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            toast("保存到相册啦");
+        } catch (Exception e) {
+            toast("保存失败：" + shortError(e));
+        }
+    }
+
     private void sendImageEmoji(Contact c, String uri) {
         JSONArray h = history(c.id);
         try {
@@ -5342,9 +5733,11 @@ public class MainActivity extends Activity {
         plus.setPadding(dp(4), dp(4), dp(4), dp(4));
         plus.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         plus.setOnClickListener(v -> {
-            String[] options = {"发送图片", "让他画一张"};
+            String[] options = {"拍摄", "发送图片", "让他画一张"};
             new AlertDialog.Builder(this).setItems(options, (d, which) -> {
                 if (which == 0) {
+                    showCaptureSheet(c);
+                } else if (which == 1) {
                     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
                     intent.setType("image/*");
@@ -5456,6 +5849,57 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.rightMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
                 row.addView(img);
+            }
+            msgBox.addView(row);
+            scrollBottom();
+            return tv("", 1, TEXT, false);
+        }
+        if (text != null && text.startsWith("[视频]")) {
+            String vpath = text.substring(4);
+            FrameLayout cell = new FrameLayout(this);
+            cell.setLayoutParams(new LinearLayout.LayoutParams(dp(170), dp(220)));
+            ImageView cover = new ImageView(this);
+            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            cover.setBackgroundColor(Color.rgb(35, 35, 35));
+            cover.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            Bitmap frame = videoCoverBitmap(vpath);
+            if (frame != null) cover.setImageBitmap(frame);
+            cell.addView(cover);
+            TextView play = tv("▶", 22, Color.WHITE, true);
+            play.setGravity(Gravity.CENTER);
+            android.graphics.drawable.GradientDrawable pg =
+                    new android.graphics.drawable.GradientDrawable();
+            pg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            pg.setColor(Color.argb(150, 0, 0, 0));
+            play.setBackground(pg);
+            FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(dp(52), dp(52),
+                    Gravity.CENTER);
+            play.setLayoutParams(plp);
+            cell.addView(play);
+            long durMs = videoDurationMs(vpath);
+            TextView dur = tv(new java.io.File(vpath).exists()
+                    ? formatDuration(durMs) : "视频不见了", 12, Color.WHITE, true);
+            dur.setBackground(round(Color.argb(150, 0, 0, 0), 999));
+            dur.setPadding(dp(8), dp(2), dp(8), dp(2));
+            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.RIGHT);
+            dlp.rightMargin = dp(8); dlp.bottomMargin = dp(8);
+            dur.setLayoutParams(dlp);
+            cell.addView(dur);
+            cell.setOnClickListener(v -> playChatVideo(vpath));
+            cell.setOnLongClickListener(v -> { showMessageMenu(text, mine); return true; });
+            if (mine) {
+                row.addView(cell);
+                ImageView av = avatarView(R.drawable.avatar_yibao, 40);
+                LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
+                ap.leftMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
+            } else {
+                ImageView av = avatarView(current, 40);
+                LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
+                ap.rightMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
+                row.addView(cell);
             }
             msgBox.addView(row);
             scrollBottom();
@@ -5611,6 +6055,8 @@ public class MainActivity extends Activity {
             actionList.addAll(java.util.Arrays.asList("保存图片", "添加到表情"));
         if (text.startsWith("[表情包:"))
             actionList.add("添加到表情");
+        if (text.startsWith("[视频]"))
+            actionList.add("保存视频");
         String[] actions = actionList.toArray(new String[0]);
         new AlertDialog.Builder(this)
                 .setTitle("消息")
@@ -5665,6 +6111,10 @@ public class MainActivity extends Activity {
                                     android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "msg");
                             break;
                         case "翻译": translateMessage(text); break;
+                        case "保存视频": {
+                            saveVideoToGallery(text.substring(4));
+                            break;
+                        }
                         case "保存图片": {
                             String path = text.startsWith("[图片]")
                                     ? text.substring(4) : text.substring(6);
@@ -5985,6 +6435,10 @@ public class MainActivity extends Activity {
     private String localReply(Contact c, String text) {
         try { Thread.sleep(700 + new Random().nextInt(700)); } catch (InterruptedException ignored) {}
         String t = text.toLowerCase(Locale.ROOT);
+        if (t.equals("照片"))
+            return "哇，拍得真好看！我盯着看了好一会儿呢。";
+        if (t.equals("视频"))
+            return "视频收到啦，我看封面就觉得有意思，快跟我讲讲里面发生了什么。";
         if (t.contains("无畏契约") || t.contains("valorant"))
             return "无畏契约！你最近玩哪个英雄呀？我觉得你打残局的时候肯定特别冷静。";
         if (t.contains("罗小黑") || t.contains("小黑"))
@@ -6880,7 +7334,7 @@ public class MainActivity extends Activity {
         box.addView(syncCard);
 
         LinearLayout data = labCard("数据导入 / 导出",
-                "导出聊天记录、人设和长期记忆（不含 API Key，Key 永远只留在这台手机里）。导出内容复制到剪贴板，可粘贴保存；导入时先把导出文本复制好，再点导入。");
+                "导出聊天记录、人设和长期记忆（不含 API Key，Key 永远只留在这台手机里）。导出内容复制到剪贴板，可粘贴保存；导入时先把导出文本复制好，再点导入。聊天里的照片和视频文件存在 App 私有目录，导出文本只带它们的引用路径、不带文件本身：同一台手机导入后还能正常看，换手机导入后引用还在、但文件不在新手机上，会显示不见了。");
         Button exportBtn = bigButton("导出数据（复制到剪贴板）", GREEN, Color.WHITE);
         exportBtn.setOnClickListener(v -> exportData());
         data.addView(exportBtn);
@@ -6904,7 +7358,8 @@ public class MainActivity extends Activity {
                 String k = e.getKey();
                 if (k.startsWith("api_key") || k.startsWith("siwc_") || k.equals("relay_token")
                         || k.equals("sync_token")
-                        || k.startsWith("memory_note_backup")) continue; // Key/令牌/记忆备份永不导出
+                        || k.startsWith("memory_note_backup")
+                        || k.startsWith("pending_capture_")) continue; // Key/令牌/记忆备份永不导出
                 data.put(k, e.getValue());
             }
             out.put("data", data);
@@ -6928,7 +7383,7 @@ public class MainActivity extends Activity {
             JSONObject data = in.getJSONObject("data");
             new AlertDialog.Builder(this)
                     .setTitle("导入数据？")
-                    .setMessage("会用导入内容覆盖现在的聊天记录、人设和记忆。API Key 不受影响。")
+                    .setMessage("会用导入内容覆盖现在的聊天记录、人设和记忆。API Key 不受影响。照片和视频只导入引用路径，文件本身不在导出文本里：同一台手机导入后还能看，换手机则文件不在、会显示不见了。")
                     .setNegativeButton("再想想", null)
                     .setPositiveButton("导入", (d, w) -> {
                         SharedPreferences.Editor ed = prefs.edit();
@@ -6937,7 +7392,8 @@ public class MainActivity extends Activity {
                             String k = keys.next();
                             if (k.startsWith("api_key") || k.startsWith("siwc_") || k.equals("relay_token")
                                     || k.equals("sync_token")
-                                    || k.startsWith("memory_note_backup")) continue;
+                                    || k.startsWith("memory_note_backup")
+                                    || k.startsWith("pending_capture_")) continue;
                             Object val = data.opt(k);
                             if (val instanceof String) ed.putString(k, (String) val);
                             else if (val instanceof Boolean) ed.putBoolean(k, (Boolean) val);
@@ -6969,26 +7425,33 @@ public class MainActivity extends Activity {
             if (o == null) continue;
             String content = o.optString("content", "");
             boolean isImage = content.startsWith("[图片表情]") || content.startsWith("[图片]");
+            boolean isVideo = content.startsWith("[视频]");
             JSONObject copy = new JSONObject();
             try {
                 copy.put("role", o.optString("role", "user"));
-                if (isImage && imagesLeft > 0) {
-                    String src = content.startsWith("[图片表情]")
+                if ((isImage || isVideo) && imagesLeft > 0) {
+                    String src = isVideo ? videoCoverPath(content.substring(4))
+                            : content.startsWith("[图片表情]")
                             ? content.substring(6) : content.substring(4);
-                    String dataUrl = imageDataUrl(src);
+                    String dataUrl = src == null ? null : imageDataUrl(src);
+                    String note = isVideo
+                            ? "（怡宝发来一段视频，下面是视频的封面帧。你只能看到封面，看不到完整视频内容，回复时不要假装看过全片，可以就封面聊聊、问问她视频里发生了什么）"
+                            : "（怡宝发来一张图片）";
                     if (dataUrl != null) {
                         imagesLeft--;
                         JSONArray parts = new JSONArray();
                         parts.put(new JSONObject().put("type", "text")
-                                .put("text", "（怡宝发来一张图片）"));
+                                .put("text", note));
                         parts.put(new JSONObject().put("type", "image_url")
                                 .put("image_url", new JSONObject().put("url", dataUrl)));
                         copy.put("content", parts);
                     } else {
-                        copy.put("content", "（怡宝发来一张图片）");
+                        copy.put("content", note);
                     }
                 } else if (isImage) {
                     copy.put("content", "（怡宝发来一张图片）");
+                } else if (isVideo) {
+                    copy.put("content", "（怡宝发来一段视频，你看不到视频内容，不要假装看过，可以问问她拍了什么）");
                 } else {
                     copy.put("content", content);
                 }
@@ -7785,6 +8248,31 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 1012 || requestCode == 1013) {
+            restorePendingCapture();
+            java.io.File f = new java.io.File(pendingCapturePath);
+            if (resultCode == RESULT_OK && (!f.exists() || f.length() == 0)
+                    && data != null && data.getData() != null) {
+                // 个别相机不认 EXTRA_OUTPUT、只回一个 uri，把文件拷进私有目录
+                try (java.io.InputStream in =
+                             getContentResolver().openInputStream(data.getData());
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while (in != null && (n = in.read(buf)) > 0) out.write(buf, 0, n);
+                } catch (Exception ignored) {}
+            }
+            if (resultCode == RESULT_OK && f.exists() && f.length() > 0) {
+                prepareCapturePreview();
+            } else {
+                Contact c = contactById(pendingCaptureContactId);
+                if (c == null) c = current;
+                clearPendingCapture(true);
+                toast("没拍成，下次再拍嘛");
+                if (c != null) openChat(c); else showList();
+            }
+            return;
+        }
         if (resultCode != RESULT_OK || data == null) {
             if (composeActive) showCompose();
             else if ("moments".equals(screen)) showMoments();
