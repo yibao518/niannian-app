@@ -861,6 +861,17 @@ public class MainActivity extends Activity {
     private boolean tdConfirmClear = false, tdPlusOpen = false, tdShowMore = false;
     private long tdEditId = -1, tdConfirmDelId = -1;
     private String tdVocabRange = "week", tdVocabMonthKey = null, tdDiaryDate = null, tdDiaryMood = "";
+    // 按月查看（月度汇总）所选月 yyyy-MM，默认本月，只在近 12 个月窗口内；
+    // 与打卡日历的 tdVocabMonthKey 分开，点柱选月不跳日历，日历照样左右滑切月。
+    private String tdVocabSummaryMonthKey = null;
+    private boolean tdVocabSummaryTip = false, tdVocabSummaryTipDuration = false;
+    // 月度汇总当前页的图表与数字控件引用：点柱/横滑原地更新，不重绘整页，
+    // 不跳滚动位置、明细浮层保留。
+    private TdChart tdMonthBarChart, tdMonthDurChart;
+    private java.util.List<String> tdMonthKeys;
+    private java.util.List<int[]> tdMonthData;
+    private TextView tdMonthLearnLabel, tdMonthLearnNum, tdMonthRevLabel, tdMonthRevNum;
+    private TextView tdMonthSumTv, tdMonthDurSelTv;
     private String tdAddTitle = "", tdAddDate = null, tdAddCat = "日常";
     private Typeface tdFont;
     private android.animation.ObjectAnimator tdCdAnim;
@@ -2499,25 +2510,33 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    // 背单词图表（黑白灰）：柱状图点某天弹明细浮层（日期+星期、新词/复习），
-    // 时长曲线点某天看当天分钟数，同空间。点同一天或点绘图区外空白收起；
-    // 位移超过点击阈值不算点击，横滑够大仍切月（按月查看时），纵滑交给
-    // 外层 ScrollView 拦截，不与切月/滚动手势冲突。浮层画在图表内，
-    // 不占布局、位置不动。
+    // 背单词图表（黑白灰，同空间口径）：
+    // 最近一周：按天堆叠柱（下段学习黑、上段复习灰）+ 时长曲线，点某天弹明细。
+    // 按月查看：近 12 个月月度汇总，每月一根堆叠柱、柱顶总数，时长同样按月
+    // 汇总成柱；当前月横轴标「本月」，不显示未来月。点柱选该月并弹明细
+    // （学习/复习/总计），下方当月学习/当月复习数字随所选月原地更新；
+    // 横滑在 12 个月窗口内逐月移动选择（到本月为止，不进未来），
+    // 纵滑交给外层 ScrollView，不与滚动冲突。浮层画在图表内，不占布局。
     private class TdChart extends View {
         final java.util.List<int[]> data; // new, review, minutes
         final java.util.List<String> labels;
-        final java.util.List<String> keys; // yyyy-MM-dd，与 data 一一对应
-        final boolean line;
-        final boolean monthSwipe;
-        int selected = -1;
+        final java.util.List<String> keys; // 按天 yyyy-MM-dd / 按月 yyyy-MM
+        final boolean line;     // 最近一周的时长曲线
+        final boolean monthly;  // 按月查看（月度汇总）
+        final boolean duration; // 学习时长图（按月为单色柱、按周为曲线）
+        int selected = -1;      // 按月时为所选月下标（恒有选中），按天 -1 为未选
+        boolean tipVisible = false;
         float downX, downY;
         TdChart(java.util.List<int[]> data, java.util.List<String> labels,
-                java.util.List<String> keys, boolean line, boolean monthSwipe) {
+                java.util.List<String> keys, boolean line, boolean monthly,
+                boolean duration) {
             super(MainActivity.this);
             this.data = data; this.labels = labels; this.keys = keys;
-            this.line = line; this.monthSwipe = monthSwipe;
-            setContentDescription(line ? "学习时长曲线，点某天看当天分钟数"
+            this.line = line; this.monthly = monthly; this.duration = duration;
+            setContentDescription(monthly
+                    ? (duration ? "近12个月学习时长汇总，点某月看该月分钟数"
+                                : "近12个月单词输入量汇总，点某月看学习复习和总计")
+                    : line ? "学习时长曲线，点某天看当天分钟数"
                     : "单词输入量柱状图，点某天看学习和复习词数");
         }
 
@@ -2534,18 +2553,26 @@ public class MainActivity extends Activity {
                 case MotionEvent.ACTION_UP: {
                     float dx = e.getX() - downX;
                     float dy = e.getY() - downY;
-                    // 横滑切月：与卡片横滑同阈值（图表消费了触摸，
-                    // 卡片的横滑监听收不到，这里自己处理，免得手势失效）
-                    if (monthSwipe && Math.abs(dx) > dp(56)
+                    // 按月横滑：在近 12 个月窗口内逐月移动选择看明细
+                    // （左滑看下一月、右滑看上一月，到本月/窗口首月为止，
+                    // 不进未来月；图表消费了触摸，卡片横滑收不到，这里自理）
+                    if (monthly && Math.abs(dx) > dp(56)
                             && Math.abs(dx) > Math.abs(dy) * 1.5f) {
-                        tdShiftVocabMonth(dx < 0 ? 1 : -1);
+                        tdShiftSummaryMonth(dx < 0 ? 1 : -1, duration);
                         return true;
                     }
                     // 位移超过点击阈值是滑动不是点击，不选也不收起
                     if (Math.hypot(dx, dy) > dp(12)) return true;
                     performClick();
                     int idx = indexAt(e.getX(), e.getY());
+                    if (monthly) {
+                        // 点柱选月弹明细；再点同一柱只收浮层，下方数字保留；
+                        // 点绘图区外空白同样只收浮层。
+                        tdTapSummaryMonth(idx, duration);
+                        return true;
+                    }
                     selected = (idx < 0 || idx == selected) ? -1 : idx;
+                    tipVisible = selected >= 0;
                     setContentDescription(selected < 0
                             ? (line ? "学习时长曲线，点某天看当天分钟数"
                                     : "单词输入量柱状图，点某天看学习和复习词数")
@@ -2577,12 +2604,18 @@ public class MainActivity extends Activity {
         }
 
         private String tooltipText(int i) {
+            int[] d = data.get(i);
+            if (monthly) {
+                String ym = tdVocabMonthLabel(keys.get(i));
+                return duration ? ym + " 学习时长" + d[2] + "分钟"
+                        : ym + " 学习" + d[0] + "词 复习" + d[1]
+                                + "词 总计" + (d[0] + d[1]) + "词";
+            }
             java.util.Calendar c = tdParse(keys.get(i));
             String[] wd = {"日", "一", "二", "三", "四", "五", "六"};
             String date = (c.get(java.util.Calendar.MONTH) + 1) + "月"
                     + c.get(java.util.Calendar.DAY_OF_MONTH) + "日（周"
                     + wd[c.get(java.util.Calendar.DAY_OF_WEEK) - 1] + "）";
-            int[] d = data.get(i);
             return line ? date + "学习时长" + d[2] + "分钟"
                     : date + "学习" + d[0] + "词 复习" + d[1] + "词";
         }
@@ -2592,7 +2625,7 @@ public class MainActivity extends Activity {
             int w = getWidth(), h = getHeight();
             int padL = padL(), padR = padR(), padT = padT(), padB = padB();
             int max = 10;
-            for (int[] d : data) max = Math.max(max, line ? d[2] : d[0] + d[1]);
+            for (int[] d : data) max = Math.max(max, duration ? d[2] : d[0] + d[1]);
             max = (int) Math.ceil(max * 1.18);
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setTextSize(dp(10));
@@ -2627,11 +2660,12 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < n; i++) {
                     float cx = padL + slot * i + slot / 2;
                     int[] d = data.get(i);
-                    float newH = chartH * d[0] / max;
-                    float revH = chartH * d[1] / max;
+                    // 按月时长：单根黑柱（当月总分钟）；单词量：下黑学习+上灰复习堆叠
+                    float newH = chartH * (duration ? d[2] : d[0]) / max;
+                    float revH = duration ? 0 : chartH * d[1] / max;
                     p.setColor(TD_INK);
                     c.drawRoundRect(cx - barW / 2, baseY - newH, cx + barW / 2, baseY, dp(4), dp(4), p);
-                    if (d[1] > 0) {
+                    if (!duration && d[1] > 0) {
                         p.setColor(Color.rgb(184, 184, 184));
                         c.drawRoundRect(cx - barW / 2, baseY - newH - revH, cx + barW / 2,
                                 baseY - newH + dp(4), dp(6), dp(6), p);
@@ -2647,10 +2681,14 @@ public class MainActivity extends Activity {
                                 cx + barW / 2 + dp(2), baseY + dp(1), dp(6), dp(6), p);
                         p.setStyle(Paint.Style.FILL);
                     }
-                    if (n <= 7 && d[0] + d[1] > 0) {
-                        p.setColor(TD_DIM);
-                        String s = String.valueOf(d[0] + d[1]);
+                    // 柱顶总数：按月每柱都标（含无记录月的 0），按周只标有数据的天
+                    int total = duration ? d[2] : d[0] + d[1];
+                    if (monthly || (n <= 7 && total > 0)) {
+                        p.setColor(i == selected ? TD_INK : TD_DIM);
+                        p.setFakeBoldText(monthly && i == selected);
+                        String s = String.valueOf(total);
                         c.drawText(s, cx - p.measureText(s) / 2, baseY - newH - revH - dp(4), p);
+                        p.setFakeBoldText(false);
                     }
                 }
             } else {
@@ -2681,15 +2719,18 @@ public class MainActivity extends Activity {
                     }
                 }
             }
-            p.setColor(TD_DIM);
-            int step = n <= 7 ? 1 : 5;
+            int step = (monthly || n <= 7) ? 1 : 5;
             for (int i = 0; i < n; i += step) {
                 float cx = padL + slot * i + slot / 2;
                 String s = labels.get(i);
+                boolean sel = monthly && i == selected;
+                p.setColor(sel ? TD_INK : TD_DIM);
+                p.setFakeBoldText(sel);
                 c.drawText(s, cx - p.measureText(s) / 2, h - dp(6), p);
+                p.setFakeBoldText(false);
             }
             // 明细浮层：黑底白字小药丸 + 小三角指向选中柱/点，横向钳在图内
-            if (selected >= 0 && selected < n) {
+            if (tipVisible && selected >= 0 && selected < n) {
                 String text = tooltipText(selected);
                 p.setTextSize(dp(12));
                 p.setFakeBoldText(true);
@@ -2752,8 +2793,9 @@ public class MainActivity extends Activity {
         return dates.size();
     }
 
-    // 月份导航：打卡日历与数据分析共用所选年月，默认当前年月，
-    // 左右滑/点箭头切月、跨年自动进位，不能滑到未来月份（同空间）。
+    // 打卡日历月份导航：默认当前年月，左右滑/点箭头切月、跨年自动进位，
+    // 不能滑到未来月份。数据分析「按月查看」是近 12 个月汇总、另有选月状态，
+    // 两边互不影响（同空间口径）。
     private String tdVocabMonthKey(String today) {
         String cur = today.substring(0, 7);
         if (tdVocabMonthKey == null || tdVocabMonthKey.compareTo(cur) > 0)
@@ -2810,6 +2852,123 @@ public class MainActivity extends Activity {
             }
             return false;
         });
+    }
+
+    // ---- 按月查看：近 12 个月月度汇总（同空间口径）----
+    // 窗口 = 本月往前数 11 个月到本月，跨年由 Calendar 进位
+    // （如 2027 年 1 月窗口为 2026-02 … 2026-12、本月），不显示未来月，
+    // 也不做可滚到更早的滚动窗口：横轴恒为这 12 个月，横滑只在窗口内选月。
+    private java.util.List<String> tdSummaryMonthKeys(String today) {
+        java.util.List<String> keys = new ArrayList<>();
+        java.util.Calendar c = tdParse(today.substring(0, 7) + "-01");
+        c.add(java.util.Calendar.MONTH, -11);
+        for (int i = 0; i < 12; i++) {
+            keys.add(tdKey(c).substring(0, 7));
+            c.add(java.util.Calendar.MONTH, 1);
+        }
+        return keys;
+    }
+
+    // 所选月钳在窗口内：没选过、选到了未来或已滑出窗口，一律回本月。
+    private String tdSummarySelectedKey(String today) {
+        java.util.List<String> keys = tdSummaryMonthKeys(today);
+        if (tdVocabSummaryMonthKey == null || !keys.contains(tdVocabSummaryMonthKey))
+            tdVocabSummaryMonthKey = keys.get(keys.size() - 1);
+        return tdVocabSummaryMonthKey;
+    }
+
+    // 横轴标签：本月标「本月」，其余两位数月份（07、08 … 11、12、01）。
+    private String tdSummaryMonthLabel(String monthKey, String today) {
+        if (monthKey.equals(today.substring(0, 7))) return "本月";
+        return monthKey.substring(5, 7);
+    }
+
+    // 点柱选月：点新月选中并弹明细；再点同一柱/点空白只收浮层，
+    // 所选月与下方数字保留。原地更新，不重绘整页。
+    private void tdTapSummaryMonth(int idx, boolean duration) {
+        if (tdMonthKeys == null) return;
+        if (idx < 0) {
+            tdVocabSummaryTip = false;
+            tdRefreshSummarySelection();
+            return;
+        }
+        String key = tdMonthKeys.get(idx);
+        boolean same = key.equals(tdVocabSummaryMonthKey);
+        tdVocabSummaryMonthKey = key;
+        tdVocabSummaryTip = !(same && tdVocabSummaryTip
+                && tdVocabSummaryTipDuration == duration);
+        tdVocabSummaryTipDuration = duration;
+        tdRefreshSummarySelection();
+    }
+
+    // 横滑逐月移动选择并弹明细；窗口两端钳住，不进未来月。
+    private void tdShiftSummaryMonth(int delta, boolean duration) {
+        if (tdMonthKeys == null) return;
+        int idx = tdMonthKeys.indexOf(tdSummarySelectedKey(tdToday()));
+        int next = Math.max(0, Math.min(tdMonthKeys.size() - 1, idx + delta));
+        if (next == idx) return;
+        tdVocabSummaryMonthKey = tdMonthKeys.get(next);
+        tdVocabSummaryTip = true;
+        tdVocabSummaryTipDuration = duration;
+        tdRefreshSummarySelection();
+    }
+
+    // 卡片空白处横滑同样逐月选月（图表本体在 TdChart 里自理）；
+    // 纵滑不拦截，交给 ScrollView。
+    private void tdAttachSummarySwipe(View view, boolean duration) {
+        final float[] down = new float[2];
+        view.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                down[0] = e.getX(); down[1] = e.getY();
+            } else if (e.getAction() == MotionEvent.ACTION_UP) {
+                float dx = e.getX() - down[0];
+                float dy = e.getY() - down[1];
+                if (Math.abs(dx) > dp(56) && Math.abs(dx) > Math.abs(dy) * 1.5f)
+                    tdShiftSummaryMonth(dx < 0 ? 1 : -1, duration);
+            }
+            return false;
+        });
+    }
+
+    // 所选月变化后原地刷新：两张图选中柱/浮层 + 下方当月学习/当月复习等数字。
+    private void tdRefreshSummarySelection() {
+        if (tdMonthKeys == null || tdMonthData == null) return;
+        String today = tdToday();
+        String selKey = tdSummarySelectedKey(today);
+        int idx = tdMonthKeys.indexOf(selKey);
+        int[] d = tdMonthData.get(idx);
+        if (tdMonthBarChart != null) {
+            tdMonthBarChart.selected = idx;
+            tdMonthBarChart.tipVisible = tdVocabSummaryTip && !tdVocabSummaryTipDuration;
+            tdMonthBarChart.setContentDescription(tdVocabSummaryTip
+                    && !tdVocabSummaryTipDuration
+                    ? tdMonthBarChart.tooltipText(idx)
+                    : "近12个月单词输入量汇总，点某月看学习复习和总计");
+            tdMonthBarChart.invalidate();
+        }
+        if (tdMonthDurChart != null) {
+            tdMonthDurChart.selected = idx;
+            tdMonthDurChart.tipVisible = tdVocabSummaryTip && tdVocabSummaryTipDuration;
+            tdMonthDurChart.setContentDescription(tdVocabSummaryTip
+                    && tdVocabSummaryTipDuration
+                    ? tdMonthDurChart.tooltipText(idx)
+                    : "近12个月学习时长汇总，点某月看该月分钟数");
+            tdMonthDurChart.invalidate();
+        }
+        boolean cur = selKey.equals(today.substring(0, 7));
+        String m = String.valueOf(Integer.parseInt(selKey.substring(5, 7)));
+        if (tdMonthLearnLabel != null)
+            tdMonthLearnLabel.setText(cur ? "当月学习" : m + "月学习");
+        if (tdMonthRevLabel != null)
+            tdMonthRevLabel.setText(cur ? "当月复习" : m + "月复习");
+        if (tdMonthLearnNum != null) tdSetBigNum(tdMonthLearnNum, d[0], "词");
+        if (tdMonthRevNum != null) tdSetBigNum(tdMonthRevNum, d[1], "词");
+        if (tdMonthSumTv != null)
+            tdMonthSumTv.setText(tdVocabMonthLabel(selKey) + "合计：学习 " + d[0]
+                    + " 词 · 复习 " + d[1] + " 词 · 总计 " + (d[0] + d[1])
+                    + " 词 · 时长 " + d[2] + " 分钟");
+        if (tdMonthDurSelTv != null)
+            tdMonthDurSelTv.setText((cur ? "本月 " : m + "月 ") + d[2] + " 分钟");
     }
 
     // 每日背单词待办（与空间同口径）：sync_id 确定性 vocab-task-<date>，
@@ -2895,7 +3054,7 @@ public class MainActivity extends Activity {
     }
 
     // 打卡日历：黑白灰版（同空间）。已打卡黑底白字实心圆，今天描边，
-    // 未来日期置灰；与数据分析共用所选年月，左右滑/点箭头切月。
+    // 未来日期置灰；左右滑/点箭头切月（与按月汇总选月互不影响）。
     private LinearLayout tdVocabCalendar(JSONArray arr, String today,
                                          int streak, int totalDays) {
         String monthKey = tdVocabMonthKey(today);
@@ -3138,12 +3297,13 @@ public class MainActivity extends Activity {
             card.addView(err);
         }
         box.addView(card);
-        // 打卡日历（与数据分析共用所选年月，同空间顺序：打卡卡→日历→分析）
+        // 打卡日历（同空间顺序：打卡卡→日历→分析）；日历自己切月，
+        // 与下方按月汇总的选月互不影响。
         box.addView(tdVocabCalendar(arr, today, streak, tdVocabTotalDays(arr)));
         // 数据分析 mt-6 px-1 gap-2
+        boolean monthly = tdVocabRange.equals("month");
         LinearLayout aHead = tdRow();
-        aHead.setPadding(dp(4), dp(24), dp(4),
-                tdVocabRange.equals("month") ? 0 : dp(12));
+        aHead.setPadding(dp(4), dp(24), dp(4), dp(12));
         aHead.addView(tdImg(R.drawable.td_paw_solid, 16, 16));
         aHead.addView(tdSpacer(8, 1));
         aHead.addView(tdLine(tdTv("背单词数据分析", 18, TD_INK, true), 28));
@@ -3152,7 +3312,7 @@ public class MainActivity extends Activity {
         aHead.addView(sp2);
         for (String[] rg : new String[][]{{"week", "最近一周"}, {"month", "按月查看"}}) {
             TextView rc = tdChip(rg[1], tdVocabRange.equals(rg[0]),
-                    v -> { tdVocabRange = rg[0]; showTodo(); });
+                    v -> { tdVocabRange = rg[0]; tdVocabSummaryTip = false; showTodo(); });
             rc.setPadding(dp(12), dp(4), dp(12), dp(4)); // px-3 py-1
             LinearLayout.LayoutParams rcLp = (LinearLayout.LayoutParams) rc.getLayoutParams();
             rcLp.rightMargin = rg[0].equals("week") ? dp(4) : 0; // gap-1
@@ -3160,102 +3320,121 @@ public class MainActivity extends Activity {
             aHead.addView(rc);
         }
         box.addView(aHead);
-        String monthKey = tdVocabMonthKey(today);
-        String monthLabel = tdVocabMonthLabel(monthKey);
-        if (tdVocabRange.equals("month")) {
-            LinearLayout mNav = tdRow();
-            mNav.setGravity(Gravity.CENTER);
-            mNav.setPadding(dp(4), dp(12), dp(4), 0); // mt-3 px-1
-            mNav.addView(tdMonthArrow("‹", true, -1));
-            TextView mTitle = tdLine(tdTv(monthLabel, 18, TD_INK, true), 28);
-            mTitle.setGravity(Gravity.CENTER);
-            mTitle.setLayoutParams(new LinearLayout.LayoutParams(
-                    dp(112), ViewGroup.LayoutParams.WRAP_CONTENT)); // min-w-28
-            mNav.addView(mTitle);
-            mNav.addView(tdMonthArrow("›", tdVocabCanNextMonth(today), 1));
-            TextView hint = tdText("左右滑切换月份", 11, TD_DIM, false, 16);
-            hint.setPadding(dp(8), 0, 0, 0);
-            mNav.addView(hint);
-            tdAttachMonthSwipe(mNav, true);
-            box.addView(mNav);
-        }
+        // 最近一周按天；按月查看为近 12 个月月度汇总（本月往前 11 个月，
+        // 跨年进位、不显示未来月）。只汇总实际打卡记录，无记录月为 0，
+        // 不导入不背单词截图的历史数字（同空间口径）。
         java.util.List<String> keys = new ArrayList<>();
-        if (tdVocabRange.equals("week")) {
-            for (int i = 6; i >= 0; i--) keys.add(tdShift(today, -i));
-        } else {
-            java.util.Calendar c = tdParse(monthKey + "-01");
-            int days = c.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
-            for (int i = 0; i < days; i++) keys.add(tdShift(monthKey + "-01", i));
-        }
         java.util.List<int[]> data = new ArrayList<>();
         java.util.List<String> labels = new ArrayList<>();
         int sumNew = 0, sumRev = 0, sumMin = 0;
-        // 当日数字永远是今天的，不随所选月份变（同空间）
         JSONObject todayObj = tdVocabOn(arr, today);
         int[] todayData = todayObj == null ? new int[]{0, 0, 0}
                 : new int[]{todayObj.optInt("new_count"), todayObj.optInt("review_count"),
                         todayObj.optInt("study_minutes")};
-        for (String key : keys) {
-            JSONObject o = tdVocabOn(arr, key);
-            int[] d = o == null ? new int[]{0,0,0}
-                    : new int[]{o.optInt("new_count"), o.optInt("review_count"), o.optInt("study_minutes")};
-            data.add(d);
-            sumNew += d[0]; sumRev += d[1]; sumMin += d[2];
-            java.util.Calendar c = tdParse(key);
-            labels.add(tdVocabRange.equals("week") && key.equals(today) ? "今日"
-                    : tdVocabRange.equals("week")
-                        ? (c.get(java.util.Calendar.MONTH) + 1) + "-"
-                            + String.format(Locale.US, "%02d", c.get(java.util.Calendar.DAY_OF_MONTH))
-                        : String.valueOf(c.get(java.util.Calendar.DAY_OF_MONTH)));
+        if (!monthly) {
+            for (int i = 6; i >= 0; i--) keys.add(tdShift(today, -i));
+            for (String key : keys) {
+                JSONObject o = tdVocabOn(arr, key);
+                int[] d = o == null ? new int[]{0, 0, 0}
+                        : new int[]{o.optInt("new_count"), o.optInt("review_count"),
+                                o.optInt("study_minutes")};
+                data.add(d);
+                sumNew += d[0]; sumRev += d[1]; sumMin += d[2];
+                java.util.Calendar c = tdParse(key);
+                labels.add(key.equals(today) ? "今日"
+                        : (c.get(java.util.Calendar.MONTH) + 1) + "-"
+                                + String.format(Locale.US, "%02d",
+                                        c.get(java.util.Calendar.DAY_OF_MONTH)));
+            }
+            tdMonthKeys = null; tdMonthData = null;
+            tdMonthBarChart = null; tdMonthDurChart = null;
+        } else {
+            keys = tdSummaryMonthKeys(today);
+            java.util.Map<String, int[]> byMonth = new java.util.HashMap<>();
+            for (String k : keys) byMonth.put(k, new int[]{0, 0, 0});
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String date = tdStr(o, "date").trim();
+                if (!date.matches("\\d{4}-\\d{2}-\\d{2}")) continue;
+                int[] d = byMonth.get(date.substring(0, 7));
+                if (d == null) continue; // 窗口外（含未来月）不进汇总
+                d[0] += o.optInt("new_count");
+                d[1] += o.optInt("review_count");
+                d[2] += o.optInt("study_minutes");
+            }
+            for (String k : keys) {
+                int[] d = byMonth.get(k);
+                data.add(d);
+                labels.add(tdSummaryMonthLabel(k, today));
+                sumNew += d[0]; sumRev += d[1]; sumMin += d[2];
+            }
+            tdMonthKeys = keys; tdMonthData = data;
         }
-        String rangeName = tdVocabRange.equals("week") ? "最近一周" : monthLabel;
+        String selKey = monthly ? tdSummarySelectedKey(today) : null;
+        int selIdx = monthly ? keys.indexOf(selKey) : -1;
+        int[] selData = monthly ? data.get(selIdx) : todayData;
+        String rangeName = monthly ? "近12个月" : "最近一周";
         LinearLayout barCard = tdCard(20, 5);
         LinearLayout.LayoutParams barCardLp = (LinearLayout.LayoutParams) barCard.getLayoutParams();
         barCardLp.bottomMargin = 0;
-        if (tdVocabRange.equals("month")) barCardLp.topMargin = dp(12); // mt-3
-        tdAttachMonthSwipe(barCard, tdVocabRange.equals("month"));
+        if (monthly) tdAttachSummarySwipe(barCard, false);
         LinearLayout bh = tdRow();
         bh.addView(tdLine(tdTv("单词输入量", 16, TD_INK, true), 24));
         View sp3 = new View(this);
         sp3.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
         bh.addView(sp3);
         bh.addView(tdLegendDot(TD_INK, "学习"));
-        bh.addView(tdLegendDot(Color.rgb(184,184,184), "复习"));
+        bh.addView(tdLegendDot(Color.rgb(184, 184, 184), "复习"));
         barCard.addView(bh);
-        TdChart bar = new TdChart(data, labels, keys, false,
-                tdVocabRange.equals("month"));
+        if (monthly) {
+            TextView hint = tdText("近12个月 · 点柱子或左右滑看某月", 11, TD_DIM, false, 16);
+            hint.setPadding(0, dp(2), 0, 0);
+            barCard.addView(hint);
+        }
+        TdChart bar = new TdChart(data, labels, keys, false, monthly, false);
+        if (monthly) {
+            bar.selected = selIdx;
+            bar.tipVisible = tdVocabSummaryTip && !tdVocabSummaryTipDuration;
+            tdMonthBarChart = bar;
+        }
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(208)); // h-52
         barLp.topMargin = dp(8); // mt-2
         bar.setLayoutParams(barLp);
         barCard.addView(bar);
-        boolean monthEmpty = tdVocabRange.equals("month")
-                && sumNew + sumRev + sumMin == 0;
-        if (arr.length() == 0 || monthEmpty) {
-            TextView emptyChart = tdText(monthEmpty && arr.length() > 0
-                    ? monthLabel + "还没有打卡记录，左右滑看看别的月份"
-                    : "还没有打卡数据，今天背完打卡，这里就会长出小柱子", 12, TD_DIM, false, 16);
+        boolean windowEmpty = sumNew + sumRev + sumMin == 0;
+        if (windowEmpty) {
+            TextView emptyChart = tdText(monthly
+                    ? "近12个月还没有打卡记录，今天背完打卡，本月柱子就会长出来"
+                    : "还没有打卡数据，今天背完打卡，这里就会长出小柱子",
+                    12, TD_DIM, false, 16);
             emptyChart.setGravity(Gravity.CENTER);
             emptyChart.setPadding(0, dp(4), 0, 0);
             barCard.addView(emptyChart);
         }
+        // 下方数字：最近一周为当日学习/当日复习；按月为所选月的
+        // 当月学习/当月复习（选别的月时标签换成该月），点柱原地更新。
         LinearLayout todayRow = tdRow();
         todayRow.setPadding(0, dp(12), 0, 0);
         LinearLayout c1 = new LinearLayout(this);
         c1.setOrientation(LinearLayout.VERTICAL);
         c1.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        c1.addView(tdText("当日学习", 12, TD_DIM, false, 16));
-        c1.addView(tdBigNum(todayData[0]));
+        TextView learnLabel = tdText(monthly ? "当月学习" : "当日学习", 12, TD_DIM, false, 16);
+        TextView learnNum = tdBigNum(selData[0]);
+        c1.addView(learnLabel);
+        c1.addView(learnNum);
         todayRow.addView(c1);
         LinearLayout c2 = new LinearLayout(this);
         c2.setOrientation(LinearLayout.VERTICAL);
         c2.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        c2.addView(tdText("当日复习", 12, TD_DIM, false, 16));
-        c2.addView(tdBigNum(todayData[1]));
+        TextView revLabel = tdText(monthly ? "当月复习" : "当日复习", 12, TD_DIM, false, 16);
+        TextView revNum = tdBigNum(selData[1]);
+        c2.addView(revLabel);
+        c2.addView(revNum);
         todayRow.addView(c2);
         barCard.addView(todayRow);
-        TextView sumTv = tdText(rangeName + "合计：学习 " + sumNew + " 词 · 复习 " + sumRev
-                + " 词 · 时长 " + sumMin + " 分钟", 12, TD_DIM, false, 16);
+        TextView sumTv = tdText("", 12, TD_DIM, false, 16);
         sumTv.setPadding(0, dp(8), 0, 0); // mt-2
         barCard.addView(sumTv);
         box.addView(barCard);
@@ -3263,7 +3442,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lineLp = (LinearLayout.LayoutParams) lineCard.getLayoutParams();
         lineLp.topMargin = dp(16); // mt-4
         lineLp.bottomMargin = 0;
-        tdAttachMonthSwipe(lineCard, tdVocabRange.equals("month"));
+        if (monthly) tdAttachSummarySwipe(lineCard, true);
         LinearLayout lh = tdRow();
         lh.addView(tdLine(tdTv("学习时长", 16, TD_INK, true), 24));
         lh.addView(tdSpacer(8, 1));
@@ -3271,12 +3450,23 @@ public class MainActivity extends Activity {
         View sp4 = new View(this);
         sp4.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
         lh.addView(sp4);
-        lh.addView(tdText("当日 ", 12, TD_DIM, false, 16));
-        lh.addView(tdLine(tdTv(String.valueOf(todayData[2]), 16, TD_INK, true), 24));
-        lh.addView(tdText(" 分钟", 12, TD_DIM, false, 16));
+        TextView durSelTv = null;
+        if (monthly) {
+            durSelTv = tdText("", 12, TD_DIM, false, 16);
+            lh.addView(durSelTv);
+        } else {
+            lh.addView(tdText("当日 ", 12, TD_DIM, false, 16));
+            lh.addView(tdLine(tdTv(String.valueOf(todayData[2]), 16, TD_INK, true), 24));
+            lh.addView(tdText(" 分钟", 12, TD_DIM, false, 16));
+        }
         lineCard.addView(lh);
-        TdChart line = new TdChart(data, labels, keys, true,
-                tdVocabRange.equals("month"));
+        // 学习时长：最近一周为按天曲线，按月同样月度汇总成柱（柱顶当月总分钟）
+        TdChart line = new TdChart(data, labels, keys, !monthly, monthly, true);
+        if (monthly) {
+            line.selected = selIdx;
+            line.tipVisible = tdVocabSummaryTip && tdVocabSummaryTipDuration;
+            tdMonthDurChart = line;
+        }
         LinearLayout.LayoutParams lineChartLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(176)); // h-44
         lineChartLp.topMargin = dp(8);
@@ -3285,10 +3475,25 @@ public class MainActivity extends Activity {
         boolean hasMin = false;
         for (int[] d : data) if (d[2] > 0) hasMin = true;
         if (!hasMin) {
-            TextView emptyLine = tdText("打卡时填一下学习时长，这里会画出你的坚持曲线", 12, TD_DIM, false, 16);
+            TextView emptyLine = tdText(monthly
+                    ? "近12个月还没有学习时长记录，打卡时填一下分钟数"
+                    : "打卡时填一下学习时长，这里会画出你的坚持曲线",
+                    12, TD_DIM, false, 16);
             emptyLine.setGravity(Gravity.CENTER);
             emptyLine.setPadding(0, dp(4), 0, 0);
             lineCard.addView(emptyLine);
+        }
+        if (monthly) {
+            tdMonthLearnLabel = learnLabel; tdMonthLearnNum = learnNum;
+            tdMonthRevLabel = revLabel; tdMonthRevNum = revNum;
+            tdMonthSumTv = sumTv; tdMonthDurSelTv = durSelTv;
+            tdRefreshSummarySelection(); // 按所选月填下方数字（默认本月）
+        } else {
+            tdMonthLearnLabel = null; tdMonthLearnNum = null;
+            tdMonthRevLabel = null; tdMonthRevNum = null;
+            tdMonthSumTv = null; tdMonthDurSelTv = null;
+            sumTv.setText(rangeName + "合计：学习 " + sumNew + " 词 · 复习 " + sumRev
+                    + " 词 · 时长 " + sumMin + " 分钟");
         }
         int totNew = 0, totRev = 0, totMin = 0;
         for (int i = 0; i < arr.length(); i++) {
@@ -3328,6 +3533,11 @@ public class MainActivity extends Activity {
     // text-3xl 数字 + ml-1 text-sm dim 单位（词/天）
     private TextView tdBigNumUnit(int n, String unit) {
         TextView t = tdLine(tdTv(String.valueOf(n), 30, TD_INK, true), 36);
+        tdSetBigNum(t, n, unit);
+        return t;
+    }
+
+    private void tdSetBigNum(TextView t, int n, String unit) {
         android.text.SpannableStringBuilder b = new android.text.SpannableStringBuilder();
         b.append(String.valueOf(n));
         int st = b.length();
@@ -3339,7 +3549,6 @@ public class MainActivity extends Activity {
         b.setSpan(new android.text.style.TypefaceSpan("sans-serif"), st, b.length(),
                 android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         t.setText(b);
-        return t;
     }
 
     private EditText tdNumInput(String hint) {
