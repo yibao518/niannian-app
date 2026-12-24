@@ -1,0 +1,298 @@
+package com.yibao.niannian;
+
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * 小猫主动消息（App 内独立小猫，不是 Muse 中继）。
+ * 每天 1-2 次、只在白天到傍晚的随机时段、深夜不发；
+ * 本地话术池保底（离线也能发），填了 API Key 时先试着按人设生成，失败回落本地。
+ * 消息写入对应联系人聊天记录（未读红点随之出现），并弹系统通知，点通知直达该聊天。
+ */
+public class ProactiveReceiver extends BroadcastReceiver {
+
+    static final String ACTION = "com.yibao.niannian.PROACTIVE";
+    private static final int REQ = 7301;
+    // 主动时段（本地时间）：上午 / 下午 / 傍晚，深夜不打扰
+    private static final int[][] WINDOWS = {{9, 11}, {14, 17}, {19, 21}};
+
+    private static final String[][] CATS = {
+            {"niannian", "念念"}, {"bodian", "波点小猫"}, {"xiaoxiao", "笑笑小猫"},
+            {"tuanzi", "白猫团子"}, {"shuangmao", "双猫小分队"}, {"yunyun", "晕晕小猫"},
+    };
+
+    /** 确保下一次主动消息已排好（打开 App / 开机 / 每次发完后调用）。 */
+    public static void ensureScheduled(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
+        if (!prefs.getBoolean("lab_proactive", true)) return;
+        long next = prefs.getLong("proactive_next", 0);
+        if (next > System.currentTimeMillis()) {
+            scheduleAt(ctx, next);
+            return;
+        }
+        scheduleNext(ctx, prefs);
+    }
+
+    public static void cancel(Context ctx) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am != null) am.cancel(pending(ctx));
+        ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE)
+                .edit().remove("proactive_next").apply();
+    }
+
+    private static PendingIntent pending(Context ctx) {
+        Intent i = new Intent(ctx, ProactiveReceiver.class).setAction(ACTION);
+        return PendingIntent.getBroadcast(ctx, REQ, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static void scheduleAt(Context ctx, long when) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        // 不用 exact alarm（免权限），系统可能略有延迟，主动消息不在乎几分钟
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending(ctx));
+    }
+
+    /** 今天已发次数（按本地日期记）。 */
+    private static int sentToday(SharedPreferences prefs) {
+        String today = dayKey(System.currentTimeMillis());
+        return today.equals(prefs.getString("proactive_day", ""))
+                ? prefs.getInt("proactive_count", 0) : 0;
+    }
+
+    private static String dayKey(long t) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(t);
+        return c.get(Calendar.YEAR) + "-" + (c.get(Calendar.MONTH) + 1)
+                + "-" + c.get(Calendar.DAY_OF_MONTH);
+    }
+
+    /** 算下一次时间：今天还剩时段且未满 2 次就今天，否则明天随机时段。 */
+    static long computeNext(long now, int sentToday, Random rnd) {
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(now);
+        int hour = cal.get(Calendar.HOUR_OF_DAY);
+        List<int[]> left = new ArrayList<>();
+        if (sentToday < 2) {
+            for (int[] w : WINDOWS) if (hour < w[1]) left.add(w);
+        }
+        Calendar t = Calendar.getInstance();
+        t.setTimeInMillis(now);
+        t.set(Calendar.SECOND, 0);
+        t.set(Calendar.MILLISECOND, 0);
+        if (!left.isEmpty()) {
+            int[] w = left.get(rnd.nextInt(left.size()));
+            int startMin = Math.max(w[0] * 60, hour * 60 + cal.get(Calendar.MINUTE) + 20);
+            int endMin = w[1] * 60;
+            if (startMin < endMin) {
+                int pick = startMin + rnd.nextInt(endMin - startMin);
+                t.set(Calendar.HOUR_OF_DAY, pick / 60);
+                t.set(Calendar.MINUTE, pick % 60);
+                if (t.getTimeInMillis() > now) return t.getTimeInMillis();
+            }
+        }
+        // 明天：随机一个时段
+        t.add(Calendar.DAY_OF_YEAR, 1);
+        int[] w = WINDOWS[rnd.nextInt(WINDOWS.length)];
+        int pick = w[0] * 60 + rnd.nextInt((w[1] - w[0]) * 60);
+        t.set(Calendar.HOUR_OF_DAY, pick / 60);
+        t.set(Calendar.MINUTE, pick % 60);
+        return t.getTimeInMillis();
+    }
+
+    private static void scheduleNext(Context ctx, SharedPreferences prefs) {
+        long when = computeNext(System.currentTimeMillis(), sentToday(prefs), new Random());
+        prefs.edit().putLong("proactive_next", when).apply();
+        scheduleAt(ctx, when);
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        final Context ctx = context.getApplicationContext();
+        final SharedPreferences prefs =
+                ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
+        if (!prefs.getBoolean("lab_proactive", true)) return;
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        if (hour < 8 || hour >= 22 || sentToday(prefs) >= 2) {
+            scheduleNext(ctx, prefs); // 深夜/已满额：只改期不发
+            return;
+        }
+        final PendingResult pendingResult = goAsync();
+        new Thread(() -> {
+            try {
+                deliver(ctx, prefs);
+            } catch (Exception ignored) {
+            } finally {
+                scheduleNext(ctx, prefs);
+                pendingResult.finish();
+            }
+        }).start();
+    }
+
+    private void deliver(Context ctx, SharedPreferences prefs) throws Exception {
+        Random rnd = new Random();
+        // 念念权重最高，其余小猫和自定义联系人轮着来
+        List<String[]> pool = new ArrayList<>();
+        for (int i = 0; i < 4; i++) pool.add(CATS[0]);
+        for (int i = 1; i < CATS.length; i++) pool.add(CATS[i]);
+        try {
+            JSONArray custom = new JSONArray(prefs.getString("custom_contacts", "[]"));
+            for (int i = 0; i < custom.length(); i++) {
+                JSONObject o = custom.optJSONObject(i);
+                if (o != null && !o.optString("id").isEmpty())
+                    pool.add(new String[]{o.optString("id"), o.optString("name", "小猫")});
+            }
+        } catch (Exception ignored) {}
+        String[] cat = pool.get(rnd.nextInt(pool.size()));
+        String id = cat[0], name = displayName(prefs, id, cat[1]);
+
+        String text = null;
+        try { text = apiText(prefs, id, name); } catch (Exception ignored) {}
+        if (text == null || text.trim().isEmpty()) text = localText(id, rnd);
+        text = text.trim();
+        if (text.length() > 120) text = text.substring(0, 120);
+
+        JSONArray h;
+        try { h = new JSONArray(prefs.getString("history_" + id, "[]")); }
+        catch (Exception e) { h = new JSONArray(); }
+        JSONObject o = new JSONObject();
+        o.put("role", "assistant");
+        o.put("content", text);
+        o.put("time", System.currentTimeMillis());
+        o.put("proactive", true);
+        h.put(o);
+        String today = dayKey(System.currentTimeMillis());
+        prefs.edit()
+                .putString("history_" + id, h.toString())
+                .putString("proactive_day", today)
+                .putInt("proactive_count", sentToday(prefs) + 1)
+                .apply();
+        notify(ctx, id, name, text);
+    }
+
+    private String displayName(SharedPreferences prefs, String id, String fallback) {
+        String remark = prefs.getString("remark_" + id, "").trim();
+        return remark.isEmpty() ? fallback : remark;
+    }
+
+    /** 有 API Key（非 ChatGPT/本地通道）时按人设生成一句；没有就返回 null 走本地池。 */
+    private String apiText(SharedPreferences prefs, String id, String name) throws Exception {
+        String provider = prefs.getString("provider_" + id,
+                prefs.getString("provider", "apikey"));
+        if (!"apikey".equals(provider)) return null;
+        String vendor = prefs.getString("api_vendor_" + id,
+                prefs.getString("api_vendor", "openai"));
+        String key = first(prefs, "api_key_" + id + "_" + vendor, "api_key_" + vendor);
+        if (key.trim().isEmpty()) return null;
+        String base = first(prefs, "base_url_" + id + "_" + vendor, "base_url_" + vendor);
+        if (base.trim().isEmpty()) base = "deepseek".equals(vendor)
+                ? "https://api.deepseek.com/v1"
+                : "gemini".equals(vendor)
+                ? "https://generativelanguage.googleapis.com/v1beta/openai"
+                : "https://api.openai.com/v1";
+        String model = first(prefs, "model_" + id + "_" + vendor, "model_" + vendor);
+        if (model.trim().isEmpty()) model = "deepseek".equals(vendor) ? "deepseek-chat"
+                : "gemini".equals(vendor) ? "gemini-2.5-flash" : "gpt-4o-mini";
+        String extra = first(prefs, "extra_prompt_" + id, "extra_prompt");
+        String memory = first(prefs, "memory_note_" + id, "memory_note");
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String when = hour < 12 ? "上午" : hour < 18 ? "下午" : "傍晚";
+        String persona = "你是" + name + "，一只陪怡宝聊天的小猫。用简体中文，"
+                + "现在是" + when + "，主动给怡宝发一条消息关心她日常，"
+                + "一两句、具体真实、轻松可爱，不要模板情话，不要堆待办，不要说教。"
+                + (extra.isEmpty() ? "" : "\n补充人设：" + extra)
+                + (memory.isEmpty() ? "" : "\n你记得的她：" + memory);
+        JSONArray hist = new JSONArray();
+        hist.put(new JSONObject().put("role", "user").put("content", "（主动发一条）"));
+        String out = ApiClient.chat(base, key, model, persona, hist);
+        return out == null ? null : out.replaceAll("\\|\\|\\|", "\n").trim();
+    }
+
+    private String first(SharedPreferences prefs, String a, String b) {
+        String v = prefs.getString(a, "");
+        return v.isEmpty() ? prefs.getString(b, "") : v;
+    }
+
+    private String localText(String id, Random rnd) {
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String[] morning = {"怡宝，醒啦？昨晚睡得怎么样", "早上好呀，今天也要好好吃饭",
+                "我刚伸了个懒腰，你呢，起床没有"};
+        String[] afternoon = {"怡宝，下午啦，眼睛歇一会儿再看屏幕嘛", "在忙什么呀，记得喝口水",
+                "我晒太阳晒得暖乎乎的，你那边怎么样"};
+        String[] evening = {"怡宝，晚饭吃了吗", "今天过得怎么样呀，跟我说说",
+                "天黑啦，路上小心，回来陪我聊会儿"};
+        String[] generic;
+        switch (id) {
+            case "bodian":
+                generic = new String[]{"怡宝你看，我今天的波点是不是又圆了一点",
+                        "软乎乎地想你一下，就一下哦", "耳朵圆圆，心情也圆圆，你呢"};
+                break;
+            case "xiaoxiao":
+                generic = new String[]{"哈哈哈怡宝，我刚想到一个好好笑的事，等你来我讲给你听",
+                        "今天有没有什么好笑的事，快分享给我", "笑笑小猫出没，负责把你逗笑"};
+                break;
+            case "tuanzi":
+                generic = new String[]{"团子想吃小鱼干了，怡宝你饿不饿",
+                        "慢吞吞地滚过来看看你", "今天吃了什么好吃的呀，我馋了"};
+                break;
+            case "shuangmao":
+                generic = new String[]{"怡宝，今晚开黑吗，我们都等你", "双猫小分队集合，就差你啦",
+                        "最近无畏契约玩得怎么样，带带我们"};
+                break;
+            case "yunyun":
+                generic = new String[]{"怡宝……我刚睡醒，你在干嘛呀", "困困的，但是想先跟你说句话",
+                        "我先趴一会儿，你忙完喊我"};
+                break;
+            default:
+                generic = new String[]{"怡宝，我在这里陪你呀，忙完跟我说说话",
+                        "刚想到你，就来看看你在干嘛", "今天有没有什么小事想跟我念叨的"};
+        }
+        String[] byTime = hour < 12 ? morning : hour < 18 ? afternoon : evening;
+        // 一半按时段关心，一半按小猫性格
+        String[] src = rnd.nextBoolean() ? byTime : generic;
+        return src[rnd.nextInt(src.length)];
+    }
+
+    private void notify(Context ctx, String id, String name, String text) {
+        NotificationManager nm = (NotificationManager)
+                ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(new NotificationChannel(
+                    "niannian_msg", "念念消息", NotificationManager.IMPORTANCE_HIGH));
+        }
+        Intent intent = new Intent(ctx, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.putExtra("open_contact", id);
+        PendingIntent pi = PendingIntent.getActivity(ctx, id.hashCode(), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        String body = text.replace("\n", " ");
+        if (body.length() > 60) body = body.substring(0, 60) + "…";
+        Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(ctx, "niannian_msg")
+                : new Notification.Builder(ctx);
+        b.setSmallIcon(android.R.drawable.sym_action_chat)
+                .setContentTitle(name)
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setContentIntent(pi);
+        nm.notify(id.hashCode(), b.build());
+    }
+}

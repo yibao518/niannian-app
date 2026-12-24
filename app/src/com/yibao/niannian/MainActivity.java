@@ -260,6 +260,25 @@ public class MainActivity extends Activity {
         migrateApiVendors();
         showList();
         maybeWeeklyMemorySummary();
+        ProactiveReceiver.ensureScheduled(this);
+        handleOpenIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOpenIntent(intent);
+    }
+
+    /** 点通知直达对应小猫的聊天。 */
+    private void handleOpenIntent(Intent intent) {
+        if (intent == null) return;
+        String id = intent.getStringExtra("open_contact");
+        if (id == null || id.isEmpty()) return;
+        intent.removeExtra("open_contact");
+        for (Contact c : contacts)
+            if (c.id.equals(id) && !prefs.getBoolean("deleted_" + c.id, false)) { openChat(c); return; }
     }
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -452,6 +471,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume(); appForeground = true; maybeWeeklyMemorySummary();
+        if (prefs != null) ProactiveReceiver.ensureScheduled(this);
+        if ("chat".equals(screen) && current != null && prefs != null) markChatRead(current);
         if ("todo".equals(screen) && prefs != null) {
             SyncClient.syncOnEnter(this, prefs, (ok, msg, changed) -> {
                 if (ok && changed && "todo".equals(screen) && tdEditId < 0
@@ -473,8 +494,9 @@ public class MainActivity extends Activity {
                 nm.createNotificationChannel(ch);
             }
             Intent intent = new Intent(this, MainActivity.class);
-            intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 0, intent,
+            intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            intent.putExtra("open_contact", c.id);
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, c.id.hashCode(), intent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT
                             | android.app.PendingIntent.FLAG_IMMUTABLE);
             String body = text.replaceAll("\\[表情包:[^\\]]+\\]", "[表情]")
@@ -492,20 +514,52 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    private static final String[] WEEKDAYS =
+            {"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"};
+
+    /** 与今天相差几天（本地时区，按日历日算，跨月跨年正确）。 */
+    private int dayDiff(long t) {
+        java.util.Calendar a = java.util.Calendar.getInstance();
+        java.util.Calendar b = java.util.Calendar.getInstance();
+        b.setTimeInMillis(t);
+        a.set(java.util.Calendar.HOUR_OF_DAY, 0); a.set(java.util.Calendar.MINUTE, 0);
+        a.set(java.util.Calendar.SECOND, 0); a.set(java.util.Calendar.MILLISECOND, 0);
+        b.set(java.util.Calendar.HOUR_OF_DAY, 0); b.set(java.util.Calendar.MINUTE, 0);
+        b.set(java.util.Calendar.SECOND, 0); b.set(java.util.Calendar.MILLISECOND, 0);
+        return (int) Math.round((a.getTimeInMillis() - b.getTimeInMillis()) / 86400000.0);
+    }
+
+    /** 聊天列表时间：今天时分 / 昨天 / 一周内星期几 / 同年M月d日 / 往年带年份。 */
     private String formatListTime(long t) {
         if (t <= 0) return "";
-        java.util.Calendar now = java.util.Calendar.getInstance();
+        int d = dayDiff(t);
+        if (d <= 0) return new java.text.SimpleDateFormat("HH:mm", Locale.CHINA)
+                .format(new java.util.Date(t));
+        if (d == 1) return "昨天";
         java.util.Calendar cal = java.util.Calendar.getInstance();
         cal.setTimeInMillis(t);
-        java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", Locale.CHINA);
-        if (now.get(java.util.Calendar.YEAR) == cal.get(java.util.Calendar.YEAR)
-                && now.get(java.util.Calendar.DAY_OF_YEAR) == cal.get(java.util.Calendar.DAY_OF_YEAR))
-            return hm.format(cal.getTime());
-        now.add(java.util.Calendar.DAY_OF_YEAR, -1);
-        if (now.get(java.util.Calendar.YEAR) == cal.get(java.util.Calendar.YEAR)
-                && now.get(java.util.Calendar.DAY_OF_YEAR) == cal.get(java.util.Calendar.DAY_OF_YEAR))
-            return "昨天";
-        return new java.text.SimpleDateFormat("M月d日", Locale.CHINA).format(cal.getTime());
+        if (d < 7) return WEEKDAYS[cal.get(java.util.Calendar.DAY_OF_WEEK) - 1];
+        boolean sameYear = cal.get(java.util.Calendar.YEAR)
+                == java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+        return new java.text.SimpleDateFormat(sameYear ? "M月d日" : "yyyy年M月d日",
+                Locale.CHINA).format(cal.getTime());
+    }
+
+    /** 聊天内时间标签：今天时分 / 昨天时分 / 星期几时分 / 日期时分。 */
+    private String formatMsgTime(long t) {
+        String hm = new java.text.SimpleDateFormat("HH:mm", Locale.CHINA)
+                .format(new java.util.Date(t));
+        int d = dayDiff(t);
+        if (d <= 0) return hm;
+        if (d == 1) return "昨天 " + hm;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(t);
+        if (d < 7) return WEEKDAYS[cal.get(java.util.Calendar.DAY_OF_WEEK) - 1] + " " + hm;
+        boolean sameYear = cal.get(java.util.Calendar.YEAR)
+                == java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+        return new java.text.SimpleDateFormat(
+                (sameYear ? "M月d日" : "yyyy年M月d日") + " HH:mm", Locale.CHINA)
+                .format(cal.getTime());
     }
 
     private String lastMessage(Contact c) {
@@ -529,8 +583,9 @@ public class MainActivity extends Activity {
         int n = 0;
         for (int i = 0; i < h.length(); i++) {
             JSONObject o = h.optJSONObject(i);
+            long mt = o == null ? 0 : o.optLong("time", 0);
             if (o != null && "assistant".equals(o.optString("role"))
-                    && o.optLong("time", 0) > lastRead)
+                    && (mt > lastRead || (mt == 0 && lastRead == 0)))
                 n += Math.max(1, splitReply(o.optString("content", "")).size());
         }
         return n;
@@ -539,8 +594,24 @@ public class MainActivity extends Activity {
     private String lastTimeOf(Contact c) {
         JSONArray h = history(c.id);
         if (h.length() == 0) return c.time;
-        JSONObject o = h.optJSONObject(h.length() - 1);
-        return o == null ? c.time : formatListTime(o.optLong("time", 0));
+        for (int i = h.length() - 1; i >= 0; i--) {
+            JSONObject o = h.optJSONObject(i);
+            long t = o == null ? 0 : o.optLong("time", 0);
+            if (t > 0) return formatListTime(t);
+        }
+        return c.time;
+    }
+
+    /** 看过即已读：把已读水位抬到最新一条小猫消息，红点清零。 */
+    private void markChatRead(Contact c) {
+        long latest = System.currentTimeMillis();
+        JSONArray h = history(c.id);
+        for (int i = 0; i < h.length(); i++) {
+            JSONObject o = h.optJSONObject(i);
+            if (o != null) latest = Math.max(latest, o.optLong("time", 0));
+        }
+        prefs.edit().putBoolean("read_" + c.id, true)
+                .putLong("last_read_" + c.id, latest).apply();
     }
 
     private void showList() { showTab("wechat"); }
@@ -4277,7 +4348,8 @@ public class MainActivity extends Activity {
             TextView badge = tv(String.valueOf(unread), 11, Color.WHITE, true);
             badge.setGravity(Gravity.CENTER);
             badge.setBackground(round(Color.rgb(250, 81, 81), 10));
-            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(19), dp(19));
+            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
+                    unread > 9 ? dp(26) : dp(19), dp(19));
             bp.gravity = Gravity.TOP | Gravity.END;
             bp.topMargin = 0; bp.rightMargin = 0;
             badge.setLayoutParams(bp);
@@ -4337,7 +4409,8 @@ public class MainActivity extends Activity {
                     TextView badge = tv(String.valueOf(total), 10, Color.WHITE, true);
                     badge.setGravity(Gravity.CENTER);
                     badge.setBackground(round(Color.rgb(250, 81, 81), 9));
-                    FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(18), dp(18));
+                    FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
+                            total > 9 ? dp(25) : dp(18), dp(18));
                     bp.gravity = Gravity.TOP | Gravity.END;
                     badge.setLayoutParams(bp);
                     iconWrap.addView(badge);
@@ -4805,7 +4878,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
         addBubble(true, content, false);
-        addReadLabel(false);
+        addReadLabel(false, true);
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
@@ -4875,7 +4948,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
         addBubble(true, "[图片表情]" + uri, false);
-        addReadLabel(false);
+        addReadLabel(false, true);
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
@@ -4896,7 +4969,11 @@ public class MainActivity extends Activity {
                     h2.put(o);
                 } catch (Exception ignored) {}
                 saveHistory(c.id, h2);
-                if ("chat".equals(screen) && current == c) addBubble(false, finalReply, false);
+                if ("chat".equals(screen) && current == c) {
+                    markChatRead(c);
+                    addBubble(false, finalReply, false);
+                    addReadLabel(true, false);
+                } else notifyMessage(c, finalReply);
             });
         }).start();
     }
@@ -5171,8 +5248,8 @@ public class MainActivity extends Activity {
         current = c;
         screen = "chat";
         startRelayPolling(c);
-        prefs.edit().putBoolean("read_" + c.id, true)
-                .putLong("last_read_" + c.id, System.currentTimeMillis()).apply();
+        final long prevRead = prefs.getLong("last_read_" + c.id, 0);
+        markChatRead(c);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -5201,13 +5278,15 @@ public class MainActivity extends Activity {
         JSONArray h = history(c.id);
         if (h.length() == 0) {
             addBubble(false, c.last, false);
+            addReadLabel(true, false);
         } else {
             long prevTime = 0;
             for (int i = 0; i < h.length(); i++) {
                 JSONObject o = h.optJSONObject(i);
                 if (o != null) {
                     long t = o.optLong("time", 0);
-                    if (t > 0 && (prevTime == 0 || t - prevTime > 5 * 60 * 1000))
+                    if (t > 0 && (prevTime == 0 || t - prevTime > 5 * 60 * 1000
+                            || dayDiff(t) != dayDiff(prevTime)))
                         addTimeLabel(t);
                     if (t > 0) prevTime = t;
                     if ("user".equals(o.optString("role"))) {
@@ -5217,11 +5296,14 @@ public class MainActivity extends Activity {
                             JSONObject n = h.optJSONObject(j);
                             if (n != null && "assistant".equals(n.optString("role"))) { read = true; break; }
                         }
-                        addReadLabel(read);
-                    } else
+                        addReadLabel(read, true);
+                    } else {
                         for (String part : splitReply(o.optString("content")
                                 .replaceAll("\\[画图:[\\s\\S]*?\\]", "")))
                             addBubble(false, part, false);
+                        // 对面的消息也标已读/未读：上次打开前没看过的是未读，看过变已读
+                        addReadLabel(t == 0 || t <= prevRead, false);
+                    }
                 }
             }
         }
@@ -5321,9 +5403,7 @@ public class MainActivity extends Activity {
     private TextView lastReadLabel;
     private void addTimeLabel(long t) {
         if (t <= 0) return;
-        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat(
-                isToday(t) ? "HH:mm" : "M月d日 HH:mm", java.util.Locale.CHINA);
-        TextView label = tv(f.format(new java.util.Date(t)), 12, GREY, false);
+        TextView label = tv(formatMsgTime(t), 12, GREY, false);
         label.setGravity(Gravity.CENTER);
         label.setPadding(0, dp(2), 0, dp(10));
         msgBox.addView(label);
@@ -5335,12 +5415,13 @@ public class MainActivity extends Activity {
         return a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR)
                 && a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR);
     }
-    private void addReadLabel(boolean read) {
+    private void addReadLabel(boolean read, boolean mine) {
         TextView label = tv(read ? "已读" : "未读", 11, GREY, false);
-        label.setGravity(Gravity.END);
-        label.setPadding(0, 0, dp(52), dp(8));
+        label.setGravity(mine ? Gravity.END : Gravity.START);
+        if (mine) label.setPadding(0, 0, dp(52), dp(8));
+        else label.setPadding(dp(52), 0, 0, dp(8));
         msgBox.addView(label);
-        if (!read) lastReadLabel = label;
+        if (!read && mine) lastReadLabel = label;
     }
     private void markLastRead() {
         if (lastReadLabel != null) { lastReadLabel.setText("已读"); lastReadLabel = null; }
@@ -5484,8 +5565,11 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (typing.getParent() != null)
                         msgBox.removeView((View) typing.getParent());
-                    if ("chat".equals(screen) && current == c)
+                    if ("chat".equals(screen) && current == c) {
+                        markChatRead(c);
                         addBubble(false, "[图片]" + path, false);
+                        addReadLabel(true, false);
+                    } else notifyMessage(c, "[图片]");
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
@@ -5824,7 +5908,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
         addBubble(true, text, false);
-        addReadLabel(false);
+        addReadLabel(false, true);
         if (relayEnabled(c)) { sendViaRelay(c, text); return; }
         TextView typing = addBubble(false, "正在输入…", true);
 
@@ -5856,12 +5940,17 @@ public class MainActivity extends Activity {
 
     private void renderReply(Contact c, String reply) {
         markLastRead();
-        notifyMessage(c, reply);
+        if (!"chat".equals(screen) || current != c || msgBox == null) {
+            notifyMessage(c, reply); // 不在聊天页：只弹窗+红点，不往别的页面塞气泡
+            return;
+        }
+        markChatRead(c); // 正看着聊天，新消息即已读，回去不留红点
         java.util.regex.Matcher dm = java.util.regex.Pattern
                 .compile("\\[画图:([\\s\\S]*?)\\]").matcher(reply);
         String drawPrompt = dm.find() ? dm.group(1).trim() : null;
         for (String part : splitReply(reply.replaceAll("\\[画图:[\\s\\S]*?\\]", "")))
             addBubble(false, part, false);
+        addReadLabel(true, false);
         if (drawPrompt != null && !drawPrompt.isEmpty())
             generateAndSendImage(c, drawPrompt);
     }
@@ -6603,8 +6692,13 @@ public class MainActivity extends Activity {
         row.addView(t);
         Switch sw = new Switch(this);
         sw.setChecked(prefs.getBoolean(prefKey, false));
-        sw.setOnCheckedChangeListener((v, checked) ->
-                prefs.edit().putBoolean(prefKey, checked).apply());
+        sw.setOnCheckedChangeListener((v, checked) -> {
+            prefs.edit().putBoolean(prefKey, checked).apply();
+            if ("lab_proactive".equals(prefKey)) {
+                if (checked) ProactiveReceiver.ensureScheduled(this);
+                else ProactiveReceiver.cancel(this);
+            }
+        });
         row.addView(sw);
         card.addView(row);
     }
@@ -6632,7 +6726,9 @@ public class MainActivity extends Activity {
         addToggle(dsh, "塔罗机制（回复前真抽牌定语气，不提牌名）", "lab_dsh_tarot");
         if (!prefs.contains("lab_auto_memory")) prefs.edit().putBoolean("lab_auto_memory", true).apply();
         addToggle(dsh, "边聊边记（自动提炼新事实进长期记忆）", "lab_auto_memory");
-        addToggle(dsh, "主动消息", "lab_dsh_proactive");
+        if (!prefs.contains("lab_proactive"))
+            prefs.edit().putBoolean("lab_proactive", true).apply();
+        addToggle(dsh, "小猫主动消息（每天1-2次白天发，弹窗提醒）", "lab_proactive");
         Button dshBtn = bigButton("开始迁移（预留）", Color.WHITE, TEXT);
         dshBtn.setOnClickListener(v -> toast("迁移口子留好啦，等你把 DSH 的资料发我再接"));
         dsh.addView(dshBtn);
