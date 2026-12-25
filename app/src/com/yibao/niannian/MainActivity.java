@@ -8858,7 +8858,9 @@ public class MainActivity extends Activity {
         boolean liked = mine != null && mine.optBoolean("liked", false);
         JSONArray comments = mine == null ? null : mine.optJSONArray("comments");
         java.util.List<String> catLikeNames = catLikesFor(id, authorId, postTs);
-        if (liked || !catLikeNames.isEmpty() || (comments != null && comments.length() > 0)) {
+        java.util.List<String[]> catComments = catCommentsFor(id, authorId, postTs, text);
+        if (liked || !catLikeNames.isEmpty() || !catComments.isEmpty()
+                || (comments != null && comments.length() > 0)) {
             LinearLayout likeBox = new LinearLayout(this);
             likeBox.setOrientation(LinearLayout.VERTICAL);
             likeBox.setBackground(round(Color.rgb(247, 247, 247), 6));
@@ -8875,6 +8877,11 @@ public class MainActivity extends Activity {
             if (comments != null) {
                 for (int i = 0; i < comments.length(); i++)
                     likeBox.addView(tv("怡宝：" + comments.optString(i), 14, TEXT, false));
+            }
+            for (String[] cc : catComments) {
+                String label = cc[2].isEmpty() ? cc[0] + "：" + cc[1]
+                        : cc[0] + " 回复怡宝：" + cc[1];
+                likeBox.addView(tv(label, 14, TEXT, false));
             }
             body.addView(likeBox);
         }
@@ -8894,7 +8901,7 @@ public class MainActivity extends Activity {
             menu.getMenu().add(liked ? "取消赞" : "赞");
             menu.getMenu().add("评论");
             menu.setOnMenuItemClickListener(item -> {
-                if ("评论".contentEquals(item.getTitle())) commentDialog(id);
+                if ("评论".contentEquals(item.getTitle())) commentDialog(id, authorId, text);
                 else {
                     JSONObject st = momentsState();
                     JSONObject m = st.optJSONObject(id);
@@ -8961,7 +8968,162 @@ public class MainActivity extends Activity {
         return names;
     }
 
-    private void commentDialog(String postId) {
+    // 小猫评论生成队列：串行跑，避免一屏帖子同时打模型
+    private final java.util.ArrayDeque<Runnable> catCommentQueue = new java.util.ArrayDeque<>();
+    private boolean catCommentWorkerRunning = false;
+    private final java.util.Set<String> catCommentInFlight = new java.util.HashSet<>();
+
+    private void enqueueCatComment(String key, Runnable job) {
+        synchronized (catCommentQueue) {
+            if (!catCommentInFlight.add(key)) return;
+            catCommentQueue.add(() -> {
+                try { job.run(); } finally {
+                    synchronized (catCommentQueue) { catCommentInFlight.remove(key); }
+                }
+            });
+            if (catCommentWorkerRunning) return;
+            catCommentWorkerRunning = true;
+        }
+        new Thread(() -> {
+            while (true) {
+                Runnable r;
+                synchronized (catCommentQueue) {
+                    r = catCommentQueue.poll();
+                    if (r == null) { catCommentWorkerRunning = false; return; }
+                }
+                try { r.run(); } catch (Exception ignored) {}
+            }
+        }).start();
+    }
+
+    private String themeForPost(String postId) {
+        JSONArray dyn = catMomentPosts();
+        for (int i = 0; i < dyn.length(); i++) {
+            JSONObject o = dyn.optJSONObject(i);
+            if (o != null && postId.equals(o.optString("id"))) return o.optString("theme", "");
+        }
+        return "";
+    }
+
+    /**
+     * 小猫随机互相评论：每帖确定性抽 0-2 只其他小猫，错开 3-90 分钟到期；
+     * 到期后串行生成（模型优先、本地池兜底）写入 moments_state.catComments 持久化，
+     * 同一猫对同一帖只评一次。怡宝帖子同样适用；作者回复怡宝评论的待办也在这里到期生成。
+     * 返回已生成的评论 [显示名, 正文, replyTo]。
+     */
+    private java.util.List<String[]> catCommentsFor(String postId, String authorId, long postTs, String postText) {
+        long now = System.currentTimeMillis();
+        JSONObject st = momentsState();
+        JSONObject m = st.optJSONObject(postId);
+        JSONArray saved = m == null ? null : m.optJSONArray("catComments");
+        java.util.List<String[]> out = new ArrayList<>();
+        java.util.Set<String> doneIds = new java.util.HashSet<>();
+        if (saved != null) for (int i = 0; i < saved.length(); i++) {
+            JSONObject o = saved.optJSONObject(i);
+            if (o == null) continue;
+            String cid = o.optString("cid");
+            if (o.optString("replyTo", "").isEmpty()) doneIds.add(cid);
+            Contact c = contactById(cid);
+            out.add(new String[]{c == null ? cid : displayName(c),
+                    o.optString("text"), o.optString("replyTo", "")});
+        }
+        // 随机互评到期生成
+        java.util.List<Contact> candidates = new ArrayList<>();
+        for (Contact c : visibleContacts()) if (!c.id.equals(authorId)) candidates.add(c);
+        candidates.sort((a, b) -> Integer.compare(
+                (postId + "|comment|" + a.id).hashCode(), (postId + "|comment|" + b.id).hashCode()));
+        int count = CatMoments.commentCount(postId, candidates.size());
+        for (int i = 0; i < count; i++) {
+            Contact c = candidates.get(i);
+            if (doneIds.contains(c.id)) continue;
+            long delay = (i + 1) * (3 + ((postId + "|c|" + c.id).hashCode() & Integer.MAX_VALUE) % 28) * 60_000L;
+            if (postTs > 0 && now < postTs + delay) continue;
+            enqueueCatComment(postId + "|" + c.id, () ->
+                    generateCatComment(postId, authorId, postText, c, null));
+        }
+        // 作者回复怡宝评论的待办到期生成
+        JSONArray pending = m == null ? null : m.optJSONArray("pendingAuthorReplies");
+        if (pending != null) for (int i = 0; i < pending.length(); i++) {
+            JSONObject o = pending.optJSONObject(i);
+            if (o == null || now < o.optLong("due", Long.MAX_VALUE)) continue;
+            Contact author = contactById(authorId);
+            if (author == null) continue;
+            String herComment = o.optString("comment", "");
+            enqueueCatComment(postId + "|reply|" + o.optLong("due", 0), () ->
+                    generateCatComment(postId, authorId, postText, author, herComment));
+        }
+        return out;
+    }
+
+    /** 生成一条小猫评论并持久化；replyTo 非空表示作者回复怡宝的评论。 */
+    private void generateCatComment(String postId, String authorId, String postText,
+                                    Contact commenter, String replyTo) {
+        String theme = themeForPost(postId);
+        String text = null;
+        if (hasApi(commenter)) {
+            try {
+                String persona = commenter.persona;
+                String extra = apiPref(commenter, "extra_prompt", "").trim();
+                if (!extra.isEmpty()) persona += "\n" + extra;
+                Contact author = contactById(authorId);
+                String authorName = author == null ? "怡宝" : displayName(author);
+                JSONArray h = new JSONArray();
+                JSONObject msg = new JSONObject();
+                msg.put("role", "user");
+                msg.put("content", CatMoments.commentPrompt(authorName, theme, postText, replyTo));
+                h.put(msg);
+                String out = TimeSense.stripMeta(chatAny(commenter, persona, h)).trim()
+                        .replaceAll("^[\\\"“「]|\\\"”」]$", "").trim();
+                if (!out.isEmpty() && out.length() <= 120) text = out;
+            } catch (Exception ignored) {}
+        }
+        if (text == null) {
+            Random rnd = new Random((postId + commenter.id + (replyTo == null ? "" : replyTo)).hashCode());
+            text = replyTo != null ? CatMoments.localAuthorReply(commenter.id, rnd)
+                    : CatMoments.localComment(commenter.id, theme, postText, rnd);
+        }
+        synchronized (catCommentQueue) {
+            JSONObject st = momentsState();
+            JSONObject m = st.optJSONObject(postId);
+            if (m == null) m = new JSONObject();
+            JSONArray arr = m.optJSONArray("catComments");
+            if (arr == null) arr = new JSONArray();
+            // 去重：同一猫普通评论只一条；作者回复按待办消费
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && commenter.id.equals(o.optString("cid"))
+                        && (replyTo == null) == o.optString("replyTo", "").isEmpty()
+                        && replyTo == null) return;
+            }
+            try {
+                JSONObject o = new JSONObject();
+                o.put("cid", commenter.id); o.put("text", text);
+                o.put("replyTo", replyTo == null ? "" : "怡宝");
+                o.put("ts", System.currentTimeMillis());
+                arr.put(o);
+                m.put("catComments", arr);
+                if (replyTo != null) {
+                    JSONArray pending = m.optJSONArray("pendingAuthorReplies");
+                    JSONArray kept = new JSONArray();
+                    boolean consumed = false;
+                    if (pending != null) for (int i = 0; i < pending.length(); i++) {
+                        JSONObject po = pending.optJSONObject(i);
+                        if (!consumed && po != null && replyTo.equals(po.optString("comment"))
+                                && System.currentTimeMillis() >= po.optLong("due", Long.MAX_VALUE)) {
+                            consumed = true; continue;
+                        }
+                        if (po != null) kept.put(po);
+                    }
+                    m.put("pendingAuthorReplies", kept);
+                }
+                st.put(postId, m);
+            } catch (Exception ignored) {}
+            saveMomentsState(st);
+        }
+        runOnUiThread(() -> { if ("moments".equals(screen)) showMomentsPreservingScroll(); });
+    }
+
+    private void commentDialog(String postId, String authorId, String postText) {
         EditText edit = new EditText(this);
         edit.setHint("评论");
         new AlertDialog.Builder(this)
@@ -8977,8 +9139,21 @@ public class MainActivity extends Activity {
                     JSONArray comments = m.optJSONArray("comments");
                     if (comments == null) comments = new JSONArray();
                     comments.put(text);
-                    try { m.put("comments", comments); st.put(postId, m); }
-                    catch (Exception ignored) {}
+                    try {
+                        m.put("comments", comments);
+                        // 作者小猫随机回复怡宝一句（约65%），1-6分钟后出现
+                        if (!"yibao".equals(authorId) && new Random().nextInt(100) < 65) {
+                            JSONArray pending = m.optJSONArray("pendingAuthorReplies");
+                            if (pending == null) pending = new JSONArray();
+                            JSONObject po = new JSONObject();
+                            po.put("comment", text);
+                            po.put("due", System.currentTimeMillis()
+                                    + (1 + new Random().nextInt(6)) * 60_000L);
+                            pending.put(po);
+                            m.put("pendingAuthorReplies", pending);
+                        }
+                        st.put(postId, m);
+                    } catch (Exception ignored) {}
                     saveMomentsState(st);
                     showMomentsPreservingScroll();
                 })

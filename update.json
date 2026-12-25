@@ -1,1 +1,1 @@
-{"versionCode": 75, "versionName": "7.14", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.14：朋友圈点赞、评论后不再闪回顶部，保持原来的滚动位置；小猫会随机互相点赞，每条帖子随机几只、错开时间出现，怡宝自己的帖子小猫也会点赞。"}
+{"versionCode": 76, "versionName": "7.15", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.15：小猫会随机互相评论朋友圈，每条帖子随机0到2只、错开时间陆续出现，评论贴合帖子内容；怡宝自己的帖子小猫也会评论，她评论小猫帖子后作者还可能回复一句。"}
