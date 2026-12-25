@@ -348,7 +348,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
                         ? "（现在主动发一条" + greetingFestival + "问候）"
                         : "（现在主动发一条贴合当前时段的消息）"));
         String out = ApiClient.chat(base, key, model, persona, hist);
-        return out == null ? null : out.replaceAll("\\|\\|\\|", "\n").trim();
+        return out == null ? null : TimeSense.stripMeta(out.replaceAll("\\|\\|\\|", "\n"));
     }
 
     private String first(SharedPreferences prefs, String a, String b) {

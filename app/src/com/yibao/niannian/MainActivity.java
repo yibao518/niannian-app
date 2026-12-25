@@ -6598,6 +6598,7 @@ public class MainActivity extends Activity {
     }
 
     private void renderReply(Contact c, String reply) {
+        reply = TimeSense.stripMeta(reply);
         markLastRead();
         if (!"chat".equals(screen) || current != c || msgBox == null) {
             notifyMessage(c, reply); // 不在聊天页：只弹窗+红点，不往别的页面塞气泡
@@ -6618,6 +6619,7 @@ public class MainActivity extends Activity {
     private java.util.List<String> splitReply(String reply) {
         java.util.List<String> out = new java.util.ArrayList<>();
         if (reply == null) return out;
+        reply = TimeSense.stripMeta(reply);
         for (String part : reply.split("\\|\\|\\||\\n+")) {
             String t = part.trim();
             if (!t.isEmpty()) out.add(t);
@@ -7836,7 +7838,7 @@ public class MainActivity extends Activity {
                 previousMessageTime(history));
         String reply = chatAny(c, persona, visionHistory(history));
         maybeAutoMemory(c, history);
-        return reply;
+        return TimeSense.stripMeta(reply);
     }
 
 

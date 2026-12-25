@@ -75,6 +75,27 @@ final class TimeSense {
                 + "，相对现在是" + relativeDayLabel(time, now) + "】";
     }
 
+    /**
+     * 清洗模型漏进回复的时间元数据。只删带明确标记词的括号段，
+     * 普通括号正文（如【重要】、（笑））不受影响。
+     */
+    static String stripMeta(String text) {
+        if (text == null) return null;
+        String keys = "(?:发送时间|时间标记|时间感知|相对现在是)";
+        String out = text;
+        // 【…发送时间…】 / [发送时间…] / （发送时间…） / (发送时间…)
+        out = out.replaceAll("【[^】]*" + keys + "[^】]*】", "");
+        out = out.replaceAll("\\[[^\\]]*" + keys + "[^\\]]*\\]", "");
+        out = out.replaceAll("（[^）]*" + keys + "[^）]*）", "");
+        out = out.replaceAll("\\([^)]*" + keys + "[^)]*\\)", "");
+        // 无括号变体：发送时间：2026年…，相对现在是今天（到句末或换行）
+        out = out.replaceAll("发送时间[:：][^\\n。]*相对现在是[^\\n。，,]*[。，,]?", "");
+        // 清理删后残留的行首空白与多余空行
+        out = out.replaceAll("(?m)^[ \\t]+", "");
+        out = out.replaceAll("\\n{3,}", "\\n\\n");
+        return out.trim();
+    }
+
     static String gapDescription(long previous, long now) {
         if (previous <= 0) return "这是你们第一次聊天，或上一条消息没有时间记录";
         long diff = Math.max(0, now - previous);
@@ -176,7 +197,7 @@ final class TimeSense {
         sb.append("\n现在是怡宝手机本地时间：").append(formatDateTime(now))
                 .append("。手机时间就是怡宝自己的时钟，不要再换算北京时间，也不要把学校时间混进来。");
         sb.append("\n").append(gapDescription(previousTime, now)).append("。");
-        sb.append("\n历史消息前的【发送时间：…】是系统给你的时间标记，不是怡宝或你说过的话，回复时不要复述标记。");
+        sb.append("\n历史消息前的【发送时间：…】是系统给你的时间标记，不是怡宝或你说过的话。它只供你理解时间，绝不复述、绝不写进回复、绝不出现在你输出的任何位置，包括开头。你的回复里不许出现“发送时间”“相对现在是”这类标记文字。");
         sb.append("\n大约八成回复要自然带出正确的时间感：时段问候、吃饭上课休息的关心、昨天/今天的时态、隔了很久的续聊感，选最贴合当下的一处就够。不要机械地每句报时、报日期或报课表；连续几分钟内一直聊时不要反复问早饭晚饭；她在认真问具体问题、难过或赶急事时先回应事情本身，时间只作背景。");
         sb.append("\n跨天或隔了很久再聊时，第一句要先意识到时间已经变了：昨天说好困、累、饿、在上课、要交作业，都是昨天的状态，不能当成现在还这样。可以自然问后续，比如“昨天困成那样，昨晚睡好了吗”“昨天那件事后来怎么样啦”，再聊今天。");
         sb.append("\n").append(scheduleHint(cal));
