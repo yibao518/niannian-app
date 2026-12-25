@@ -212,6 +212,12 @@ public class MainActivity extends Activity {
     private View emojiPanelView;
     private View emojiButtonView;
     private boolean lightboxFromMoments = false;
+    private boolean lightboxFromHistory = false;
+    private boolean videoFromHistory = false;
+    private String historySearchCat = "全部";
+    private String historySearchKw = "";
+    private long locateMsgTime = 0;
+    private String locateMsgContent = "";
     private String pendingCaptureKind = "";   // photo / video，拍摄返回后预览用
     private String pendingCapturePath = "";
     private String pendingCaptureContactId = "";
@@ -466,9 +472,10 @@ public class MainActivity extends Activity {
         else if ("todo".equals(screen) && "diary-detail".equals(tdView)) { tdView = "my-diary"; showTodo(); }
         else if ("todo".equals(screen)) { tdMusicStop(); showList(); }
         else if ("groupcreate".equals(screen) || "addfriend".equals(screen)) showList();
-        else if ("lightbox".equals(screen)) { if (momentsFilter != null || lightboxFromMoments) showMomentsOf(momentsFilter); else openChat(current); }
+        else if ("historysearch".equals(screen)) showChatInfo();
+        else if ("lightbox".equals(screen)) { if (lightboxFromHistory) { lightboxFromHistory = false; showHistorySearch(current); } else if (momentsFilter != null || lightboxFromMoments) showMomentsOf(momentsFilter); else openChat(current); }
         else if ("capturepreview".equals(screen)) cancelCapture();
-        else if ("videoplayer".equals(screen)) openChat(current);
+        else if ("videoplayer".equals(screen)) { if (videoFromHistory) { videoFromHistory = false; showHistorySearch(current); } else openChat(current); }
         else showList();
     }
 
@@ -5876,6 +5883,7 @@ public class MainActivity extends Activity {
         root.addView(msgScroll);
 
         JSONArray h = history(c.id);
+        int locateChild = -1;
         if (h.length() == 0) {
             addBubble(false, c.last, false);
             addReadLabel(true, false);
@@ -5889,6 +5897,9 @@ public class MainActivity extends Activity {
                             || dayDiff(t) != dayDiff(prevTime)))
                         addTimeLabel(t);
                     if (t > 0) prevTime = t;
+                    if (locateChild < 0 && locateMsgTime > 0 && t == locateMsgTime
+                            && o.optString("content").equals(locateMsgContent))
+                        locateChild = msgBox.getChildCount();
                     if ("user".equals(o.optString("role"))) {
                         addBubble(true, o.optString("content"), false);
                         boolean read = false;
@@ -5994,7 +6005,26 @@ public class MainActivity extends Activity {
         }
 
         setRoot(root);
-        scrollBottom();
+        if (locateMsgTime > 0 && locateChild >= 0 && locateChild < msgBox.getChildCount()) {
+            final View target = msgBox.getChildAt(locateChild);
+            locateMsgTime = 0; locateMsgContent = "";
+            msgScroll.post(() -> {
+                msgScroll.scrollTo(0, Math.max(0, target.getTop() - dp(80)));
+                int[] flashes = {0};
+                Runnable flash = new Runnable() {
+                    public void run() {
+                        target.setBackgroundColor(flashes[0] % 2 == 0
+                                ? Color.rgb(255, 243, 180) : Color.TRANSPARENT);
+                        if (++flashes[0] < 6) target.postDelayed(this, 260);
+                        else target.setBackgroundColor(Color.TRANSPARENT);
+                    }
+                };
+                flash.run();
+            });
+        } else {
+            locateMsgTime = 0; locateMsgContent = "";
+            scrollBottom();
+        }
     }
 
     private void scrollBottom() {
@@ -7338,8 +7368,14 @@ public class MainActivity extends Activity {
                     }).show();
         });
         box.addView(pickVendorModel);
-        addCollapsibleField(box, "补充人设（可选）", extra);
-        addCollapsibleField(box, "长期记忆（可选，每只小猫独立）", memory);
+        if (target == null) {
+            addCollapsibleField(box, "补充人设（可选）", extra);
+            addCollapsibleField(box, "长期记忆（可选，每只小猫独立）", memory);
+        } else {
+            TextView moved = tv("补充人设和长期记忆搬到「聊天信息 → 查找聊天记录」里啦，在那边改。", 13, GREY, false);
+            moved.setPadding(0, dp(14), 0, dp(2));
+            box.addView(moved);
+        }
 
         TextView status = tv("", 14, GREY, false);
         status.setPadding(0, dp(14), 0, 0);
@@ -8999,7 +9035,7 @@ public class MainActivity extends Activity {
         head.addView(add);
         box.addView(head);
         box.addView(sectionGap());
-        box.addView(infoRow("查找聊天记录", "", v -> searchHistoryDialog(c)));
+        box.addView(infoRow("查找聊天记录", "", v -> { historySearchCat = "全部"; historySearchKw = ""; showHistorySearch(c); }));
         box.addView(sectionGap());
         box.addView(switchRow("消息免打扰", "mute_" + c.id, false));
         box.addView(switchRow("置顶聊天", "pinned_" + c.id, "niannian".equals(c.id)));
@@ -9023,33 +9059,291 @@ public class MainActivity extends Activity {
         setRoot(root);
     }
 
-    private void searchHistoryDialog(Contact c) {
-        EditText edit = new EditText(this);
-        edit.setHint("输入关键词");
+    // ---------- 查找聊天记录：分类搜索 + 补充人设/长期记忆入口 ----------
+    private String msgCategory(String content) {
+        if (content == null) return "内容";
+        String t = content.trim();
+        if (t.startsWith("[表情包:") || t.startsWith("[图片表情]")) return "表情";
+        if (t.startsWith("[视频]")) return "视频";
+        if (t.startsWith("[图片]")) return "图片";
+        if (t.startsWith("[文件]")) return "文件";
+        String low = t.toLowerCase(Locale.US);
+        if (low.matches("(?s).*(\\.pdf|\\.docx?|\\.xlsx?|\\.pptx?|\\.zip|\\.rar|\\.txt|\\.md)(\\s|$).*")
+                && (low.contains("/") || low.contains("http"))) return "文件";
+        return "内容";
+    }
+
+    private String msgPreview(String content) {
+        String cat = msgCategory(content);
+        if ("表情".equals(cat)) {
+            if (content.trim().startsWith("[表情包:"))
+                return "[表情] " + content.trim().replace("[表情包:", "").replace("]", "");
+            return "[表情]";
+        }
+        if ("图片".equals(cat)) return "[图片]";
+        if ("视频".equals(cat)) return "[视频]";
+        if ("文件".equals(cat)) {
+            String t = content.trim();
+            if (t.startsWith("[文件]")) t = t.substring(4);
+            int slash = t.lastIndexOf('/');
+            return "[文件] " + (slash >= 0 ? t.substring(slash + 1) : t);
+        }
+        return content.replaceAll("\\[表情包:[^\\]]+\\]", "[表情]")
+                .replaceAll("\\[画图:[\\s\\S]*?\\]", "[图片]").trim();
+    }
+
+    private void locateMessage(Contact c, JSONObject o) {
+        locateMsgTime = o.optLong("time", 0);
+        locateMsgContent = o.optString("content");
+        if (locateMsgTime <= 0) { toast("这条没有时间标记，定位不到哦"); locateMsgContent = ""; return; }
+        openChat(c);
+    }
+
+    private void editPersonaMemory(Contact c, boolean isMemory) {
+        String key = (isMemory ? "memory_note_" : "extra_prompt_") + c.id;
+        String own = prefs.getString(key, "");
+        EditText edit = field(isMemory ? "memory" : "extra", own,
+                isMemory ? "比如：她生日12月29号，喜欢罗小黑，备考雅思"
+                        : "比如：回复更短一点，多用颜文字", false, true);
+        edit.setMinLines(6);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        TextView note = tv(own.isEmpty()
+                ? "现在是空的，用的全部默认那份。填了就只对" + displayName(c) + "生效；清空保存就回到全部默认。"
+                : "只对" + displayName(c) + "生效；清空保存就回到全部默认。", 13, GREY, false);
+        note.setPadding(0, 0, 0, dp(8));
+        wrap.addView(note);
+        wrap.addView(edit);
         new AlertDialog.Builder(this)
-                .setTitle("查找聊天记录")
-                .setView(edit)
+                .setTitle((isMemory ? "长期记忆 · " : "补充人设 · ") + displayName(c))
+                .setView(wrap)
                 .setNegativeButton("取消", null)
-                .setPositiveButton("查找", (d, w) -> {
-                    String kw = edit.getText().toString().trim();
-                    if (kw.isEmpty()) return;
-                    JSONArray h = history(c.id);
-                    StringBuilder sb = new StringBuilder();
-                    for (int i = 0; i < h.length(); i++) {
-                        JSONObject o = h.optJSONObject(i);
-                        if (o == null) continue;
-                        String content = o.optString("content");
-                        if (content.contains(kw))
-                            sb.append(o.optBoolean("mine") ? "我：" : displayName(c) + "：")
-                                    .append(content).append("\n\n");
-                    }
-                    new AlertDialog.Builder(this)
-                            .setTitle("查找结果")
-                            .setMessage(sb.length() == 0 ? "没有找到哦" : sb.toString().trim())
-                            .setPositiveButton("好", null)
-                            .show();
+                .setPositiveButton("保存", (d, w) -> {
+                    String v = edit.getText().toString().trim();
+                    if (v.isEmpty()) prefs.edit().remove(key).apply();
+                    else prefs.edit().putString(key, v).apply();
+                    toast("保存好啦");
+                    showHistorySearch(c);
                 })
                 .show();
+    }
+
+    private void showHistorySearch(Contact c) {
+        if (c == null) return;
+        current = c;
+        screen = "historysearch";
+        LinearLayout root = infoPageRoot("查找聊天记录");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        // 补充人设 / 长期记忆入口（每只小猫独立，沿用原保存键）
+        box.addView(infoRow("补充人设",
+                prefs.getString("extra_prompt_" + c.id, "").isEmpty() ? "跟随全部默认" : "已单独设置",
+                v -> editPersonaMemory(c, false)));
+        box.addView(infoRow("长期记忆",
+                prefs.getString("memory_note_" + c.id, "").isEmpty() ? "跟随全部默认" : "已单独设置",
+                v -> editPersonaMemory(c, true)));
+        box.addView(sectionGap());
+
+        // 关键词搜索
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setBackgroundColor(cardColor());
+        searchRow.setPadding(dp(14), dp(10), dp(14), dp(10));
+        EditText kwEdit = new EditText(this);
+        kwEdit.setHint("输入关键词搜内容");
+        kwEdit.setText(historySearchKw);
+        kwEdit.setTextSize(15);
+        kwEdit.setSingleLine(true);
+        kwEdit.setBackground(round(Color.rgb(240, 240, 240), 8));
+        kwEdit.setPadding(dp(12), dp(9), dp(12), dp(9));
+        kwEdit.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        searchRow.addView(kwEdit);
+        Button searchBtn = new Button(this);
+        searchBtn.setText("查找");
+        searchBtn.setTextColor(Color.WHITE);
+        searchBtn.setTextSize(15);
+        searchBtn.setBackground(round(TEXT, 8));
+        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(dp(72), dp(42));
+        sbp.leftMargin = dp(10);
+        searchBtn.setLayoutParams(sbp);
+        searchBtn.setOnClickListener(v -> {
+            historySearchKw = kwEdit.getText().toString().trim();
+            if (!historySearchKw.isEmpty() && "日期".equals(historySearchCat))
+                historySearchCat = "内容";
+            showHistorySearch(c);
+        });
+        searchRow.addView(searchBtn);
+        box.addView(searchRow);
+
+        // 分类 chips
+        String[] cats = {"全部", "内容", "日期", "图片", "视频", "文件", "表情"};
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setBackgroundColor(cardColor());
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setPadding(dp(14), dp(4), dp(14), dp(12));
+        for (String cat : cats) {
+            boolean sel = cat.equals(historySearchCat);
+            TextView chip = tv(cat, 14, sel ? Color.WHITE : TEXT, sel);
+            chip.setGravity(Gravity.CENTER);
+            chip.setBackground(round(sel ? TEXT : Color.rgb(240, 240, 240), 16));
+            chip.setPadding(dp(16), dp(8), dp(16), dp(8));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.rightMargin = dp(8);
+            chip.setLayoutParams(cp);
+            chip.setOnClickListener(v -> { historySearchCat = cat; showHistorySearch(c); });
+            chips.addView(chip);
+        }
+        chipScroll.addView(chips);
+        box.addView(chipScroll);
+        box.addView(sectionGap());
+
+        JSONArray h = history(c.id);
+        java.util.List<JSONObject> matched = new java.util.ArrayList<>();
+        for (int i = h.length() - 1; i >= 0; i--) {
+            JSONObject o = h.optJSONObject(i);
+            if (o == null) continue;
+            String content = o.optString("content");
+            String cat = msgCategory(content);
+            if (!"全部".equals(historySearchCat) && !"日期".equals(historySearchCat)
+                    && !cat.equals(historySearchCat)) continue;
+            if (!historySearchKw.isEmpty()
+                    && !msgPreview(content).contains(historySearchKw)
+                    && !content.contains(historySearchKw)) continue;
+            matched.add(o);
+        }
+
+        if (matched.isEmpty()) {
+            TextView empty = tv(h.length() == 0 ? "还没有聊天记录哦"
+                    : "这个分类下没有找到哦", 15, GREY, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(20), dp(36), dp(20), dp(36));
+            box.addView(empty);
+        } else if ("图片".equals(historySearchCat) || "视频".equals(historySearchCat)
+                || "表情".equals(historySearchCat)) {
+            // 媒体网格，点任意一张定位到原消息
+            LinearLayout grid = new LinearLayout(this);
+            grid.setOrientation(LinearLayout.VERTICAL);
+            grid.setBackgroundColor(cardColor());
+            grid.setPadding(dp(10), dp(10), dp(10), dp(10));
+            LinearLayout row = null;
+            for (int i = 0; i < matched.size(); i++) {
+                if (i % 3 == 0) {
+                    row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    grid.addView(row);
+                }
+                JSONObject o = matched.get(i);
+                String content = o.optString("content").trim();
+                FrameLayout cell = new FrameLayout(this);
+                LinearLayout.LayoutParams cellP = new LinearLayout.LayoutParams(0, dp(112), 1);
+                cellP.setMargins(dp(3), dp(3), dp(3), dp(3));
+                cell.setLayoutParams(cellP);
+                cell.setBackgroundColor(Color.rgb(240, 240, 240));
+                ImageView img = new ImageView(this);
+                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                img.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                if ("视频".equals(historySearchCat)) {
+                    Bitmap frame = videoCoverBitmap(content.substring(4));
+                    if (frame != null) img.setImageBitmap(frame);
+                    cell.addView(img);
+                    TextView play = tv("▶", 20, Color.WHITE, true);
+                    play.setGravity(Gravity.CENTER);
+                    play.setLayoutParams(new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+                    cell.addView(play);
+                } else if ("表情".equals(historySearchCat)) {
+                    img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    if (content.startsWith("[表情包:")) {
+                        String name = content.substring(5, content.length() - 1).trim();
+                        if (!loadSticker(img, name)) {
+                            String uri = customStickerUri(name);
+                            if (uri != null) img.setImageURI(Uri.parse(uri));
+                        }
+                    } else {
+                        String src = content.substring("[图片表情]".length());
+                        if (src.startsWith("/")) img.setImageURI(Uri.fromFile(new java.io.File(src)));
+                        else loadUriImage(img, src);
+                    }
+                    cell.addView(img);
+                } else {
+                    String src = content.substring(4);
+                    if (src.startsWith("/")) img.setImageURI(Uri.fromFile(new java.io.File(src)));
+                    else loadUriImage(img, src);
+                    cell.addView(img);
+                }
+                cell.setOnClickListener(v -> locateMessage(c, o));
+                cell.setOnLongClickListener(v -> {
+                    // 长按直接看大图/播视频
+                    if ("视频".equals(historySearchCat)) {
+                        videoFromHistory = true;
+                        playChatVideo(content.substring(4));
+                    } else if ("图片".equals(historySearchCat)) {
+                        String src = content.substring(4);
+                        lightboxFromHistory = true;
+                        showImageLightbox(0, src.startsWith("/")
+                                ? Uri.fromFile(new java.io.File(src)).toString() : src);
+                    } else if (content.startsWith("[图片表情]")) {
+                        String src = content.substring("[图片表情]".length());
+                        lightboxFromHistory = true;
+                        showImageLightbox(0, src.startsWith("/")
+                                ? Uri.fromFile(new java.io.File(src)).toString() : src);
+                    } else {
+                        locateMessage(c, o);
+                    }
+                    return true;
+                });
+                row.addView(cell);
+            }
+            TextView tip = tv("点一下跳到聊天里的原消息，长按直接看大图/播视频", 12, GREY, false);
+            tip.setGravity(Gravity.CENTER);
+            tip.setPadding(dp(10), dp(8), dp(10), dp(4));
+            grid.addView(tip);
+            box.addView(grid);
+        } else {
+            // 全部/内容/日期/文件：按日期分组列表，点一条定位原消息
+            String lastDay = "";
+            java.text.SimpleDateFormat dayFmt =
+                    new java.text.SimpleDateFormat("yyyy年M月d日 EEEE", Locale.CHINA);
+            java.text.SimpleDateFormat timeFmt =
+                    new java.text.SimpleDateFormat("HH:mm", Locale.CHINA);
+            for (JSONObject o : matched) {
+                long t = o.optLong("time", 0);
+                String day = t > 0 ? dayFmt.format(new java.util.Date(t)) : "更早";
+                if (!day.equals(lastDay)) {
+                    lastDay = day;
+                    TextView head = tv(day, 13, GREY, true);
+                    head.setPadding(dp(18), dp(14), dp(18), dp(6));
+                    box.addView(head);
+                }
+                LinearLayout item = new LinearLayout(this);
+                item.setOrientation(LinearLayout.VERTICAL);
+                item.setBackgroundColor(cardColor());
+                item.setPadding(dp(18), dp(11), dp(18), dp(11));
+                boolean mine = "user".equals(o.optString("role"));
+                TextView meta = tv((mine ? "我" : displayName(c))
+                        + (t > 0 ? "  " + timeFmt.format(new java.util.Date(t)) : "")
+                        + "  ·  " + msgCategory(o.optString("content")), 12, GREY, false);
+                item.addView(meta);
+                TextView body = tv(msgPreview(o.optString("content")), 15, TEXT, false);
+                body.setPadding(0, dp(3), 0, 0);
+                body.setMaxLines(3);
+                body.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                item.addView(body);
+                item.setOnClickListener(v -> locateMessage(c, o));
+                box.addView(item);
+            }
+        }
+        scrollBox(root, box);
+        setRoot(root);
     }
 
     private void pickChatBackground() {

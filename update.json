@@ -1,1 +1,1 @@
-{"versionCode": 71, "versionName": "7.10", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.10：修好小猫回复里漏出【发送时间：…】标记的问题。时间标记只给小猫自己看，回复入库、主动消息、已存历史展示都会自动隐藏，只留正文。"}
+{"versionCode": 72, "versionName": "7.11", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.11：补充人设和长期记忆搬到聊天信息→查找聊天记录里改；查找聊天记录升级分类搜索（全部/内容/日期/图片/视频/文件/表情），点结果跳回聊天原消息位置并高亮闪烁，图片视频表情网格长按可直接看大图/播放。"}
