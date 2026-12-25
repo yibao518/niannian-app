@@ -12165,23 +12165,23 @@ public class MainActivity extends Activity {
         int g2048Best = prefs.getInt("game_best_2048", 0);
         int stackBest = prefs.getInt("game_best_stack", 0);
         int mineBest = prefs.getInt("game_best_mine_0", 0);
-        box.addView(gameEntry(R.drawable.game_px_pxcat, "小猫翻翻乐",
+        box.addView(gameEntry("memory", R.drawable.game_px_pxcat, "小猫翻翻乐",
                 "翻牌找配对，连对有连击加分",
                 "已解锁到第 " + progUnlocked("memory") + " 关"
                         + (memBest > 0 ? " · 最佳 " + memBest + " 秒" : ""),
                 v -> showMemoryGame(progUnlocked("memory"))));
-        box.addView(gameEntry(R.drawable.game_px_cake, "2048",
+        box.addView(gameEntry("merge", R.drawable.game_px_cake, "2048",
                 "滑动合并相同数字，一路合到 2048",
                 "第 " + progUnlocked("merge") + " 关 · 里程碑 "
                         + Math.min(12, prefs.getInt("prog_merge_dex", 0)) + "/12"
                         + (g2048Best > 0 ? " · 最高分 " + g2048Best : ""),
-                v -> show2048Game()));
-        box.addView(gameEntry(R.drawable.game_px_staroutline, "叠叠乐",
+                v -> show2048Game(progUnlocked("merge"))));
+        box.addView(gameEntry("stack", R.drawable.game_px_staroutline, "叠叠乐",
                 "方块来回跑，点一下落下，叠得越高越刺激",
                 "已解锁到第 " + progUnlocked("stack") + " 关"
                         + (stackBest > 0 ? " · 最高 " + stackBest + " 层" : ""),
                 v -> showStackGame(progUnlocked("stack"))));
-        box.addView(gameEntry(R.drawable.game_px_bomb, "小猫扫雷",
+        box.addView(gameEntry("mine", R.drawable.game_px_bomb, "小猫扫雷",
                 "插旗标雷，挖开整片空地超解压",
                 "已解锁到第 " + progUnlocked("mine") + " 关"
                         + (mineBest > 0 ? " · 最佳 " + mineBest + " 秒" : ""),
@@ -12191,7 +12191,7 @@ public class MainActivity extends Activity {
         setRoot(root);
     }
 
-    private LinearLayout gameEntry(int icon, String name, String desc, String best,
+    private LinearLayout gameEntry(String game, int icon, String name, String desc, String best,
                                    View.OnClickListener click) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
@@ -12234,10 +12234,151 @@ public class MainActivity extends Activity {
         b.setLayoutParams(bp2);
         texts.addView(b);
         card.addView(texts);
-        ImageView arrow = gameSticker(R.drawable.game_px_sparkle, 20, 0);
-        card.addView(arrow);
+        // 右边闪光小图标：点开选关页看每关星星（放大触摸区，点卡片其他地方直接玩最新关）
+        FrameLayout sparkleBox = new FrameLayout(this);
+        sparkleBox.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(46)));
+        ImageView arrow = gameSticker(R.drawable.game_px_sparkle, 22, 0);
+        FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(dp(22), dp(22));
+        alp.gravity = Gravity.CENTER;
+        arrow.setLayoutParams(alp);
+        sparkleBox.addView(arrow);
+        sparkleBox.setOnClickListener(v -> { gamePop(sparkleBox); showStageSelect(game); });
+        card.addView(sparkleBox);
         card.setOnClickListener(v -> { gamePop(card); click.onClick(v); });
         return card;
+    }
+
+    // ---------- 选关页：每关星星/最佳/限制，未解锁灰掉 ----------
+    private String gameDisplayName(String game) {
+        switch (game) {
+            case "memory": return "小猫翻翻乐";
+            case "merge": return "2048";
+            case "stack": return "叠叠乐";
+            default: return "小猫扫雷";
+        }
+    }
+
+    private String gameStageRule(String game, int stage) {
+        switch (game) {
+            case "memory": {
+                int cols = stage == 1 ? 3 : 4;
+                int rows = stage == 1 ? 4 : (stage == 2 ? 4 : 5);
+                int pairs = cols * rows / 2;
+                return pairs + " 对牌 · " + CatGames.memoryStepLimit(stage, pairs) + " 步内配完";
+            }
+            case "merge":
+                return "合成 " + CatGames.mergeTargetTile(stage) + " · "
+                        + CatGames.mergeMoveLimit(stage) + " 步内";
+            case "stack":
+                return "叠到 " + CatGames.stackTargetLayers(stage) + " 层 · 大失误最多 "
+                        + CatGames.stackMistakeLimit(stage) + " 次";
+            default:
+                return CatGames.mineCount(stage) + " 颗雷 · "
+                        + CatGames.mineTimeLimit(stage) + " 秒内挖完";
+        }
+    }
+
+    private String gameStageBest(String game, int stage) {
+        int v;
+        switch (game) {
+            case "memory":
+                v = prefs.getInt("game_best_memory_stage_" + stage,
+                        prefs.getInt("game_best_memory_" + Math.min(stage - 1, 2), 0));
+                return v > 0 ? "最佳 " + v + " 秒" : "还没通关";
+            case "merge":
+                v = prefs.getInt("game_best_merge_stage_" + stage, 0);
+                return v > 0 ? "最佳 " + v + " 分" : "还没通关";
+            case "stack":
+                v = prefs.getInt("game_best_stack_stage_" + stage, 0);
+                return v > 0 ? "最高 " + v + " 层" : "还没通关";
+            default:
+                v = prefs.getInt("game_best_mine_stage_" + stage,
+                        prefs.getInt("game_best_mine_0", 0));
+                return v > 0 ? "最佳 " + v + " 秒" : "还没通关";
+        }
+    }
+
+    private void startGameStage(String game, int stage) {
+        switch (game) {
+            case "memory": showMemoryGame(stage); break;
+            case "merge": show2048Game(stage); break;
+            case "stack": showStackGame(stage); break;
+            default: showMineGame(stage); break;
+        }
+    }
+
+    /** 选关页：已解锁关卡可点进去刷星，未解锁灰掉带锁。 */
+    private void showStageSelect(String game) {
+        screen = "game";
+        gameToken++;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(gameBg());
+        root.addView(topBar(gameDisplayName(game) + " · 选关", true, null, ""));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(16), dp(18), dp(24));
+        box.addView(gameMicro("STAGE SELECT · STAR COLLECTION"));
+        int unlocked = progUnlocked(game);
+        int gameStars = 0;
+        for (int st = 1; st <= unlocked; st++) gameStars += progStars(game, st);
+        TextView head = tv("星星收集  ★ " + gameStars, 22, GAME_INK, true);
+        head.setPadding(0, dp(6), 0, 0);
+        box.addView(head);
+        TextView sub = tv("点已解锁的关卡可以回打刷星，未解锁的先通关前一关哦",
+                13, Color.rgb(150, 138, 130), false);
+        sub.setPadding(0, dp(4), 0, dp(14));
+        box.addView(sub);
+        int showUntil = unlocked + 5;
+        for (int stage = 1; stage <= showUntil; stage++) {
+            final int st = stage;
+            boolean open = stage <= unlocked;
+            int stars = progStars(game, stage);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(gameCard(open ? Color.WHITE : GAME_GREY_SOFT, 20,
+                    open ? GAME_LINE : 0));
+            card.setElevation(open ? dp(2) : 0);
+            card.setPadding(dp(16), dp(13), dp(16), dp(13));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.bottomMargin = dp(10);
+            card.setLayoutParams(cp);
+            if (!open) card.setAlpha(0.55f);
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView title = tv("第 " + stage + " 关   " + starText(stars),
+                    16, open ? GAME_INK : Color.rgb(160, 150, 142), true);
+            texts.addView(title);
+            TextView rule = tv(gameStageRule(game, stage) + " · "
+                    + (open ? gameStageBest(game, stage) : "未解锁"),
+                    12, Color.rgb(150, 138, 130), false);
+            rule.setPadding(0, dp(3), 0, 0);
+            texts.addView(rule);
+            card.addView(texts);
+            TextView go = tv(open ? "▶" : "🔒", 15,
+                    open ? GAME_PINK : Color.rgb(170, 160, 152), true);
+            card.addView(go);
+            card.setOnClickListener(v -> {
+                if (open) { gamePop(card); startGameStage(game, st); }
+                else toast("这一关还没解锁，先通关第 " + unlocked + " 关哦");
+            });
+            box.addView(card);
+        }
+        TextView more = tv("后面的关卡通关后会继续出现，难度一关比一关高 ♡",
+                12, Color.rgb(176, 160, 150), false);
+        more.setGravity(Gravity.CENTER);
+        more.setPadding(0, dp(6), 0, 0);
+        box.addView(more);
+        scroll.addView(box);
+        root.addView(scroll);
+        setRoot(root);
     }
 
     // ---------- 小猫翻翻乐 ----------
@@ -12256,8 +12397,9 @@ public class MainActivity extends Activity {
         final long[] startAt = {0};
         final boolean[] locked = {true}, done = {false};
 
+        final int stepLimit = CatGames.memoryStepLimit(level, pairs);
         LinearLayout timePill = gameStatPill("时间", "0 秒");
-        LinearLayout stepPill = gameStatPill("步数", "0");
+        LinearLayout stepPill = gameStatPill("步数上限", "0 / " + stepLimit);
         LinearLayout scorePill = gameStatPill("得分", "0");
         int best = prefs.getInt("game_best_memory_stage_" + level,
                 prefs.getInt("game_best_memory_" + Math.min(level - 1, 2), 0));
@@ -12323,7 +12465,7 @@ public class MainActivity extends Activity {
                     gameVibrate(15);
                     if (first[0] < 0) { first[0] = idx; return; }
                     steps[0]++;
-                    gameSetStat(stepPill, String.valueOf(steps[0]));
+                    gameSetStat(stepPill, steps[0] + " / " + stepLimit);
                     final int a = first[0];
                     first[0] = -1;
                     if (deck[a] == deck[idx]) {
@@ -12353,7 +12495,18 @@ public class MainActivity extends Activity {
                             gameSay(say, new String[]{"两连对，手感来了！", "就是它俩，眼力不错嘛"});
                         else
                             gameSay(say, new String[]{"配对成功，喵呜~", "找到一对啦，继续继续"});
-                        if (matchedPairs[0] == pairs) {
+                        if (matchedPairs[0] < pairs && steps[0] >= stepLimit) {
+                            done[0] = true;
+                            locked[0] = true;
+                            gameVibrate(140);
+                            gameHandler.postDelayed(() -> {
+                                if (token != gameToken) return;
+                                gameCelebrate("步数用完啦",
+                                        "第 " + level + " 关上限 " + stepLimit + " 步，还差 "
+                                                + (pairs - matchedPairs[0]) + " 对\n就差一点点，再试一次",
+                                        "再试一次", () -> showMemoryGame(level));
+                            }, 500);
+                        } else if (matchedPairs[0] == pairs) {
                             done[0] = true;
                             int secs = (int) ((System.currentTimeMillis() - startAt[0]) / 1000);
                             int oldBest = prefs.getInt("game_best_memory_stage_" + level, 0);
@@ -12361,7 +12514,7 @@ public class MainActivity extends Activity {
                             if (record) prefs.edit()
                                     .putInt("game_best_memory_stage_" + level, secs).apply();
                             int starCount = steps[0] <= pairs + 4 ? 3
-                                    : steps[0] <= pairs * 2 ? 2 : 1;
+                                    : steps[0] <= stepLimit - 3 ? 2 : 1;
                             int sticker = progClear("memory", level, starCount);
                             gameHandler.postDelayed(() -> {
                                 if (token != gameToken) return;
@@ -12383,7 +12536,19 @@ public class MainActivity extends Activity {
                             faceUp[a] = faceUp[idx] = false;
                             flipCard(cards[a], backs[a], fronts[a], false);
                             flipCard(cards[idx], backs[idx], fronts[idx], false);
+                            if (steps[0] >= stepLimit && matchedPairs[0] < pairs) {
+                                done[0] = true;
+                                locked[0] = true;
+                                gameVibrate(140);
+                                gameCelebrate("步数用完啦",
+                                        "第 " + level + " 关上限 " + stepLimit + " 步，还差 "
+                                                + (pairs - matchedPairs[0]) + " 对\n记住位置再试一次，念念陪你",
+                                        "再试一次", () -> showMemoryGame(level));
+                                return;
+                            }
                             locked[0] = false;
+                            if (stepLimit - steps[0] <= 3)
+                                say.setText("只剩 " + (stepLimit - steps[0]) + " 步了，稳住稳住！");
                         }, 650);
                     }
                 });
@@ -12406,7 +12571,7 @@ public class MainActivity extends Activity {
         content.addView(btnRow);
 
         // 开局偷看 1 秒
-        say.setText("先偷看 1 秒，记好图标们的位置哦");
+        say.setText("第 " + level + " 关：" + stepLimit + " 步内配完，先偷看记好位置哦");
         for (int i = 0; i < deck.length; i++) {
             backs[i].setVisibility(View.INVISIBLE);
             fronts[i].setVisibility(View.VISIBLE);
@@ -12445,26 +12610,26 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 2048（纯数字） ----------
-    private void show2048Game() {
+    private void show2048Game(int stage) {
+        final int mergeStage = Math.max(1, stage);
         LinearLayout content = gameShell("2048");
         final int token = gameToken;
         final int[][] board = new int[4][4];
         final int[][] prevBoard = new int[4][4];
-        final int[] score = {0}, prevScore = {0};
+        final int[] score = {0}, prevScore = {0}, moves = {0};
         final boolean[] canUndo = {false}, won = {false}, over = {false};
         CatGames.spawn2048(board, gameRnd);
         CatGames.spawn2048(board, gameRnd);
 
-        final int mergeStage = progUnlocked("merge");
-        final int targetLv = Math.min(6 + mergeStage, 12); // 第1关合128，逐关涨，封顶4096
-        final int targetTile = 1 << targetLv;
+        final int targetTile = CatGames.mergeTargetTile(mergeStage);
+        final int moveLimit = CatGames.mergeMoveLimit(mergeStage);
         LinearLayout scorePill = gameStatPill("得分", "0");
-        int best = prefs.getInt("game_best_2048", 0);
-        LinearLayout bestPill = gameStatPill("最高分", String.valueOf(best));
-        LinearLayout maxPill = gameStatPill("最大数字", "2");
-        LinearLayout targetPill = gameStatPill("第" + mergeStage + "关目标",
-                String.valueOf(targetTile));
-        gameStatRow(content, scorePill, bestPill, maxPill, targetPill);
+        int best = prefs.getInt("game_best_merge_stage_" + mergeStage, 0);
+        LinearLayout bestPill = gameStatPill("本关最佳", best > 0 ? String.valueOf(best) : "—");
+        LinearLayout movePill = gameStatPill("步数上限", "0 / " + moveLimit);
+        LinearLayout targetPill = gameStatPill("目标数字", String.valueOf(targetTile));
+        gameStatRow(content, scorePill, movePill, targetPill, bestPill);
+        gameStageBar(content, "merge", mergeStage, idx -> show2048Game(idx));
 
         int boardPx = gameBoardDp();
         int cell = (boardPx - dp(16) - dp(8) * 3) / 4;
@@ -12501,7 +12666,7 @@ public class MainActivity extends Activity {
         }
         content.addView(boardView);
         TextView say = gameCatBar(content);
-        say.setText("第 " + mergeStage + " 关：合成 " + targetTile + " 就通关！");
+        say.setText("第 " + mergeStage + " 关：" + moveLimit + " 步内合成 " + targetTile + " 就通关！");
 
         final Runnable[] render = new Runnable[1];
         render[0] = () -> {
@@ -12530,7 +12695,7 @@ public class MainActivity extends Activity {
                     }
                 }
             gameSetStat(scorePill, String.valueOf(score[0]));
-            if (max > 0) gameSetStat(maxPill, String.valueOf(max));
+            gameSetStat(movePill, moves[0] + " / " + moveLimit);
         };
         render[0].run();
 
@@ -12546,6 +12711,7 @@ public class MainActivity extends Activity {
             for (int i = 0; i < 4; i++) prevBoard[i] = before[i].clone();
             prevScore[0] = score[0];
             canUndo[0] = true;
+            moves[0]++;
             score[0] += r.gained;
             CatGames.spawn2048(board, gameRnd);
             render[0].run();
@@ -12557,9 +12723,10 @@ public class MainActivity extends Activity {
                         gamePop(cells[i][j]);
                     }
             if (r.gained > 0) gameVibrate(merges >= 2 ? 45 : 20);
-            int bestNow = prefs.getInt("game_best_2048", 0);
-            if (score[0] > bestNow) {
+            if (score[0] > prefs.getInt("game_best_2048", 0))
                 prefs.edit().putInt("game_best_2048", score[0]).apply();
+            if (score[0] > prefs.getInt("game_best_merge_stage_" + mergeStage, 0)) {
+                prefs.edit().putInt("game_best_merge_stage_" + mergeStage, score[0]).apply();
                 gameSetStat(bestPill, String.valueOf(score[0]));
             }
             // 里程碑收集：出现过的数字都记下
@@ -12573,17 +12740,34 @@ public class MainActivity extends Activity {
             }
             if (!won[0] && CatGames.hasTile(board, targetTile)) {
                 won[0] = true;
-                int starCount = score[0] >= targetTile * 2 ? 3
-                        : score[0] >= targetTile ? 2 : 1;
+                int starCount = moves[0] <= moveLimit * 0.55 ? 3
+                        : moves[0] <= moveLimit * 0.8 ? 2 : 1;
                 int sticker = progClear("merge", mergeStage, starCount);
                 gameCelebrate("第 " + mergeStage + " 关通关 " + starText(starCount),
-                        "合成 " + targetTile + " 啦，得分 " + score[0]
+                        "合成 " + targetTile + " 啦，用了 " + moves[0] + " / " + moveLimit
+                                + " 步，得分 " + score[0]
                                 + (sticker >= 0 ? "\n掉落新贴纸「"
                                         + GAME_STICKER_NAMES[sticker] + "」，已放进收集册" : ""),
-                        "下一关", () -> show2048Game());
+                        "下一关", () -> show2048Game(mergeStage + 1));
                 return;
             }
-            if (merges >= 2) say.setText(merges + " 处同时合体，这一步太帅了！");
+            if (!won[0] && moves[0] >= moveLimit) {
+                over[0] = true;
+                final int maxFinal = maxNow;
+                gameVibrate(140);
+                gameHandler.postDelayed(() -> {
+                    if (token != gameToken) return;
+                    gameCelebrate("步数用完啦",
+                            "第 " + mergeStage + " 关上限 " + moveLimit + " 步，最大数字 "
+                                    + maxFinal + "，目标 " + targetTile + "\n得分 " + score[0]
+                                    + "，调整策略再试一次",
+                            "再试一次", () -> show2048Game(mergeStage));
+                }, 400);
+                return;
+            }
+            if (moveLimit - moves[0] == 20)
+                say.setText("只剩 20 步了，冲目标数字！");
+            else if (merges >= 2) say.setText(merges + " 处同时合体，这一步太帅了！");
             else if (CatGames.hasTile(board, 512) && r.gained >= 512)
                 gameSay(say, new String[]{"2048 在招手了，稳住！", "大数字出没，棋盘要满啦"});
             else if (r.gained >= 128)
@@ -12593,9 +12777,8 @@ public class MainActivity extends Activity {
                 gameHandler.postDelayed(() -> {
                     if (token != gameToken) return;
                     gameCelebrate("棋盘满啦",
-                            "最终得分 " + score[0] + "，最高分 "
-                                    + prefs.getInt("game_best_2048", 0) + "\n差一点点，再来一局？",
-                            () -> show2048Game());
+                            "最终得分 " + score[0] + "，用了 " + moves[0] + " 步\n差一点点，再来一局？",
+                            "再试一次", () -> show2048Game(mergeStage));
                 }, 400);
             }
         };
@@ -12652,10 +12835,10 @@ public class MainActivity extends Activity {
             score[0] = prevScore[0];
             canUndo[0] = false; over[0] = false;
             render[0].run();
-            say.setText("悔棋成功，念念假装没看见");
+            say.setText("悔棋成功，步数不退哦，念念假装没看见");
         });
         btnRow.addView(undo);
-        TextView restart = gameBtn("重新开始", true, v -> show2048Game());
+        TextView restart = gameBtn("重新开始", true, v -> show2048Game(mergeStage));
         LinearLayout.LayoutParams rsp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rsp.leftMargin = dp(12);
@@ -12670,12 +12853,13 @@ public class MainActivity extends Activity {
         LinearLayout content = gameShell("叠叠乐");
         final int token = gameToken;
         final int target = CatGames.stackTargetLayers(level);
-        final int[] perfect = {0}, score = {0};
+        final int mistakeLimit = CatGames.stackMistakeLimit(level);
+        final int[] perfect = {0}, score = {0}, mistakes = {0};
         final boolean[] cleared = {false}, ended = {false}, paused = {false};
 
         LinearLayout layerPill = gameStatPill("层数", "0 / " + target);
         LinearLayout scorePill = gameStatPill("得分", "0");
-        LinearLayout perfectPill = gameStatPill("完美", "0");
+        LinearLayout perfectPill = gameStatPill("大失误", "0 / " + mistakeLimit);
         int best = prefs.getInt("game_best_stack", 0);
         LinearLayout bestPill = gameStatPill("最高层", best > 0 ? String.valueOf(best) : "—");
         gameStatRow(content, layerPill, scorePill, perfectPill, bestPill);
@@ -12691,11 +12875,12 @@ public class MainActivity extends Activity {
         stack.setElevation(dp(3));
         content.addView(stack);
         TextView say = gameCatBar(content);
-        say.setText("第 " + level + " 关：叠到 " + target + " 层通关，点画面或按钮落下");
+        say.setText("第 " + level + " 关：叠到 " + target + " 层，大失误最多 " + mistakeLimit + " 次");
 
         final Runnable[] doDrop = new Runnable[1];
         doDrop[0] = () -> {
             if (ended[0] || paused[0] || stack.getWidth() == 0) return;
+            float widthBefore = stack.curW;
             int result = stack.dropBlock();
             int placed = stack.layers.size() - 1;
             if (result < 0) {
@@ -12723,6 +12908,9 @@ public class MainActivity extends Activity {
                 }, 650);
                 return;
             }
+            boolean bigMistake = result == 0 && widthBefore > 0
+                    && (widthBefore - stack.curW) / widthBefore > 0.25f;
+            if (bigMistake) mistakes[0]++;
             if (result == 1) {
                 perfect[0]++;
                 score[0] += 25;
@@ -12730,25 +12918,45 @@ public class MainActivity extends Activity {
                 gameSay(say, new String[]{"完美对齐！严丝合缝",
                         "就是这个位置，手感绝了", "完美！方块还长大了一点"});
             } else {
-                gameVibrate(18);
-                if (placed == target - 1) say.setText("最后一层，稳住稳住…");
+                gameVibrate(bigMistake ? 70 : 18);
+                if (bigMistake && mistakes[0] < mistakeLimit)
+                    say.setText("切掉好大一块！大失误 " + mistakes[0] + " / " + mistakeLimit);
+                else if (placed == target - 1) say.setText("最后一层，稳住稳住…");
                 else if (placed > 0 && placed % 5 == 0)
                     say.setText("已经 " + placed + " 层了，塔有点晃但还没倒");
             }
             score[0] += 10;
             gameSetStat(layerPill, placed + " / " + target);
             gameSetStat(scorePill, String.valueOf(score[0]));
-            gameSetStat(perfectPill, String.valueOf(perfect[0]));
+            gameSetStat(perfectPill, mistakes[0] + " / " + mistakeLimit);
             if (placed > prefs.getInt("game_best_stack", 0)) {
                 prefs.edit().putInt("game_best_stack", placed).apply();
                 gameSetStat(bestPill, String.valueOf(placed));
+            }
+            if (!cleared[0] && placed < target && mistakes[0] >= mistakeLimit) {
+                ended[0] = true;
+                int stageBest2 = prefs.getInt("game_best_stack_stage_" + level, 0);
+                if (placed > stageBest2) prefs.edit()
+                        .putInt("game_best_stack_stage_" + level, placed).apply();
+                gameVibrate(140);
+                gameHandler.postDelayed(() -> {
+                    if (token != gameToken) return;
+                    gameCelebrate("大失误太多啦",
+                            "第 " + level + " 关最多 " + mistakeLimit + " 次大失误，叠了 "
+                                    + placed + " / " + target + " 层\n下次落下前多等半拍，再试一次",
+                            "再试一次", () -> showStackGame(level));
+                }, 500);
+                return;
             }
             if (!cleared[0] && placed >= target) {
                 cleared[0] = true;
                 paused[0] = true;
                 float widthRatio = stack.startW > 0 ? stack.curW / stack.startW : 0;
-                int starCount = (perfect[0] >= 4 || widthRatio >= 0.8f) ? 3
-                        : (perfect[0] >= 2 || widthRatio >= 0.5f) ? 2 : 1;
+                int starCount = (mistakes[0] == 0 && (perfect[0] >= 3 || widthRatio >= 0.75f)) ? 3
+                        : (mistakes[0] <= 1 || perfect[0] >= 2 || widthRatio >= 0.5f) ? 2 : 1;
+                int stageBest3 = prefs.getInt("game_best_stack_stage_" + level, 0);
+                if (placed > stageBest3) prefs.edit()
+                        .putInt("game_best_stack_stage_" + level, placed).apply();
                 int sticker = progClear("stack", level, starCount);
                 gameVibrate(60);
                 gameHandler.postDelayed(() -> gameVibrate(60), 140);
@@ -12756,7 +12964,7 @@ public class MainActivity extends Activity {
                 new android.app.AlertDialog.Builder(this)
                         .setTitle("第 " + level + " 关通关 " + starText(starCount))
                         .setMessage("叠满 " + target + " 层 · 得分 " + score[0]
-                                + " · 完美对齐 " + perfect[0] + " 次"
+                                + " · 完美 " + perfect[0] + " 次 · 大失误 " + mistakes[0] + " 次"
                                 + (sticker >= 0 ? "\n掉落新贴纸「"
                                         + GAME_STICKER_NAMES[sticker] + "」，已放进收集册" : "")
                                 + "\n还可以继续往上叠，看看极限在哪")
@@ -12969,7 +13177,8 @@ public class MainActivity extends Activity {
         LinearLayout content = gameShell("小猫扫雷");
         final int token = gameToken;
         final int rows = 9, cols = 9;
-        final int mineCount = Math.min(8 + level * 2, 26);
+        final int mineCount = CatGames.mineCount(level);
+        final int timeLimit = CatGames.mineTimeLimit(level);
         final boolean[][] mine = new boolean[1][];
         final boolean[] revealed = new boolean[rows * cols];
         final boolean[] flagged = new boolean[rows * cols];
@@ -12977,7 +13186,7 @@ public class MainActivity extends Activity {
         final int[] revealedCount = {0}, flagCount = {0};
         final long[] startAt = {0};
 
-        LinearLayout timePill = gameStatPill("时间", "0 秒");
+        LinearLayout timePill = gameStatPill("剩余时间", timeLimit + " 秒");
         LinearLayout minePill = gameStatPill("剩余雷", String.valueOf(mineCount));
         int best = prefs.getInt("game_best_mine_stage_" + level,
                 prefs.getInt("game_best_mine_0", 0));
@@ -13028,7 +13237,18 @@ public class MainActivity extends Activity {
                             @Override public void run() {
                                 if (token != gameToken || done[0]) return;
                                 int secs = (int) ((System.currentTimeMillis() - startAt[0]) / 1000);
-                                gameSetStat(timePill, secs + " 秒");
+                                int remain = Math.max(0, timeLimit - secs);
+                                gameSetStat(timePill, remain + " 秒");
+                                if (remain == 30) say.setText("只剩 30 秒了，加快但别乱点！");
+                                if (remain <= 0) {
+                                    done[0] = true;
+                                    gameVibrate(140);
+                                    gameCelebrate("时间到啦",
+                                            "第 " + level + " 关限时 " + timeLimit + " 秒，挖开 "
+                                                    + revealedCount[0] + " 格\n念念陪你再试一次，插旗能省时间哦",
+                                            "再试一次", () -> showMineGame(level));
+                                    return;
+                                }
                                 gameHandler.postDelayed(this, 500);
                             }
                         };
@@ -13072,7 +13292,7 @@ public class MainActivity extends Activity {
                         boolean record = oldBest == 0 || secs < oldBest;
                         if (record) prefs.edit()
                                 .putInt("game_best_mine_stage_" + level, secs).apply();
-                        int starCount = secs <= 90 ? 3 : secs <= 180 ? 2 : 1;
+                        int starCount = secs <= timeLimit * 0.4 ? 3 : secs <= timeLimit * 0.7 ? 2 : 1;
                         int sticker = progClear("mine", level, starCount);
                         gameHandler.postDelayed(() -> {
                             if (token != gameToken) return;
@@ -13097,7 +13317,7 @@ public class MainActivity extends Activity {
         content.addView(grid);
         content.removeView((View) say.getParent());
         content.addView((View) say.getParent());
-        say.setText("点格子挖开，长按插旗。数字是周围雷的数量哦");
+        say.setText("第 " + level + " 关：" + mineCount + " 颗雷，" + timeLimit + " 秒内挖完。长按插旗哦");
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);

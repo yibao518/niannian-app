@@ -158,6 +158,43 @@ final class CatGames {
         return Math.min(8 + Math.max(0, stage - 1) * 2, 30);
     }
 
+    // ---------- 关卡限制（难度随关卡攀升） ----------
+    /** 翻翻乐步数上限：牌对越多步数越多，但关卡越高越收紧。 */
+    static int memoryStepLimit(int stage, int pairs) {
+        int base = pairs * 2 + 6;
+        return Math.max(pairs + 5, base - Math.max(0, stage - 1) * 2);
+    }
+
+    /** 2048 关卡目标数字：第1关128，逐关翻倍，封顶4096。 */
+    static int mergeTargetTile(int stage) {
+        return 1 << Math.min(6 + Math.max(1, stage), 12);
+    }
+
+    /** 2048 步数上限：目标越大步数越多，但相对目标逐关收紧。 */
+    static int mergeMoveLimit(int stage) {
+        int tile = mergeTargetTile(stage);
+        int base = tile <= 128 ? 170 : tile <= 256 ? 300 : tile <= 512 ? 520
+                : tile <= 1024 ? 900 : tile <= 2048 ? 1500 : 2400;
+        // 封顶目标后继续收紧
+        if (stage > 6) base = Math.max(1200, base - (stage - 6) * 120);
+        return base;
+    }
+
+    /** 扫雷雷数：第1关10颗，每关+2，封顶26。 */
+    static int mineCount(int stage) {
+        return Math.min(8 + Math.max(1, stage) * 2, 26);
+    }
+
+    /** 扫雷时间上限（秒）：关卡越高越紧，下限120秒。 */
+    static int mineTimeLimit(int stage) {
+        return Math.max(120, 320 - Math.max(1, stage) * 20);
+    }
+
+    /** 叠叠乐大失误容忍次数（单次切掉超过25%宽度算一次）：关卡越高越少。 */
+    static int stackMistakeLimit(int stage) {
+        return Math.max(1, 6 - Math.max(1, stage));
+    }
+
     /** 叠叠乐方块移动速度（dp/秒）：关卡越高、叠得越高越快。 */
     static float stackSpeedDp(int stage, int layers) {
         return 105f + Math.min(stage, 20) * 11f + layers * 2.2f;
