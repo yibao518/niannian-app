@@ -25,6 +25,9 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -87,6 +90,7 @@ public class MainActivity extends Activity {
         return prefs.getInt("theme_id", 0);
     }
     private boolean starTheme() { return themeId() == 1; }
+    private boolean glassTheme() { return themeId() == 7; }
     private boolean themed() { return themeId() > 0; }
     private String themeName() {
         switch (themeId()) {
@@ -96,11 +100,43 @@ public class MainActivity extends Activity {
             case 4: return "灰底爱心";
             case 5: return "灰白格纹";
             case 6: return "灰色格子";
+            case 7: return "灰蓝液态玻璃";
             default: return "默认";
         }
     }
     private int cardColor() {
+        if (glassTheme()) return Color.argb(191, 248, 251, 253);
         return themed() ? Color.argb(215, 255, 255, 255) : Color.WHITE;
+    }
+    // ---- 灰蓝液态玻璃（主题7）：半透明填充+高光描边+内侧亮边模拟玻璃，
+    // 原生无真背景模糊，靠波点底纹透出+柔和投影营造雾感，不假装真模糊。
+    private Drawable glassDrawable(float radius, int alpha) {
+        GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.argb(alpha, 255, 255, 255), Color.argb(alpha, 232, 240, 247)});
+        fill.setCornerRadius(dp(radius));
+        fill.setStroke(Math.max(1, dp(1)), Color.argb(170, 255, 255, 255));
+        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.argb(120, 255, 255, 255), Color.argb(0, 255, 255, 255)});
+        sheen.setCornerRadius(dp(radius));
+        LayerDrawable layer = new LayerDrawable(new Drawable[]{fill, sheen});
+        layer.setLayerInset(1, dp(1), dp(1), dp(1), dp(10));
+        return layer;
+    }
+    private Drawable glassState(float radius, int alpha) {
+        StateListDrawable st = new StateListDrawable();
+        st.addState(new int[]{android.R.attr.state_pressed}, glassDrawable(radius, Math.min(255, alpha + 45)));
+        st.addState(new int[]{}, glassDrawable(radius, alpha));
+        return st;
+    }
+    /** 玻璃卡内缩浮起：不改变布局位置/尺寸，只让背景四周留缝透出波点。 */
+    private Drawable glassInset(float radius, int alpha, int hDp, int vDp) {
+        return new InsetDrawable(glassState(radius, alpha), dp(hDp), dp(vDp), dp(hDp), dp(vDp));
+    }
+    private Drawable glassBar() {
+        GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.argb(205, 244, 249, 252), Color.argb(185, 221, 231, 239)});
+        fill.setStroke(Math.max(1, dp(1)), Color.argb(150, 255, 255, 255));
+        return fill;
     }
     private void applyThemeColors() {
         switch (themeId()) {
@@ -118,6 +154,11 @@ public class MainActivity extends Activity {
                 BG = Color.rgb(240,240,240); BAR = Color.rgb(235,235,235);
                 GREEN = Color.rgb(40,40,40); BUBBLE_ME = Color.rgb(200,200,200);
                 TEXT = Color.rgb(25,25,25); GREY = Color.rgb(115,115,115); LINE = Color.rgb(220,220,220);
+                break;
+            case 7: // 灰蓝液态玻璃（DESIGN-NOTES 第十一/十二节色板）
+                BG = Color.rgb(221,231,239); BAR = Color.rgb(221,231,239);
+                GREEN = Color.rgb(70,106,134); BUBBLE_ME = Color.rgb(191,214,232);
+                TEXT = Color.rgb(38,49,61); GREY = Color.rgb(82,104,124); LINE = Color.rgb(195,210,222);
                 break;
             case 3:
                 BG = Color.rgb(222,222,222); BAR = Color.rgb(214,214,214);
@@ -137,6 +178,7 @@ public class MainActivity extends Activity {
         return d;
     }
     private Drawable pageBackground() {
+        if (glassTheme()) return new GlassBgDrawable(dp(1));
         int res;
         switch (themeId()) {
             case 1: res = R.drawable.theme_bg1; break;
@@ -157,7 +199,48 @@ public class MainActivity extends Activity {
         return themed() ? pageBackground() : new ColorDrawable(Color.WHITE);
     }
     private Drawable topBackground() {
+        if (glassTheme()) return glassBar();
         return themed() ? pageBackground() : new ColorDrawable(BAR);
+    }
+
+    /** 灰蓝波点底：上深下浅的灰蓝渐变 + 均匀波点 + 少量气泡圈（参考网感图方向，原创绘制）。
+     *  波点会透过半透明玻璃卡隐约可见，模拟毛玻璃雾感。 */
+    private static class GlassBgDrawable extends Drawable {
+        private final float unit;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        GlassBgDrawable(float unit) { this.unit = Math.max(1f, unit); }
+        @Override public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            android.graphics.LinearGradient grad = new android.graphics.LinearGradient(
+                    0, b.top, 0, b.bottom,
+                    new int[]{Color.rgb(203, 217, 230), Color.rgb(221, 231, 239), Color.rgb(236, 243, 248)},
+                    new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
+            paint.setShader(grad); paint.setStyle(Paint.Style.FILL);
+            canvas.drawRect(b, paint);
+            paint.setShader(null);
+            // 波点：均匀网格、错行，极淡蓝灰
+            paint.setColor(Color.argb(90, 160, 182, 201));
+            float step = 34 * unit, r = 3.2f * unit;
+            int row = 0;
+            for (float y = b.top + step * 0.6f; y < b.bottom; y += step, row++) {
+                float off = (row % 2 == 0) ? 0 : step / 2f;
+                for (float x = b.left + step * 0.6f + off; x < b.right; x += step)
+                    canvas.drawCircle(x, y, r, paint);
+            }
+            // 气泡圈：少量、位置按比例定死，不抢字
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.2f * unit);
+            paint.setColor(Color.argb(70, 255, 255, 255));
+            float[][] bubbles = {{0.14f,0.22f,16},{0.86f,0.16f,11},{0.72f,0.52f,20},
+                    {0.10f,0.68f,12},{0.90f,0.82f,15},{0.30f,0.90f,9}};
+            for (float[] bb : bubbles)
+                canvas.drawCircle(b.left + bb[0] * b.width(), b.top + bb[1] * b.height(), bb[2] * unit, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { paint.setColorFilter(cf); }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.OPAQUE; }
     }
 
     // 聊天背景：按宽度等比缩放、锚定顶部裁切。键盘弹出时容器变矮，
@@ -259,6 +342,8 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2001);
         }
         prefs = getSharedPreferences("niannian", MODE_PRIVATE);
+        if (!prefs.getBoolean("theme_glass_migrated", false))
+            prefs.edit().putInt("theme_id", 7).putBoolean("theme_glass_migrated", true).apply();
         if (prefs.getString("update_url", "").trim().isEmpty())
             prefs.edit().putString("update_url",
                     "https://raw.githubusercontent.com/yibao518/niannian-app/main/update.json").apply();
@@ -357,10 +442,12 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackground(topBackground());
+        if (glassTheme()) bar.setElevation(dp(4));
         bar.setPadding(dp(8), dp(10), dp(8), dp(10));
         TextView left = tv(back ? "‹" : "", 30, TEXT, false);
         left.setGravity(Gravity.CENTER);
         left.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        if (glassTheme() && back) left.setBackground(glassState(20, 120));
         if (back) left.setOnClickListener(v -> goBack());
         bar.addView(left);
         TextView t = tv(title, 18, TEXT, true);
@@ -370,6 +457,8 @@ public class MainActivity extends Activity {
         TextView right = tv(rightText == null ? "" : rightText, 22, TEXT, false);
         right.setGravity(Gravity.CENTER);
         right.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        if (glassTheme() && rightText != null && !rightText.isEmpty())
+            right.setBackground(glassState(20, 120));
         if (rightClick != null) right.setOnClickListener(rightClick);
         bar.addView(right);
         return bar;
@@ -693,7 +782,7 @@ public class MainActivity extends Activity {
 
             TextView search = tv("🔍  搜索", 15, GREY, false);
             search.setGravity(Gravity.CENTER);
-            search.setBackground(round(Color.WHITE, 6));
+            search.setBackground(glassTheme() ? glassState(19, 170) : round(Color.WHITE, 6));
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
             sp.setMargins(dp(10), dp(4), dp(10), dp(8));
@@ -706,7 +795,7 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             LinearLayout list = new LinearLayout(this);
             list.setOrientation(LinearLayout.VERTICAL);
-            list.setBackgroundColor(cardColor());
+            if (!glassTheme()) list.setBackgroundColor(cardColor());
             for (Contact c : visibleContacts()) list.addView(contactRow(c));
             scroll.addView(list);
             root.addView(scroll);
@@ -720,7 +809,7 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             LinearLayout list = new LinearLayout(this);
             list.setOrientation(LinearLayout.VERTICAL);
-            list.setBackgroundColor(cardColor());
+            if (!glassTheme()) list.setBackgroundColor(cardColor());
             String[][] entries = {{"＋", "新的朋友"}, {"💬", "仅聊天的朋友"},
                     {"👥", "群聊"}, {"🏷", "标签"}};
             for (String[] e : entries) list.addView(contactEntryRow(e[0], e[1]));
@@ -738,7 +827,7 @@ public class MainActivity extends Activity {
                 if (!letter.equals(lastLetter)) {
                     lastLetter = letter;
                     TextView head = tv(letter, 14, GREY, false);
-                    head.setBackgroundColor(BG);
+                    if (!glassTheme()) head.setBackgroundColor(BG);
                     head.setPadding(dp(16), dp(6), dp(16), dp(6));
                     list.addView(head);
                 }
@@ -788,7 +877,8 @@ public class MainActivity extends Activity {
             LinearLayout me = new LinearLayout(this);
             me.setOrientation(LinearLayout.HORIZONTAL);
             me.setGravity(Gravity.CENTER_VERTICAL);
-            me.setBackgroundColor(cardColor());
+            if (glassTheme()) { me.setBackground(glassInset(24, 185, 12, 4)); me.setElevation(dp(2)); }
+            else me.setBackgroundColor(cardColor());
             me.setPadding(dp(16), dp(18), dp(16), dp(18));
             me.addView(avatarView(R.drawable.avatar_yibao, 64));
             LinearLayout names = new LinearLayout(this);
@@ -4573,7 +4663,7 @@ public class MainActivity extends Activity {
     }
 
     private void showThemePicker() {
-        String[] names = {"默认主题", "半调星星", "灰点条纹", "描边星星", "灰底爱心", "灰白格纹", "灰色格子"};
+        String[] names = {"默认主题", "半调星星", "灰点条纹", "描边星星", "灰底爱心", "灰白格纹", "灰色格子", "灰蓝液态玻璃"};
         new AlertDialog.Builder(this)
                 .setTitle("选择主题")
                 .setSingleChoiceItems(names, themeId(), (d, which) -> {
@@ -4592,7 +4682,8 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundColor(cardColor());
+        if (glassTheme()) { row.setBackground(glassInset(20, 185, 12, 3)); row.setElevation(dp(2)); }
+        else row.setBackgroundColor(cardColor());
         row.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -4612,7 +4703,10 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(10), dp(14), dp(10));
-        if (isPinned(c)) row.setBackgroundColor(Color.rgb(247, 247, 247));
+        if (glassTheme()) {
+            row.setBackground(glassInset(20, isPinned(c) ? 225 : 185, 10, 3));
+            row.setElevation(dp(2));
+        } else if (isPinned(c)) row.setBackgroundColor(Color.rgb(247, 247, 247));
 
         FrameLayout avatarWrap = new FrameLayout(this);
         avatarWrap.setClipChildren(false);
@@ -4655,7 +4749,10 @@ public class MainActivity extends Activity {
     private LinearLayout bottomTabs(String active) {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
-        tabs.setBackground(themed() ? topBackground() : new ColorDrawable(Color.rgb(247,247,247)));
+        if (glassTheme()) {
+            tabs.setBackground(new InsetDrawable(glassDrawable(28, 205), dp(12), dp(4), dp(12), dp(8)));
+            tabs.setElevation(dp(6));
+        } else tabs.setBackground(themed() ? topBackground() : new ColorDrawable(Color.rgb(247,247,247)));
         tabs.setPadding(0, dp(6), 0, dp(8));
         String[][] items = {{"wechat", "chat", "微信"}, {"contacts", "contacts", "通讯录"},
                 {"discover", "discover", "发现"}, {"me", "me", "我"}};
@@ -4665,7 +4762,7 @@ public class MainActivity extends Activity {
             cell.setGravity(Gravity.CENTER);
             cell.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             boolean selected = item[0].equals(active);
-            int color = selected ? TEXT : GREY;
+            int color = selected ? (glassTheme() ? Color.rgb(70,106,134) : TEXT) : GREY;
             ImageView icon = new ImageView(this);
             String iconName = themed()
                     ? "tab_t" + themeId() + "_" + item[1] + (selected ? "_on" : "_off")
@@ -4820,6 +4917,7 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(10), dp(14), dp(10));
+        if (glassTheme()) { row.setBackground(glassInset(20, 185, 10, 3)); row.setElevation(dp(2)); }
         TextView iconView = tv(icon, 20, Color.WHITE, true);
         iconView.setGravity(Gravity.CENTER);
         iconView.setBackground(round(TEXT, 6));
@@ -4846,6 +4944,7 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(9), dp(14), dp(9));
+        if (glassTheme()) { row.setBackground(glassInset(20, 185, 10, 3)); row.setElevation(dp(2)); }
         row.addView(avatarView(c, 44));
         TextView t = tv(displayName(c), 16, TEXT, false);
         t.setPadding(dp(14), 0, 0, 0);
@@ -5258,7 +5357,7 @@ public class MainActivity extends Activity {
     private LinearLayout emojiPanel(Contact c) {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(Color.rgb(247, 247, 247));
+        if (glassTheme()) panel.setBackground(glassBar()); else panel.setBackgroundColor(Color.rgb(247, 247, 247));
         panel.setPadding(dp(10), dp(8), dp(10), dp(10));
 
         java.util.List<String> tabs = new java.util.ArrayList<>();
@@ -6022,7 +6121,7 @@ public class MainActivity extends Activity {
         list.setBackgroundColor(cardColor());
         TextView search = tv("🔍  搜索", 15, GREY, false);
         search.setGravity(Gravity.CENTER);
-        search.setBackground(round(Color.WHITE, 6));
+        search.setBackground(glassTheme() ? glassState(19, 170) : round(Color.WHITE, 6));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
         sp.setMargins(dp(10), dp(8), dp(10), dp(8));
@@ -6169,7 +6268,7 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         TextView search = tv("🔍  微信号/手机号", 15, GREY, false);
         search.setGravity(Gravity.CENTER);
-        search.setBackground(round(Color.WHITE, 6));
+        search.setBackground(glassTheme() ? glassState(19, 170) : round(Color.WHITE, 6));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         sp.setMargins(dp(12), dp(12), dp(12), dp(12));
@@ -6344,12 +6443,14 @@ public class MainActivity extends Activity {
         voice.setPadding(dp(4), dp(4), dp(4), dp(4));
         voice.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         voice.setOnClickListener(v -> toast("语音功能还没长出来，先打字陪我聊嘛"));
+        if (glassTheme()) voice.setBackground(glassState(20, 110));
         inputBar.addView(voice);
 
         input = new EditText(this);
         input.setHint("");
         input.setTextSize(16);
-        input.setBackground(round(Color.WHITE, 6));
+        input.setBackground(glassTheme() ? glassDrawable(20, 200) : round(Color.WHITE, 6));
+        if (glassTheme()) input.setTextColor(TEXT);
         input.setPadding(dp(10), dp(8), dp(10), dp(8));
         input.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         inputBar.addView(input);
@@ -6360,6 +6461,7 @@ public class MainActivity extends Activity {
         emoji.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         emoji.setOnClickListener(v -> { emojiPanelOpen = !emojiPanelOpen; openChatKeepPanel(c); });
         emojiButtonView = emoji;
+        if (glassTheme()) emoji.setBackground(glassState(20, 110));
         inputBar.addView(emoji);
 
         ImageView plus = new ImageView(this);
@@ -6391,13 +6493,21 @@ public class MainActivity extends Activity {
                 }
             }).show();
         });
+        if (glassTheme()) plus.setBackground(glassState(20, 110));
         inputBar.addView(plus);
 
         Button send = new Button(this);
         send.setText("发送");
         send.setTextColor(Color.WHITE);
         send.setTextSize(15);
-        send.setBackground(round(GREEN, 6));
+        if (glassTheme()) {
+            GradientDrawable sg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.rgb(110,147,176), Color.rgb(70,106,134)});
+            sg.setCornerRadius(dp(20));
+            sg.setStroke(Math.max(1, dp(1)), Color.argb(170, 255, 255, 255));
+            send.setBackground(sg);
+        } else send.setBackground(round(GREEN, 6));
+        if (glassTheme()) send.setTextColor(Color.WHITE);
         send.setLayoutParams(new LinearLayout.LayoutParams(dp(62), dp(40)));
         send.setOnClickListener(v -> sendMessage());
         send.setVisibility(View.GONE);
@@ -6625,7 +6735,15 @@ public class MainActivity extends Activity {
         if (!typing) bubble.setOnLongClickListener(v -> {
             showMessageMenu(text, mine); return true;
         });
-        bubble.setBackground(round(mine ? BUBBLE_ME : (themeId()==3 ? Color.rgb(238,238,238) : Color.WHITE), 8));
+        if (glassTheme()) {
+            GradientDrawable bgd = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    mine ? new int[]{Color.argb(225, 207, 226, 240), Color.argb(225, 178, 205, 228)}
+                         : new int[]{Color.argb(215, 255, 255, 255), Color.argb(215, 238, 245, 250)});
+            bgd.setCornerRadius(dp(8));
+            bgd.setStroke(Math.max(1, dp(1)), Color.argb(160, 255, 255, 255));
+            bubble.setBackground(bgd);
+            bubble.setElevation(dp(1));
+        } else bubble.setBackground(round(mine ? BUBBLE_ME : (themeId()==3 ? Color.rgb(238,238,238) : Color.WHITE), 8));
         bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
         bubble.setMaxWidth(dp(250));
         if (typing) bubble.setTextColor(GREY);
@@ -7014,7 +7132,7 @@ public class MainActivity extends Activity {
                 if (o == null) continue;
                 TextView item = tv(o.optString("from") + "：" + o.optString("text"),
                         15, TEXT, false);
-                item.setBackground(round(Color.WHITE, 10));
+                item.setBackground(glassTheme() ? glassDrawable(16, 185) : round(Color.WHITE, 10));
                 item.setPadding(dp(12), dp(10), dp(12), dp(10));
                 LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -7727,7 +7845,7 @@ public class MainActivity extends Activity {
         e.setText(value);
         e.setHint(hint);
         e.setTextSize(15);
-        e.setBackground(round(Color.WHITE, 8));
+        e.setBackground(glassTheme() ? glassDrawable(16, 200) : round(Color.WHITE, 8));
         e.setPadding(dp(12), dp(10), dp(12), dp(10));
         e.setSingleLine(!multi);
         if (multi) { e.setMinLines(3); e.setGravity(Gravity.TOP); }
@@ -7761,7 +7879,17 @@ public class MainActivity extends Activity {
         b.setText(text);
         b.setTextColor(fg);
         b.setTextSize(16);
-        b.setBackground(round(bg, 8));
+        if (glassTheme()) {
+            if (bg == Color.WHITE) b.setBackground(glassState(24, 200));
+            else {
+                GradientDrawable bgd = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[]{Color.rgb(110,147,176), Color.rgb(70,106,134)});
+                bgd.setCornerRadius(dp(24));
+                bgd.setStroke(Math.max(1, dp(1)), Color.argb(170, 255, 255, 255));
+                b.setBackground(bgd);
+            }
+            b.setElevation(dp(2));
+        } else b.setBackground(round(bg, 8));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
         bp.topMargin = dp(14);
@@ -8159,7 +8287,7 @@ public class MainActivity extends Activity {
     private LinearLayout labCard(String title, String desc) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(round(Color.WHITE, 12));
+        card.setBackground(glassTheme() ? glassDrawable(20, 185) : round(Color.WHITE, 12));
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -8923,7 +9051,8 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundColor(cardColor());
+        if (glassTheme()) { row.setBackground(glassInset(20, 185, 12, 3)); row.setElevation(dp(2)); }
+        else row.setBackgroundColor(cardColor());
         row.setPadding(dp(16), dp(15), dp(16), dp(15));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
@@ -8954,7 +9083,8 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundColor(cardColor());
+        if (glassTheme()) { row.setBackground(glassInset(20, 185, 12, 3)); row.setElevation(dp(2)); }
+        else row.setBackgroundColor(cardColor());
         row.setPadding(dp(16), dp(15), dp(16), dp(15));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
@@ -9167,7 +9297,7 @@ public class MainActivity extends Activity {
         LinearLayout momentsBar = new LinearLayout(this);
         momentsBar.setOrientation(LinearLayout.HORIZONTAL);
         momentsBar.setGravity(Gravity.CENTER_VERTICAL);
-        momentsBar.setBackgroundColor(Color.rgb(247, 247, 247));
+        if (glassTheme()) { momentsBar.setBackground(glassBar()); momentsBar.setElevation(dp(4)); } else momentsBar.setBackgroundColor(Color.rgb(247, 247, 247));
         momentsBar.setPadding(dp(8), dp(8), dp(12), dp(8));
         momentsBar.setAlpha(0f);
         momentsBar.setVisibility(View.INVISIBLE);
@@ -9282,7 +9412,7 @@ public class MainActivity extends Activity {
                 || (comments != null && comments.length() > 0)) {
             LinearLayout likeBox = new LinearLayout(this);
             likeBox.setOrientation(LinearLayout.VERTICAL);
-            likeBox.setBackground(round(Color.rgb(247, 247, 247), 6));
+            likeBox.setBackground(glassTheme() ? glassDrawable(10, 185) : round(Color.rgb(247, 247, 247), 6));
             likeBox.setPadding(dp(10), dp(7), dp(10), dp(7));
             LinearLayout.LayoutParams lbp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -9324,7 +9454,7 @@ public class MainActivity extends Activity {
         foot.addView(time);
         TextView more = tv("··", 18, Color.rgb(70, 80, 95), true);
         more.setGravity(Gravity.CENTER);
-        more.setBackground(round(Color.rgb(247, 247, 247), 6));
+        more.setBackground(glassTheme() ? glassDrawable(10, 185) : round(Color.rgb(247, 247, 247), 6));
         more.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(26)));
         more.setOnClickListener(v -> {
             PopupMenu menu = new PopupMenu(this, v);
@@ -9720,7 +9850,7 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Color.rgb(247, 247, 247));
+        if (glassTheme()) bar.setBackground(glassBar()); else bar.setBackgroundColor(Color.rgb(247, 247, 247));
         bar.setPadding(dp(8), dp(8), dp(12), dp(8));
         TextView back = tv("‹", 30, TEXT, false);
         back.setGravity(Gravity.CENTER);
@@ -10391,7 +10521,7 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Color.rgb(247, 247, 247));
+        if (glassTheme()) bar.setBackground(glassBar()); else bar.setBackgroundColor(Color.rgb(247, 247, 247));
         bar.setPadding(dp(8), dp(10), dp(8), dp(10));
         TextView back = tv("‹", 30, TEXT, false);
         back.setGravity(Gravity.CENTER);
