@@ -482,7 +482,9 @@ public class MainActivity extends Activity {
     }
 
     private void goBack() {
-        if ("momentsnotices".equals(screen)) showMoments();
+        if ("game".equals(screen)) showGames();
+        else if ("games".equals(screen)) showTab("discover");
+        else if ("momentsnotices".equals(screen)) showMoments();
         else if ("moments".equals(screen)) {
             if (momentsFromNotices) { momentsFromNotices = false; showMomentsNotices(); }
             else if (momentsFilter != null) showProfile(); else showTab("discover");
@@ -774,7 +776,7 @@ public class MainActivity extends Activity {
             box.addView(discoverRow(R.drawable.icon_music, "听一听",
                     v -> { openChat(contacts.get(0)); input.setText("陪我听听歌聊聊天吧"); }));
             box.addView(discoverRow(R.drawable.icon_game, "游戏",
-                    v -> { openChat(contacts.get(0)); input.setText("我们聊聊无畏契约吧"); }));
+                    v -> showGames()));
             root.addView(box);
         } else {
             root.addView(topBar("我", false, null, ""));
@@ -11616,5 +11618,1029 @@ public class MainActivity extends Activity {
         e.setLayoutParams(p);
         return e;
     }
+
+    // ================= 发现-游戏 =================
+    private int gameToken = 0;
+    private final android.os.Handler gameHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Random gameRnd = new Random();
+    private static final int[] GAME_CAT_FACES = {
+            R.drawable.avatar_bodian, R.drawable.avatar_xiaoxiao, R.drawable.avatar_tuanzi,
+            R.drawable.avatar_yunyun, R.drawable.avatar_niannian, R.drawable.sticker_cat,
+            R.drawable.sticker_cat2, R.drawable.sticker_heart, R.drawable.sticker_star,
+            R.drawable.sticker_moon};
+
+    private void gameVibrate(long ms) {
+        try {
+            android.os.Vibrator v = (android.os.Vibrator) getSystemService(VIBRATOR_SERVICE);
+            if (v != null) v.vibrate(android.os.VibrationEffect.createOneShot(
+                    ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (Exception ignored) {}
+    }
+
+    private void gamePop(View v) {
+        if (v == null) return;
+        v.setScaleX(0.82f); v.setScaleY(0.82f);
+        v.animate().scaleX(1.07f).scaleY(1.07f).setDuration(110)
+                .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(90).start())
+                .start();
+    }
+
+    private GradientDrawable gameCard(int color, float radius, int strokeColor) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radius));
+        if (strokeColor != 0) g.setStroke(dp(1), strokeColor);
+        return g;
+    }
+
+    private TextView gameBtn(String text, boolean primary, View.OnClickListener click) {
+        TextView b = tv(text, 15, primary ? Color.WHITE : TEXT, true);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(20), dp(11), dp(20), dp(11));
+        b.setBackground(gameCard(primary ? Color.rgb(28, 28, 28) : cardColor(), 999,
+                primary ? 0 : LINE));
+        b.setOnClickListener(v -> { gamePop(v); click.onClick(v); });
+        return b;
+    }
+
+    private LinearLayout gameStatPill(String label, String value) {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setGravity(Gravity.CENTER);
+        p.setBackground(gameCard(cardColor(), 16, LINE));
+        p.setPadding(dp(6), dp(8), dp(6), dp(8));
+        TextView l = tv(label, 11, GREY, false);
+        l.setGravity(Gravity.CENTER);
+        TextView val = tv(value, 17, TEXT, true);
+        val.setGravity(Gravity.CENTER);
+        p.addView(l); p.addView(val);
+        p.setTag(val);
+        return p;
+    }
+
+    private void gameSetStat(LinearLayout pill, String value) {
+        ((TextView) pill.getTag()).setText(value);
+    }
+
+    /** 小猫陪玩气泡，返回可更新文案的 TextView。 */
+    private TextView gameCatBar(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.topMargin = dp(14);
+        row.setLayoutParams(rp);
+        row.addView(avatarView(R.drawable.avatar_niannian, 38));
+        TextView bubble = tv("念念陪你玩，输了不许哭鼻子哦", 14, TEXT, false);
+        bubble.setBackground(gameCard(cardColor(), 16, LINE));
+        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        bp.leftMargin = dp(10);
+        bubble.setLayoutParams(bp);
+        row.addView(bubble);
+        parent.addView(row);
+        return bubble;
+    }
+
+    private void gameSay(TextView bubble, String[] pool) {
+        if (bubble == null || pool.length == 0) return;
+        bubble.setText(pool[gameRnd.nextInt(pool.length)]);
+        gamePop(bubble);
+    }
+
+    private LinearLayout gameShell(String title) {
+        screen = "game";
+        gameToken++;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar(title, true, null, ""));
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(14), dp(18), dp(18));
+        content.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        root.addView(content);
+        setRoot(root);
+        return content;
+    }
+
+    private LinearLayout gameStatRow(LinearLayout parent, LinearLayout... pills) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < pills.length; i++) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            if (i > 0) p.leftMargin = dp(10);
+            pills[i].setLayoutParams(p);
+            row.addView(pills[i]);
+        }
+        parent.addView(row);
+        return row;
+    }
+
+    private void gameChips(LinearLayout parent, String[] names, int selected,
+                           java.util.function.IntConsumer onPick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.topMargin = dp(12);
+        row.setLayoutParams(rp);
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            TextView chip = tv(names[i], 13, i == selected ? Color.WHITE : GREY, i == selected);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(16), dp(7), dp(16), dp(7));
+            chip.setBackground(gameCard(i == selected ? Color.rgb(28, 28, 28) : cardColor(),
+                    999, i == selected ? 0 : LINE));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) cp.leftMargin = dp(8);
+            chip.setLayoutParams(cp);
+            chip.setOnClickListener(v -> onPick.accept(idx));
+            row.addView(chip);
+        }
+        parent.addView(row);
+    }
+
+    private void gameCelebrate(String title, String msg, Runnable again) {
+        gameVibrate(60);
+        gameHandler.postDelayed(() -> gameVibrate(60), 140);
+        gameHandler.postDelayed(() -> gameVibrate(120), 300);
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(msg)
+                .setPositiveButton("再来一局", (d, w) -> again.run())
+                .setNegativeButton("回游戏列表", (d, w) -> showGames())
+                .setCancelable(true)
+                .show();
+    }
+
+    private int gameBoardDp() {
+        int w = getResources().getDisplayMetrics().widthPixels;
+        return Math.min(w - dp(36), dp(380));
+    }
+
+    private void showGames() {
+        screen = "games";
+        gameToken++;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar("游戏", true, null, ""));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(16), dp(18), dp(24));
+        TextView head = tv("小猫游戏厅", 22, TEXT, true);
+        box.addView(head);
+        TextView sub = tv("离线也能玩，念念在旁边给你加油（和吐槽）", 13, GREY, false);
+        sub.setPadding(0, dp(4), 0, dp(14));
+        box.addView(sub);
+        int memBest = prefs.getInt("game_best_memory_1", 0);
+        int g2048Best = prefs.getInt("game_best_2048", 0);
+        int whackBest = prefs.getInt("game_best_whack_1", 0);
+        int mineBest = prefs.getInt("game_best_mine_0", 0);
+        box.addView(gameEntry(R.drawable.sticker_cat, "小猫翻翻乐",
+                "翻牌找配对，连对有连击加分",
+                memBest > 0 ? "普通最佳 " + memBest + " 秒" : "还没玩过",
+                v -> showMemoryGame(1)));
+        box.addView(gameEntry(R.drawable.avatar_tuanzi, "合成大猫",
+                "滑动合并，小奶猫一路长成大猫王",
+                g2048Best > 0 ? "最高分 " + g2048Best : "还没玩过",
+                v -> show2048Game()));
+        box.addView(gameEntry(R.drawable.avatar_xiaoxiao, "点小猫",
+                "小猫冒头就点它，爱心猫加分、炸毛猫扣分",
+                whackBest > 0 ? "正常最佳 " + whackBest + " 分" : "还没玩过",
+                v -> showWhackGame(1)));
+        box.addView(gameEntry(R.drawable.sticker_moon, "小猫扫雷",
+                "插旗标雷，挖开整片空地超解压",
+                mineBest > 0 ? "简单最佳 " + mineBest + " 秒" : "还没玩过",
+                v -> showMineGame(0)));
+        scroll.addView(box);
+        root.addView(scroll);
+        setRoot(root);
+    }
+
+    private LinearLayout gameEntry(int icon, String name, String desc, String best,
+                                   View.OnClickListener click) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(gameCard(cardColor(), 20, LINE));
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cp.bottomMargin = dp(12);
+        card.setLayoutParams(cp);
+        card.addView(avatarView(icon, 54));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        tp.leftMargin = dp(14);
+        texts.setLayoutParams(tp);
+        texts.addView(tv(name, 17, TEXT, true));
+        TextView d = tv(desc, 13, GREY, false);
+        d.setPadding(0, dp(3), 0, 0);
+        texts.addView(d);
+        TextView b = tv(best, 12, GREY, false);
+        b.setPadding(0, dp(5), 0, 0);
+        texts.addView(b);
+        card.addView(texts);
+        TextView arrow = tv("›", 22, GREY, false);
+        card.addView(arrow);
+        card.setOnClickListener(v -> { gamePop(card); click.onClick(v); });
+        return card;
+    }
+
+    // ---------- 小猫翻翻乐 ----------
+    private void showMemoryGame(int level) {
+        LinearLayout content = gameShell("小猫翻翻乐");
+        final int token = gameToken;
+        final int cols = level == 0 ? 3 : 4;
+        final int rows = level == 0 ? 4 : (level == 1 ? 4 : 5);
+        final int pairs = cols * rows / 2;
+        final int[] deck = CatGames.memoryDeck(pairs, gameRnd);
+        final boolean[] faceUp = new boolean[deck.length];
+        final boolean[] matched = new boolean[deck.length];
+        final int[] first = {-1};
+        final int[] steps = {0}, combo = {0}, score = {0}, matchedPairs = {0};
+        final long[] startAt = {0};
+        final boolean[] locked = {true}, done = {false};
+
+        LinearLayout timePill = gameStatPill("时间", "0 秒");
+        LinearLayout stepPill = gameStatPill("步数", "0");
+        LinearLayout scorePill = gameStatPill("得分", "0");
+        int best = prefs.getInt("game_best_memory_" + level, 0);
+        LinearLayout bestPill = gameStatPill("最佳", best > 0 ? best + " 秒" : "—");
+        gameStatRow(content, timePill, stepPill, scorePill, bestPill);
+        gameChips(content, new String[]{"简单 3×4", "普通 4×4", "挑战 4×5"}, level,
+                idx -> showMemoryGame(idx));
+
+        int board = gameBoardDp();
+        int cell = (board - dp(8) * (cols - 1)) / cols;
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gp.topMargin = dp(16);
+        grid.setLayoutParams(gp);
+        final FrameLayout[] cards = new FrameLayout[deck.length];
+        final TextView[] backs = new TextView[deck.length];
+        final ImageView[] fronts = new ImageView[deck.length];
+        TextView say = gameCatBarPlaceholder(content);
+        for (int r = 0; r < rows; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER);
+            if (r > 0) {
+                LinearLayout.LayoutParams rp2 = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rp2.topMargin = dp(8);
+                row.setLayoutParams(rp2);
+            }
+            for (int c = 0; c < cols; c++) {
+                final int idx = r * cols + c;
+                FrameLayout card = new FrameLayout(this);
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(cell, cell);
+                if (c > 0) cp.leftMargin = dp(8);
+                card.setLayoutParams(cp);
+                TextView back = tv("🐾", 22, Color.WHITE, false);
+                back.setGravity(Gravity.CENTER);
+                back.setBackground(gameCard(Color.rgb(35, 35, 35), 16, 0));
+                back.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                ImageView front = new ImageView(this);
+                front.setImageResource(GAME_CAT_FACES[deck[idx] % GAME_CAT_FACES.length]);
+                front.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                front.setBackground(gameCard(Color.WHITE, 16, LINE));
+                front.setPadding(dp(4), dp(4), dp(4), dp(4));
+                front.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                front.setVisibility(View.INVISIBLE);
+                card.addView(back);
+                card.addView(front);
+                cards[idx] = card; backs[idx] = back; fronts[idx] = front;
+                card.setOnClickListener(v -> {
+                    if (locked[0] || done[0] || faceUp[idx] || matched[idx]) return;
+                    faceUp[idx] = true;
+                    flipCard(card, back, front, true);
+                    gameVibrate(15);
+                    if (first[0] < 0) { first[0] = idx; return; }
+                    steps[0]++;
+                    gameSetStat(stepPill, String.valueOf(steps[0]));
+                    final int a = first[0];
+                    first[0] = -1;
+                    if (deck[a] == deck[idx]) {
+                        matched[a] = matched[idx] = true;
+                        matchedPairs[0]++;
+                        combo[0]++;
+                        int gain = 100 + (combo[0] - 1) * 50;
+                        score[0] += gain;
+                        gameSetStat(scorePill, String.valueOf(score[0]));
+                        gamePop(cards[a]); gamePop(cards[idx]);
+                        gameVibrate(35);
+                        if (combo[0] >= 3)
+                            say.setText(combo[0] + " 连击！怡宝记性开挂了吧");
+                        else if (combo[0] == 2)
+                            gameSay(say, new String[]{"两连对，手感来了！", "就是它俩，眼力不错嘛"});
+                        else
+                            gameSay(say, new String[]{"配对成功，喵呜~", "找到一对啦，继续继续"});
+                        if (matchedPairs[0] == pairs) {
+                            done[0] = true;
+                            int secs = (int) ((System.currentTimeMillis() - startAt[0]) / 1000);
+                            int oldBest = prefs.getInt("game_best_memory_" + level, 0);
+                            boolean record = oldBest == 0 || secs < oldBest;
+                            if (record) prefs.edit()
+                                    .putInt("game_best_memory_" + level, secs).apply();
+                            String stars = steps[0] <= pairs + 4 ? "★★★"
+                                    : steps[0] <= pairs * 2 ? "★★☆" : "★☆☆";
+                            gameHandler.postDelayed(() -> {
+                                if (token != gameToken) return;
+                                gameCelebrate("全部配对成功 " + stars,
+                                        "用时 " + secs + " 秒 · " + steps[0] + " 步 · 得分 " + score[0]
+                                                + (record ? "\n新纪录！念念都看呆了" : "\n最佳 " + oldBest + " 秒，再冲一次？"),
+                                        () -> showMemoryGame(level));
+                            }, 450);
+                        }
+                    } else {
+                        combo[0] = 0;
+                        locked[0] = true;
+                        gameSay(say, new String[]{"不是一对哦，我可都记着呢",
+                                "嘿嘿，翻错啦", "这只刚才见过，在哪来着…"});
+                        gameHandler.postDelayed(() -> {
+                            if (token != gameToken) return;
+                            faceUp[a] = faceUp[idx] = false;
+                            flipCard(cards[a], backs[a], fronts[a], false);
+                            flipCard(cards[idx], backs[idx], fronts[idx], false);
+                            locked[0] = false;
+                        }, 650);
+                    }
+                });
+                row.addView(card);
+            }
+            grid.addView(row);
+        }
+        content.addView(grid);
+        // 把陪玩气泡移到牌桌下面
+        content.removeView((View) say.getParent());
+        content.addView((View) say.getParent());
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brp.topMargin = dp(16);
+        btnRow.setLayoutParams(brp);
+        btnRow.addView(gameBtn("重新洗牌", true, v -> showMemoryGame(level)));
+        content.addView(btnRow);
+
+        // 开局偷看 1 秒
+        say.setText("先偷看 1 秒，记好小猫们的位置哦");
+        for (int i = 0; i < deck.length; i++) {
+            backs[i].setVisibility(View.INVISIBLE);
+            fronts[i].setVisibility(View.VISIBLE);
+        }
+        gameHandler.postDelayed(() -> {
+            if (token != gameToken) return;
+            for (int i = 0; i < deck.length; i++) {
+                backs[i].setVisibility(View.VISIBLE);
+                fronts[i].setVisibility(View.INVISIBLE);
+            }
+            locked[0] = false;
+            startAt[0] = System.currentTimeMillis();
+            say.setText("开始！翻开两张一样的小猫");
+            Runnable tick = new Runnable() {
+                @Override public void run() {
+                    if (token != gameToken || done[0]) return;
+                    int secs = (int) ((System.currentTimeMillis() - startAt[0]) / 1000);
+                    gameSetStat(timePill, secs + " 秒");
+                    gameHandler.postDelayed(this, 500);
+                }
+            };
+            gameHandler.postDelayed(tick, 500);
+        }, 1100);
+    }
+
+    private TextView gameCatBarPlaceholder(LinearLayout content) {
+        return gameCatBar(content);
+    }
+
+    private void flipCard(View card, View back, View front, boolean showFront) {
+        card.animate().scaleX(0f).setDuration(90).withEndAction(() -> {
+            back.setVisibility(showFront ? View.INVISIBLE : View.VISIBLE);
+            front.setVisibility(showFront ? View.VISIBLE : View.INVISIBLE);
+            card.animate().scaleX(1f).setDuration(90).start();
+        }).start();
+    }
+
+    // ---------- 合成大猫 2048 ----------
+    private static final String[] CAT2048_NAMES = {"", "小奶猫", "奶猫", "小猫", "猫猫",
+            "大猫", "胖猫", "猫老大", "猫王", "大猫王", "猫皇", "传说猫神"};
+
+    private void show2048Game() {
+        LinearLayout content = gameShell("合成大猫");
+        final int token = gameToken;
+        final int[][] board = new int[4][4];
+        final int[][] prevBoard = new int[4][4];
+        final int[] score = {0}, prevScore = {0};
+        final boolean[] canUndo = {false}, won = {false}, over = {false};
+        CatGames.spawn2048(board, gameRnd);
+        CatGames.spawn2048(board, gameRnd);
+
+        LinearLayout scorePill = gameStatPill("得分", "0");
+        int best = prefs.getInt("game_best_2048", 0);
+        LinearLayout bestPill = gameStatPill("最高分", String.valueOf(best));
+        LinearLayout maxPill = gameStatPill("最大猫", "小奶猫");
+        gameStatRow(content, scorePill, bestPill, maxPill);
+
+        int boardPx = gameBoardDp();
+        int cell = (boardPx - dp(16) - dp(8) * 3) / 4;
+        LinearLayout boardView = new LinearLayout(this);
+        boardView.setOrientation(LinearLayout.VERTICAL);
+        boardView.setBackground(gameCard(Color.rgb(45, 45, 45), 20, 0));
+        boardView.setPadding(dp(8), dp(8), dp(8), dp(8));
+        LinearLayout.LayoutParams bvp = new LinearLayout.LayoutParams(boardPx,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        bvp.topMargin = dp(16);
+        bvp.gravity = Gravity.CENTER_HORIZONTAL;
+        boardView.setLayoutParams(bvp);
+        final TextView[][] cells = new TextView[4][4];
+        for (int i = 0; i < 4; i++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            if (i > 0) {
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rp.topMargin = dp(8);
+                row.setLayoutParams(rp);
+            }
+            for (int j = 0; j < 4; j++) {
+                TextView t = tv("", 15, TEXT, true);
+                t.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(cell, cell);
+                if (j > 0) cp.leftMargin = dp(8);
+                t.setLayoutParams(cp);
+                cells[i][j] = t;
+                row.addView(t);
+            }
+            boardView.addView(row);
+        }
+        content.addView(boardView);
+        TextView say = gameCatBar(content);
+        say.setText("滑动棋盘合并小猫，合成 2048 大猫王！");
+
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            int max = 0;
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < 4; j++) {
+                    int v = board[i][j];
+                    max = Math.max(max, v);
+                    TextView t = cells[i][j];
+                    if (v == 0) {
+                        t.setText("");
+                        t.setBackground(gameCard(Color.rgb(70, 70, 70), 14, 0));
+                    } else {
+                        int lv = Integer.numberOfTrailingZeros(v); // 2->1 ... 2048->11
+                        int shade = Math.max(30, 245 - lv * 20);
+                        t.setBackground(gameCard(Color.rgb(shade, shade, shade), 14, 0));
+                        t.setTextColor(shade < 130 ? Color.WHITE : TEXT);
+                        t.setText(CAT2048_NAMES[Math.min(lv, 11)] + "\n" + v);
+                        t.setTextSize(v >= 1024 ? 13 : 15);
+                    }
+                }
+            gameSetStat(scorePill, String.valueOf(score[0]));
+            if (max > 0) gameSetStat(maxPill,
+                    CAT2048_NAMES[Math.min(Integer.numberOfTrailingZeros(max), 11)]);
+        };
+        render[0].run();
+
+        final java.util.function.IntConsumer doMove = dir -> {
+            if (over[0]) return;
+            int[][] before = new int[4][4];
+            for (int i = 0; i < 4; i++) before[i] = board[i].clone();
+            CatGames.MoveResult r = CatGames.move2048(board, dir);
+            if (!r.changed) {
+                gameSay(say, new String[]{"这边挤不动啦，换个方向", "小猫们贴墙了，滑别边"});
+                return;
+            }
+            for (int i = 0; i < 4; i++) prevBoard[i] = before[i].clone();
+            prevScore[0] = score[0];
+            canUndo[0] = true;
+            score[0] += r.gained;
+            CatGames.spawn2048(board, gameRnd);
+            render[0].run();
+            int merges = 0;
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < 4; j++)
+                    if (board[i][j] > before[i][j] && board[i][j] >= 4) {
+                        merges++;
+                        gamePop(cells[i][j]);
+                    }
+            if (r.gained > 0) gameVibrate(merges >= 2 ? 45 : 20);
+            int bestNow = prefs.getInt("game_best_2048", 0);
+            if (score[0] > bestNow) {
+                prefs.edit().putInt("game_best_2048", score[0]).apply();
+                gameSetStat(bestPill, String.valueOf(score[0]));
+            }
+            if (!won[0] && CatGames.hasTile(board, 2048)) {
+                won[0] = true;
+                gameCelebrate("合成大猫王啦！",
+                        "得分 " + score[0] + "，怡宝是猫界造物主。可以继续冲传说猫神哦",
+                        () -> show2048Game());
+                return;
+            }
+            if (merges >= 2) say.setText(merges + " 处同时合体，这一步太帅了！");
+            else if (CatGames.hasTile(board, 512) && r.gained >= 512)
+                gameSay(say, new String[]{"猫王在招手了，稳住！", "大猫出没，棋盘要满啦"});
+            else if (r.gained >= 128)
+                gameSay(say, new String[]{"合体成功，小猫长大啦", "这只猫有点分量了哦"});
+            if (!CatGames.canMove2048(board)) {
+                over[0] = true;
+                gameHandler.postDelayed(() -> {
+                    if (token != gameToken) return;
+                    gameCelebrate("棋盘满啦",
+                            "最终得分 " + score[0] + "，最高分 "
+                                    + prefs.getInt("game_best_2048", 0) + "\n差一点点，再来一局？",
+                            () -> show2048Game());
+                }, 400);
+            }
+        };
+
+        final float[] downXY = new float[2];
+        boardView.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                downXY[0] = e.getX(); downXY[1] = e.getY();
+                return true;
+            }
+            if (e.getAction() == MotionEvent.ACTION_UP) {
+                float dx = e.getX() - downXY[0], dy = e.getY() - downXY[1];
+                if (Math.max(Math.abs(dx), Math.abs(dy)) > dp(28)) {
+                    if (Math.abs(dx) > Math.abs(dy))
+                        doMove.accept(dx > 0 ? CatGames.DIR_RIGHT : CatGames.DIR_LEFT);
+                    else
+                        doMove.accept(dy > 0 ? CatGames.DIR_DOWN : CatGames.DIR_UP);
+                }
+                return true;
+            }
+            return true;
+        });
+
+        LinearLayout dirRow = new LinearLayout(this);
+        dirRow.setOrientation(LinearLayout.HORIZONTAL);
+        dirRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams drp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        drp.topMargin = dp(14);
+        dirRow.setLayoutParams(drp);
+        String[] arrows = {"◀", "▲", "▼", "▶"};
+        int[] dirs = {CatGames.DIR_LEFT, CatGames.DIR_UP, CatGames.DIR_DOWN, CatGames.DIR_RIGHT};
+        for (int i = 0; i < 4; i++) {
+            final int d = dirs[i];
+            TextView b = gameBtn(arrows[i], false, v -> doMove.accept(d));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) bp.leftMargin = dp(10);
+            b.setLayoutParams(bp);
+            dirRow.addView(b);
+        }
+        content.addView(dirRow);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brp.topMargin = dp(12);
+        btnRow.setLayoutParams(brp);
+        TextView undo = gameBtn("悔一步", false, v -> {
+            if (!canUndo[0]) { toast("没有可以悔的步啦"); return; }
+            for (int i = 0; i < 4; i++) board[i] = prevBoard[i].clone();
+            score[0] = prevScore[0];
+            canUndo[0] = false; over[0] = false;
+            render[0].run();
+            say.setText("悔棋成功，念念假装没看见");
+        });
+        btnRow.addView(undo);
+        TextView restart = gameBtn("重新开始", true, v -> show2048Game());
+        LinearLayout.LayoutParams rsp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rsp.leftMargin = dp(12);
+        restart.setLayoutParams(rsp);
+        btnRow.addView(restart);
+        content.addView(btnRow);
+    }
+
+    // ---------- 点小猫 ----------
+    private void showWhackGame(int level) {
+        LinearLayout content = gameShell("点小猫");
+        final int token = gameToken;
+        final int totalSecs = level == 0 ? 40 : (level == 1 ? 30 : 20);
+        final float speedMul = level == 0 ? 1.25f : (level == 1 ? 1f : 0.72f);
+        final int[] score = {0}, combo = {0}, hits = {0}, left = {totalSecs};
+        final int[] active = {-1}, activeType = {0}; // 0 普通 1 爱心猫 2 炸毛猫
+        final boolean[] running = {false}, started = {false};
+
+        LinearLayout timePill = gameStatPill("剩余", totalSecs + " 秒");
+        LinearLayout scorePill = gameStatPill("得分", "0");
+        LinearLayout comboPill = gameStatPill("连击", "0");
+        int best = prefs.getInt("game_best_whack_" + level, 0);
+        LinearLayout bestPill = gameStatPill("最佳", best > 0 ? best + " 分" : "—");
+        gameStatRow(content, timePill, scorePill, comboPill, bestPill);
+        gameChips(content, new String[]{"悠闲 40 秒", "正常 30 秒", "手速 20 秒"}, level,
+                idx -> showWhackGame(idx));
+        TextView legend = tv("普通小猫 +10 · 爱心猫 +30 · 炸毛猫 −20 别点！连点有连击奖励",
+                12, GREY, false);
+        legend.setGravity(Gravity.CENTER);
+        legend.setPadding(0, dp(10), 0, 0);
+        content.addView(legend);
+
+        int boardPx = gameBoardDp();
+        int cell = (boardPx - dp(10) * 2) / 3;
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gp.topMargin = dp(14);
+        grid.setLayoutParams(gp);
+        final FrameLayout[] holes = new FrameLayout[9];
+        final ImageView[] cats = new ImageView[9];
+        final TextView[] floats = new TextView[9];
+        TextView say = gameCatBarPlaceholder(content);
+        for (int r = 0; r < 3; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER);
+            if (r > 0) {
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rp.topMargin = dp(10);
+                row.setLayoutParams(rp);
+            }
+            for (int c = 0; c < 3; c++) {
+                final int idx = r * 3 + c;
+                FrameLayout hole = new FrameLayout(this);
+                LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(cell, cell);
+                if (c > 0) hp.leftMargin = dp(10);
+                hole.setLayoutParams(hp);
+                View mound = new View(this);
+                mound.setBackground(gameCard(Color.rgb(225, 225, 225), 20, LINE));
+                mound.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                hole.addView(mound);
+                View pit = new View(this);
+                GradientDrawable pitBg = new GradientDrawable();
+                pitBg.setShape(GradientDrawable.OVAL);
+                pitBg.setColor(Color.rgb(60, 60, 60));
+                pit.setBackground(pitBg);
+                FrameLayout.LayoutParams pitP = new FrameLayout.LayoutParams(
+                        (int) (cell * 0.72), (int) (cell * 0.3));
+                pitP.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+                pitP.bottomMargin = dp(10);
+                pit.setLayoutParams(pitP);
+                hole.addView(pit);
+                ImageView cat = new ImageView(this);
+                cat.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                int catSize = (int) (cell * 0.78);
+                FrameLayout.LayoutParams catP = new FrameLayout.LayoutParams(catSize, catSize);
+                catP.gravity = Gravity.CENTER;
+                cat.setLayoutParams(catP);
+                cat.setVisibility(View.INVISIBLE);
+                hole.addView(cat);
+                TextView fl = tv("", 18, TEXT, true);
+                fl.setGravity(Gravity.CENTER);
+                fl.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                fl.setVisibility(View.INVISIBLE);
+                hole.addView(fl);
+                holes[idx] = hole; cats[idx] = cat; floats[idx] = fl;
+                hole.setOnClickListener(v -> {
+                    if (!running[0]) return;
+                    if (idx == active[0]) {
+                        int type = activeType[0];
+                        active[0] = -1;
+                        cats[idx].setVisibility(View.INVISIBLE);
+                        if (type == 2) {
+                            score[0] = Math.max(0, score[0] - 20);
+                            combo[0] = 0;
+                            gameVibrate(90);
+                            showFloat(floats[idx], "−20", Color.rgb(160, 60, 60));
+                            gameSay(say, new String[]{"哎呀点到炸毛猫了！",
+                                    "那只不能点，它会炸毛的"});
+                        } else {
+                            combo[0]++;
+                            hits[0]++;
+                            int gain = (type == 1 ? 30 : 10) + (combo[0] >= 5 ? 5 : 0);
+                            score[0] += gain;
+                            gameVibrate(25);
+                            showFloat(floats[idx], "+" + gain, TEXT);
+                            if (type == 1) say.setText("爱心猫！+30，运气爆棚");
+                            else if (combo[0] == 5) say.setText("5 连击！手速惊人");
+                            else if (combo[0] == 10) say.setText("10 连击！！小猫们都怕你了");
+                            else if (combo[0] > 10 && combo[0] % 5 == 0)
+                                say.setText(combo[0] + " 连击，停不下来啦");
+                        }
+                        gameSetStat(scorePill, String.valueOf(score[0]));
+                        gameSetStat(comboPill, String.valueOf(combo[0]));
+                    } else {
+                        combo[0] = 0;
+                        gameSetStat(comboPill, "0");
+                        gameVibrate(40);
+                        gameSay(say, new String[]{"点空啦，它跑了", "慢了半拍哦"});
+                    }
+                });
+                row.addView(hole);
+            }
+            grid.addView(row);
+        }
+        content.addView(grid);
+        content.removeView((View) say.getParent());
+        content.addView((View) say.getParent());
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brp.topMargin = dp(16);
+        btnRow.setLayoutParams(brp);
+        final TextView[] startBtn = new TextView[1];
+        startBtn[0] = gameBtn("开始点猫", true, v -> {
+            if (running[0]) return;
+            if (started[0]) { showWhackGame(level); return; }
+            started[0] = true;
+            running[0] = true;
+            startBtn[0].setText("再来一局");
+            say.setText("小猫们要冒头啦，盯紧洞口！");
+            Runnable spawn = new Runnable() {
+                @Override public void run() {
+                    if (token != gameToken || !running[0]) return;
+                    if (active[0] >= 0) cats[active[0]].setVisibility(View.INVISIBLE);
+                    int idx = gameRnd.nextInt(9);
+                    int roll = gameRnd.nextInt(100);
+                    activeType[0] = roll < 12 ? 1 : (roll < 27 ? 2 : 0);
+                    active[0] = idx;
+                    cats[idx].setImageResource(activeType[0] == 1 ? R.drawable.sticker_heart
+                            : activeType[0] == 2 ? R.drawable.avatar_shuangmao
+                            : GAME_CAT_FACES[gameRnd.nextInt(5)]);
+                    cats[idx].setVisibility(View.VISIBLE);
+                    cats[idx].setTranslationY(dp(26));
+                    cats[idx].setScaleX(0.7f); cats[idx].setScaleY(0.7f);
+                    cats[idx].animate().translationY(0).scaleX(1f).scaleY(1f)
+                            .setDuration(140).start();
+                    int interval = Math.round(
+                            CatGames.whackIntervalMs(left[0], totalSecs) * speedMul);
+                    gameHandler.postDelayed(this, interval);
+                }
+            };
+            gameHandler.post(spawn);
+            Runnable countdown = new Runnable() {
+                @Override public void run() {
+                    if (token != gameToken || !running[0]) return;
+                    left[0]--;
+                    gameSetStat(timePill, Math.max(0, left[0]) + " 秒");
+                    if (left[0] == 5) say.setText("最后 5 秒，冲呀！");
+                    if (left[0] <= 0) {
+                        running[0] = false;
+                        if (active[0] >= 0) cats[active[0]].setVisibility(View.INVISIBLE);
+                        active[0] = -1;
+                        int oldBest = prefs.getInt("game_best_whack_" + level, 0);
+                        boolean record = score[0] > oldBest;
+                        if (record) prefs.edit()
+                                .putInt("game_best_whack_" + level, score[0]).apply();
+                        String stars = score[0] >= 350 ? "★★★"
+                                : score[0] >= 220 ? "★★☆" : "★☆☆";
+                        gameCelebrate("时间到 " + stars,
+                                "得分 " + score[0] + " · 点中 " + hits[0] + " 只小猫"
+                                        + (record ? "\n新纪录！手速封神" : "\n最佳 " + oldBest + " 分，不服再来？"),
+                                () -> showWhackGame(level));
+                        return;
+                    }
+                    gameHandler.postDelayed(this, 1000);
+                }
+            };
+            gameHandler.postDelayed(countdown, 1000);
+        });
+        btnRow.addView(startBtn[0]);
+        content.addView(btnRow);
+        say.setText("点开始，小猫冒头就戳它，炸毛猫别碰哦");
+    }
+
+    private void showFloat(TextView fl, String text, int color) {
+        fl.setText(text);
+        fl.setTextColor(color);
+        fl.setVisibility(View.VISIBLE);
+        fl.setAlpha(1f);
+        fl.setTranslationY(0);
+        fl.animate().translationY(-dp(34)).alpha(0f).setDuration(550)
+                .withEndAction(() -> fl.setVisibility(View.INVISIBLE)).start();
+    }
+
+    // ---------- 小猫扫雷 ----------
+    private void showMineGame(int level) {
+        LinearLayout content = gameShell("小猫扫雷");
+        final int token = gameToken;
+        final int rows = 9, cols = 9;
+        final int mineCount = level == 0 ? 10 : (level == 1 ? 15 : 20);
+        final boolean[][] mine = new boolean[1][];
+        final boolean[] revealed = new boolean[rows * cols];
+        final boolean[] flagged = new boolean[rows * cols];
+        final boolean[] started = {false}, done = {false}, flagMode = {false};
+        final int[] revealedCount = {0}, flagCount = {0};
+        final long[] startAt = {0};
+
+        LinearLayout timePill = gameStatPill("时间", "0 秒");
+        LinearLayout minePill = gameStatPill("剩余雷", String.valueOf(mineCount));
+        int best = prefs.getInt("game_best_mine_" + level, 0);
+        LinearLayout bestPill = gameStatPill("最佳", best > 0 ? best + " 秒" : "—");
+        gameStatRow(content, timePill, minePill, bestPill);
+        gameChips(content, new String[]{"简单 10 雷", "普通 15 雷", "挑战 20 雷"}, level,
+                idx -> showMineGame(idx));
+
+        int boardPx = gameBoardDp();
+        int cell = (boardPx - dp(4) * (cols - 1)) / cols;
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gp.topMargin = dp(16);
+        grid.setLayoutParams(gp);
+        final TextView[] cells = new TextView[rows * cols];
+        TextView say = gameCatBarPlaceholder(content);
+        final Runnable[] renderCell = new Runnable[1];
+        for (int r = 0; r < rows; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER);
+            if (r > 0) {
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rp.topMargin = dp(4);
+                row.setLayoutParams(rp);
+            }
+            for (int c = 0; c < cols; c++) {
+                final int idx = r * cols + c;
+                TextView t = tv("", 15, TEXT, true);
+                t.setGravity(Gravity.CENTER);
+                t.setBackground(gameCard(Color.rgb(45, 45, 45), 8, 0));
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(cell, cell);
+                if (c > 0) cp.leftMargin = dp(4);
+                t.setLayoutParams(cp);
+                cells[idx] = t;
+                t.setOnClickListener(v -> {
+                    if (done[0] || revealed[idx]) return;
+                    if (flagMode[0]) { toggleFlag(idx, flagged, flagCount, cells, minePill, mineCount); return; }
+                    if (flagged[idx]) return;
+                    if (!started[0]) {
+                        started[0] = true;
+                        mine[0] = CatGames.placeMines(rows, cols, mineCount, idx, gameRnd);
+                        startAt[0] = System.currentTimeMillis();
+                        Runnable tick = new Runnable() {
+                            @Override public void run() {
+                                if (token != gameToken || done[0]) return;
+                                int secs = (int) ((System.currentTimeMillis() - startAt[0]) / 1000);
+                                gameSetStat(timePill, secs + " 秒");
+                                gameHandler.postDelayed(this, 500);
+                            }
+                        };
+                        gameHandler.postDelayed(tick, 500);
+                        say.setText("第一铲绝对安全，放心挖");
+                    }
+                    if (mine[0][idx]) {
+                        done[0] = true;
+                        gameVibrate(160);
+                        for (int i = 0; i < rows * cols; i++)
+                            if (mine[0][i]) {
+                                cells[i].setText(i == idx ? "✹" : "●");
+                                cells[i].setTextColor(i == idx
+                                        ? Color.rgb(180, 50, 50) : TEXT);
+                                cells[i].setBackground(gameCard(
+                                        i == idx ? Color.rgb(245, 220, 220)
+                                                : Color.rgb(235, 235, 235), 8, LINE));
+                                if (i == idx) gamePop(cells[i]);
+                            }
+                        int secs = (int) ((System.currentTimeMillis() - startAt[0]) / 1000);
+                        gameHandler.postDelayed(() -> {
+                            if (token != gameToken) return;
+                            gameCelebrate("踩到雷啦",
+                                    "坚持了 " + secs + " 秒，挖开 " + revealedCount[0] + " 格\n念念给你揉揉爪子，再来一局？",
+                                    () -> showMineGame(level));
+                        }, 700);
+                        return;
+                    }
+                    int before = revealedCount[0];
+                    revealMineArea(idx, mine[0], revealed, flagged, cells,
+                            rows, cols, revealedCount);
+                    gameVibrate(15);
+                    int opened = revealedCount[0] - before;
+                    if (opened >= 12) say.setText("哗啦挖开 " + opened + " 格，太解压了！");
+                    else if (opened >= 5)
+                        gameSay(say, new String[]{"一片空地，运气不错", "稳扎稳打，继续"});
+                    if (revealedCount[0] == rows * cols - mineCount) {
+                        done[0] = true;
+                        int secs = (int) ((System.currentTimeMillis() - startAt[0]) / 1000);
+                        int oldBest = prefs.getInt("game_best_mine_" + level, 0);
+                        boolean record = oldBest == 0 || secs < oldBest;
+                        if (record) prefs.edit()
+                                .putInt("game_best_mine_" + level, secs).apply();
+                        gameHandler.postDelayed(() -> {
+                            if (token != gameToken) return;
+                            gameCelebrate("扫雷成功 ★★★",
+                                    "用时 " + secs + " 秒，一颗雷都没踩"
+                                            + (record ? "\n新纪录！逻辑大师怡宝" : "\n最佳 " + oldBest + " 秒"),
+                                    () -> showMineGame(level));
+                        }, 450);
+                    }
+                });
+                t.setOnLongClickListener(v -> {
+                    if (done[0] || revealed[idx]) return true;
+                    toggleFlag(idx, flagged, flagCount, cells, minePill, mineCount);
+                    return true;
+                });
+                row.addView(t);
+            }
+            grid.addView(row);
+        }
+        content.addView(grid);
+        content.removeView((View) say.getParent());
+        content.addView((View) say.getParent());
+        say.setText("点格子挖开，长按插旗。数字是周围雷的数量哦");
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brp.topMargin = dp(16);
+        btnRow.setLayoutParams(brp);
+        final TextView[] modeBtn = new TextView[1];
+        modeBtn[0] = gameBtn("⛏ 挖掘模式", false, v -> {
+            flagMode[0] = !flagMode[0];
+            modeBtn[0].setText(flagMode[0] ? "⚑ 插旗模式" : "⛏ 挖掘模式");
+            say.setText(flagMode[0] ? "现在点格子是插旗" : "现在点格子是挖掘");
+        });
+        btnRow.addView(modeBtn[0]);
+        TextView restart = gameBtn("重新开始", true, v -> showMineGame(level));
+        LinearLayout.LayoutParams rsp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rsp.leftMargin = dp(12);
+        restart.setLayoutParams(rsp);
+        btnRow.addView(restart);
+        content.addView(btnRow);
+    }
+
+    private void toggleFlag(int idx, boolean[] flagged, int[] flagCount,
+                            TextView[] cells, LinearLayout minePill, int mineCount) {
+        flagged[idx] = !flagged[idx];
+        flagCount[0] += flagged[idx] ? 1 : -1;
+        cells[idx].setText(flagged[idx] ? "⚑" : "");
+        cells[idx].setTextColor(Color.WHITE);
+        gamePop(cells[idx]);
+        gameVibrate(20);
+        gameSetStat(minePill, String.valueOf(mineCount - flagCount[0]));
+    }
+
+    private void revealMineArea(int start, boolean[] mine, boolean[] revealed,
+                                boolean[] flagged, TextView[] cells,
+                                int rows, int cols, int[] revealedCount) {
+        java.util.ArrayDeque<Integer> stack = new java.util.ArrayDeque<>();
+        stack.push(start);
+        while (!stack.isEmpty()) {
+            int idx = stack.pop();
+            if (revealed[idx] || flagged[idx] || mine[idx]) continue;
+            revealed[idx] = true;
+            revealedCount[0]++;
+            int n = CatGames.neighborMines(mine, rows, cols, idx);
+            TextView t = cells[idx];
+            t.setBackground(gameCard(Color.rgb(242, 242, 242), 8, LINE));
+            if (n > 0) {
+                t.setText(String.valueOf(n));
+                int shade = Math.max(20, 150 - n * 18);
+                t.setTextColor(Color.rgb(shade, shade, shade));
+            } else {
+                t.setText("");
+                int r = idx / cols, c = idx % cols;
+                for (int dr = -1; dr <= 1; dr++)
+                    for (int dc = -1; dc <= 1; dc++) {
+                        int nr = r + dr, nc = c + dc;
+                        if (nr >= 0 && nr < rows && nc >= 0 && nc < cols)
+                            stack.push(nr * cols + nc);
+                    }
+            }
+        }
+    }
+
 
 }
