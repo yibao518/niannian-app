@@ -482,7 +482,7 @@ public class MainActivity extends Activity {
     private boolean appForeground = true;
 
     @Override protected void onResume() {
-        super.onResume(); appForeground = true; maybeWeeklyMemorySummary();
+        super.onResume(); appForeground = true; maybeWeeklyMemorySummary(); maybeCatMoments();
         if (prefs != null) ProactiveReceiver.ensureScheduled(this);
         if ("chat".equals(screen) && current != null && prefs != null) markChatRead(current);
         if ("todo".equals(screen) && prefs != null) {
@@ -4791,39 +4791,246 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    // 动态小猫朋友圈：{id,text,imageRes,timeLabel,imageFileUri,ts}
+    private JSONArray catMomentPosts() {
+        try { return new JSONArray(prefs.getString("cat_moments", "[]")); }
+        catch (Exception e) { return new JSONArray(); }
+    }
+
     private java.util.List<String[]> catPosts(Contact c) {
         java.util.List<String[]> posts = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        JSONArray dyn = catMomentPosts();
+        for (int i = 0; i < dyn.length(); i++) {
+            JSONObject o = dyn.optJSONObject(i);
+            if (o == null || !c.id.equals(o.optString("contactId"))) continue;
+            long ts = o.optLong("ts", now);
+            String file = o.optString("imageFile", "");
+            String uri = file.isEmpty() ? "" : Uri.fromFile(new File(file)).toString();
+            posts.add(new String[]{o.optString("id"), o.optString("text"), "0",
+                    CatMoments.timeLabel(ts, now), uri, String.valueOf(ts)});
+        }
         switch (c.id) {
             case "niannian":
                 posts.add(new String[]{"cat1", "今天的波点也是圆圆的。怡宝，你今天开心吗？",
-                        String.valueOf(R.drawable.post_cat1), "1小时前"});
+                        String.valueOf(R.drawable.post_cat1), "1小时前", "", String.valueOf(now - 3600_000L)});
                 posts.add(new String[]{"cat1b", "新学了一个词：serendipity，不期而遇的美好。像你突然来找我聊天一样。",
-                        "0", "昨天"});
+                        "0", "昨天", "", String.valueOf(now - 26 * 3600_000L)});
                 break;
             case "bodian":
                 posts.add(new String[]{"cat2", "新唱片到了，黑白的，越听越困……",
-                        String.valueOf(R.drawable.post_cat2), "3小时前"});
+                        String.valueOf(R.drawable.post_cat2), "3小时前", "", String.valueOf(now - 3 * 3600_000L)});
                 break;
             case "tuanzi":
                 posts.add(new String[]{"cat3", "小鱼干真好吃，明天还要吃。",
-                        String.valueOf(R.drawable.post_cat3), "昨天"});
+                        String.valueOf(R.drawable.post_cat3), "昨天", "", String.valueOf(now - 25 * 3600_000L)});
                 break;
             case "xiaoxiao":
                 posts.add(new String[]{"cat4", "哈哈哈今天在草地上滚了三圈，耳朵里全是草。",
-                        "0", "2小时前"});
+                        "0", "2小时前", "", String.valueOf(now - 2 * 3600_000L)});
                 break;
             case "shuangmao":
                 posts.add(new String[]{"cat5", "今晚开黑，缺一个，怡宝来不来？",
-                        "0", "昨天"});
+                        "0", "昨天", "", String.valueOf(now - 27 * 3600_000L)});
                 break;
             case "yunyun":
                 posts.add(new String[]{"cat6", "睡醒了……又困了……",
-                        "0", "周日"});
+                        "0", "周日", "", String.valueOf(now - 72 * 3600_000L)});
                 break;
             default:
                 break;
         }
+        posts.sort((a, b) -> Long.compare(Long.parseLong(b[5]), Long.parseLong(a[5])));
         return posts;
+    }
+
+    private volatile boolean catMomentsRunning = false;
+
+    /** 打开 App/朋友圈时补发到期的小猫朋友圈：每只猫错峰、每天约1-2条，节日当天必发一条。 */
+    private void maybeCatMoments() {
+        if (prefs == null || catMomentsRunning) return;
+        catMomentsRunning = true;
+        new Thread(() -> {
+            try {
+                long now = System.currentTimeMillis();
+                String fest = Holidays.festivalToday(now);
+                java.util.List<Contact> due = new ArrayList<>();
+                SharedPreferences.Editor ed = prefs.edit();
+                for (Contact c : visibleContacts()) {
+                    String key = "moment_next_" + c.id;
+                    if (!prefs.contains(key)) {
+                        // 首次启用：节日当天几分钟内错峰发节日帖，否则 0.5-6 小时错开
+                        long delay = fest != null
+                                ? (1 + Math.abs(c.id.hashCode() % 15)) * 60_000L
+                                : CatMoments.firstDelayMs(c.id, new Random());
+                        ed.putLong(key, now + delay);
+                        continue;
+                    }
+                    boolean holidayDue = fest != null && !holidayPostedToday(c.id, fest, now);
+                    if (now >= prefs.getLong(key, Long.MAX_VALUE) || holidayDue) due.add(c);
+                }
+                ed.apply();
+                int made = 0;
+                for (Contact c : due) {
+                    if (made >= 3) break; // 一次最多补3条，不刷屏，其余下次打开再补
+                    if (generateCatMoment(c, now)) made++;
+                    prefs.edit().putLong("moment_next_" + c.id,
+                            now + CatMoments.nextIntervalMs(c.id, new Random())).apply();
+                }
+                if (made > 0) {
+                    prefs.edit().putBoolean("moments_new", true).apply();
+                    runOnUiThread(() -> { if ("moments".equals(screen)) showMomentsOf(momentsFilter); });
+                }
+            } catch (Exception ignored) {
+            } finally { catMomentsRunning = false; }
+        }).start();
+    }
+
+    private boolean holidayPostedToday(String contactId, String fest, long now) {
+        JSONArray dyn = catMomentPosts();
+        java.util.Calendar today = java.util.Calendar.getInstance();
+        today.setTimeInMillis(now);
+        for (int i = 0; i < dyn.length(); i++) {
+            JSONObject o = dyn.optJSONObject(i);
+            if (o == null || !contactId.equals(o.optString("contactId"))) continue;
+            if (!("节日:" + fest).equals(o.optString("theme"))) continue;
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.setTimeInMillis(o.optLong("ts", 0));
+            if (cal.get(java.util.Calendar.YEAR) == today.get(java.util.Calendar.YEAR)
+                    && cal.get(java.util.Calendar.DAY_OF_YEAR) == today.get(java.util.Calendar.DAY_OF_YEAR))
+                return true;
+        }
+        return false;
+    }
+
+    private boolean generateCatMoment(Contact c, long now) {
+        Random rnd = new Random(now ^ c.id.hashCode());
+        String fest = Holidays.festivalToday(now);
+        boolean holidayDone = fest == null || holidayPostedToday(c.id, fest, now);
+        String theme = CatMoments.pickTheme(now, rnd, holidayDone);
+        String text = null;
+        if (hasApi(c)) {
+            try {
+                String persona = c.persona;
+                String extra = apiPref(c, "extra_prompt", "").trim();
+                if (!extra.isEmpty()) persona += "\n" + extra;
+                JSONArray h = new JSONArray();
+                JSONObject m = new JSONObject();
+                m.put("role", "user"); m.put("content", CatMoments.modelPrompt(theme, now));
+                h.put(m);
+                String out = TimeSense.stripMeta(chatAny(c, persona, h)).trim();
+                out = out.replaceAll("^[\"“「]|\"”」]$", "").trim();
+                if (!out.isEmpty() && out.length() <= 300) text = out;
+            } catch (Exception ignored) {}
+        }
+        if (text == null) text = CatMoments.localText(c.id, theme, rnd);
+        String id = "cm_" + c.id + "_" + now;
+        String imageFile = "";
+        if (CatMoments.wantsImage(theme, rnd)) {
+            File f = fetchMomentImage(CatMoments.imageQuery(theme), id, rnd);
+            if (f != null) imageFile = f.getAbsolutePath();
+        }
+        try {
+            JSONArray dyn = catMomentPosts();
+            JSONObject o = new JSONObject();
+            o.put("id", id); o.put("contactId", c.id); o.put("text", text);
+            o.put("theme", theme); o.put("imageFile", imageFile); o.put("ts", now);
+            dyn.put(o);
+            // 只留最近 200 条，旧图文件一并清掉
+            while (dyn.length() > 200) {
+                JSONObject old = dyn.optJSONObject(0);
+                if (old != null && !old.optString("imageFile", "").isEmpty())
+                    new File(old.optString("imageFile")).delete();
+                dyn.remove(0);
+            }
+            prefs.edit().putString("cat_moments", dyn.toString()).apply();
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
+    /** 网上搜公开图并缓存本地：Wikimedia Commons -> Openverse -> picsum 兜底，失败返回 null 纯文字。 */
+    private File fetchMomentImage(String query, String id, Random rnd) {
+        java.util.List<String> urls = new ArrayList<>();
+        try { // Commons（CC 图库，免登录）
+            String api = "https://commons.wikimedia.org/w/api.php?action=query&format=json"
+                    + "&generator=search&gsrnamespace=6&gsrlimit=12&prop=imageinfo"
+                    + "&iiprop=url%7Cmime&iiurlwidth=700&gsrsearch="
+                    + java.net.URLEncoder.encode(query + " filetype:bitmap", "UTF-8");
+            JSONObject r = new JSONObject(httpGetText(api));
+            JSONObject pages = r.optJSONObject("query") == null ? null
+                    : r.optJSONObject("query").optJSONObject("pages");
+            if (pages != null) {
+                java.util.Iterator<String> keys = pages.keys();
+                while (keys.hasNext()) {
+                    JSONObject pg = pages.optJSONObject(keys.next());
+                    JSONArray ii = pg == null ? null : pg.optJSONArray("imageinfo");
+                    if (ii == null || ii.length() == 0) continue;
+                    JSONObject info = ii.optJSONObject(0);
+                    String mime = info.optString("mime", "");
+                    if (!mime.startsWith("image/jpeg") && !mime.startsWith("image/png")) continue;
+                    String u = info.optString("thumburl", "");
+                    if (!u.isEmpty()) urls.add(u);
+                }
+            }
+        } catch (Exception ignored) {}
+        if (urls.isEmpty()) try { // Openverse（CC 图库，免登录有额度）
+            String api = "https://api.openverse.org/v1/images/?page_size=12&fields=url&license_type=all&q="
+                    + java.net.URLEncoder.encode(query, "UTF-8");
+            JSONObject r = new JSONObject(httpGetText(api));
+            JSONArray results = r.optJSONArray("results");
+            if (results != null) for (int i = 0; i < results.length(); i++) {
+                String u = results.optJSONObject(i) == null ? ""
+                        : results.optJSONObject(i).optString("url", "");
+                if (u.startsWith("https://")) urls.add(u);
+            }
+        } catch (Exception ignored) {}
+        java.util.Collections.shuffle(urls, rnd);
+        for (String u : urls) {
+            File f = downloadMomentImage(u, id);
+            if (f != null) return f;
+        }
+        return downloadMomentImage("https://picsum.photos/seed/" + id + "/700/700", id);
+    }
+
+    private String httpGetText(String url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(10000); conn.setReadTimeout(15000);
+        conn.setRequestProperty("User-Agent", "NiannianApp/7.12 (personal moments)");
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                conn.getInputStream(), StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder(); String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            return sb.toString();
+        } finally { conn.disconnect(); }
+    }
+
+    private File downloadMomentImage(String url, String id) {
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(10000); conn.setReadTimeout(20000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "NiannianApp/7.12 (personal moments)");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) { conn.disconnect(); return null; }
+            File dir = new File(getFilesDir(), "moment_images");
+            if (!dir.exists()) dir.mkdirs();
+            File out = new File(dir, id + ".img");
+            long total = 0;
+            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(out)) {
+                byte[] buf = new byte[8192]; int n;
+                while ((n = is.read(buf)) != -1) {
+                    total += n;
+                    if (total > 3_000_000) { fos.close(); out.delete(); conn.disconnect(); return null; }
+                    fos.write(buf, 0, n);
+                }
+            }
+            conn.disconnect();
+            BitmapFactory.Options opt = new BitmapFactory.Options();
+            opt.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(out.getAbsolutePath(), opt);
+            if (opt.outWidth < 100 || opt.outHeight < 100) { out.delete(); return null; }
+            return out;
+        } catch (Exception e) { return null; }
     }
 
     private String extractUrl(String text) {
@@ -8281,6 +8488,7 @@ public class MainActivity extends Activity {
     private void showMoments() { showMomentsOf(null); }
 
     private void showMomentsOf(Contact filter) {
+        maybeCatMoments();
         momentsFilter = filter;
         screen = "moments";
         prefs.edit().putBoolean("moments_new", false).apply();
@@ -8381,18 +8589,32 @@ public class MainActivity extends Activity {
         box.addView(header);
 
         if (momentsFilter == null) {
+            // 怡宝自己的 + 所有小猫的，按时间混排
+            java.util.List<Object[]> feed = new ArrayList<>();
             JSONArray own = ownPosts();
-            for (int i = own.length() - 1; i >= 0; i--) {
+            for (int i = 0; i < own.length(); i++) {
                 JSONObject o = own.optJSONObject(i);
-                if (o != null) box.addView(momentPost(
-                        o.optString("id"), "怡宝", R.drawable.avatar_yibao,
-                        o.optString("text"), o.optString("imageUri"), o.optString("videoUri"),
-                        0, o.optString("timeLabel", "刚刚")));
+                if (o != null) feed.add(new Object[]{o.optLong("ts", 0), null, o});
             }
             for (Contact c : visibleContacts())
                 for (String[] post : catPosts(c))
+                    feed.add(new Object[]{Long.parseLong(post[5]), c, post});
+            feed.sort((a, b) -> Long.compare((Long) b[0], (Long) a[0]));
+            for (Object[] item : feed) {
+                if (item[1] == null) {
+                    JSONObject o = (JSONObject) item[2];
+                    long ts = o.optLong("ts", 0);
+                    box.addView(momentPost(o.optString("id"), "怡宝", R.drawable.avatar_yibao,
+                            o.optString("text"), o.optString("imageUri"), o.optString("videoUri"),
+                            0, ts > 0 ? CatMoments.timeLabel(ts, System.currentTimeMillis())
+                                    : o.optString("timeLabel", "刚刚")));
+                } else {
+                    Contact c = (Contact) item[1];
+                    String[] post = (String[]) item[2];
                     box.addView(momentPost(post[0], displayName(c), c.avatar,
-                            post[1], "", "", Integer.parseInt(post[2]), post[3]));
+                            post[1], post[4], "", Integer.parseInt(post[2]), post[3]));
+                }
+            }
         } else {
             java.util.List<String[]> posts = catPosts(momentsFilter);
             if (posts.isEmpty()) {
@@ -8403,7 +8625,7 @@ public class MainActivity extends Activity {
             }
             for (String[] post : posts)
                 box.addView(momentPost(post[0], displayName(momentsFilter), momentsFilter.avatar,
-                        post[1], "", "", Integer.parseInt(post[2]), post[3]));
+                        post[1], post[4], "", Integer.parseInt(post[2]), post[3]));
         }
 
         scroll.addView(box);
@@ -8868,6 +9090,7 @@ public class MainActivity extends Activity {
                 o.put("videoUri", composeVideoUri);
                 o.put("visibility", composeVisibility);
                 o.put("timeLabel", "刚刚");
+                o.put("ts", System.currentTimeMillis());
                 posts.put(o);
             } catch (Exception ignored) {}
             prefs.edit().putString("moments_posts", posts.toString()).apply();
