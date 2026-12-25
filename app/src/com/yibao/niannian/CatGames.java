@@ -5,7 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
-/** 发现-游戏的纯逻辑（无 Android 依赖，可单测）：记忆翻牌牌堆、2048 合并、扫雷布雷。 */
+/** 发现-游戏的纯逻辑（无 Android 依赖，可单测）：记忆翻牌牌堆、2048 合并、扫雷布雷、叠叠乐。 */
 final class CatGames {
     private CatGames() {}
 
@@ -141,11 +141,25 @@ final class CatGames {
         return count;
     }
 
-    // ---------- 点小猫 ----------
-    /** 剩余秒数越少小猫冒头越快：900ms -> 450ms。 */
-    static int whackIntervalMs(int secondsLeft, int totalSeconds) {
-        if (totalSeconds <= 0) return 600;
-        float ratio = Math.max(0f, Math.min(1f, (float) secondsLeft / totalSeconds));
-        return Math.round(450 + 450 * ratio);
+    // ---------- 叠叠乐 ----------
+    /**
+     * 落下的方块 [curX, curX+curW] 与下层 [prevX, prevX+prevW] 的重叠部分。
+     * 返回 {x, w}；完全错开（无重叠）返回 null。悬空部分被切掉。
+     */
+    static float[] stackOverlap(float curX, float curW, float prevX, float prevW) {
+        float left = Math.max(curX, prevX);
+        float right = Math.min(curX + curW, prevX + prevW);
+        if (right - left <= 0) return null;
+        return new float[]{left, right - left};
+    }
+
+    /** 叠叠乐关卡目标层数：第1关8层，每关+2，封顶30层。 */
+    static int stackTargetLayers(int stage) {
+        return Math.min(8 + Math.max(0, stage - 1) * 2, 30);
+    }
+
+    /** 叠叠乐方块移动速度（dp/秒）：关卡越高、叠得越高越快。 */
+    static float stackSpeedDp(int stage, int layers) {
+        return 105f + Math.min(stage, 20) * 11f + layers * 2.2f;
     }
 }
