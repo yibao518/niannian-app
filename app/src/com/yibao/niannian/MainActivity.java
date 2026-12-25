@@ -6667,6 +6667,7 @@ public class MainActivity extends Activity {
                 || dow == java.util.Calendar.FRIDAY)
                 && minuteOfDay >= 19 * 60 && minuteOfDay < 22 * 60 + 10;
         String t = text.toLowerCase(Locale.ROOT);
+        String festival = Holidays.festivalToday(now);
 
         // 跨天先翻篇：昨天的话题只能问后续，不能还当今天。
         String opening = "";
@@ -6683,6 +6684,13 @@ public class MainActivity extends Activity {
                     : hour < 18 ? "隔了几个小时啦，下午还忙吗？\n"
                     : "隔了几个小时啦，晚饭吃了吗？\n";
         }
+
+        // 节日当天：隔了半天/跨天再聊先送问候；她主动提节日也立刻接住。
+        if (festival != null && (t.contains(festival.replace("怡宝的", ""))
+                || t.contains("生日") && Holidays.BIRTHDAY.equals(festival)))
+            return opening + Holidays.greeting(festival, new Random());
+        if (festival != null && (dayGap >= 1 || minuteGap >= 4 * 60))
+            opening += Holidays.catLine(festival, new Random()) + "\n";
 
         if (t.equals("照片"))
             return opening + "哇，拍得真好看！我盯着看了好一会儿呢。";

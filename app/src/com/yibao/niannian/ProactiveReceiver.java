@@ -27,7 +27,9 @@ import java.util.Random;
 public class ProactiveReceiver extends BroadcastReceiver {
 
     static final String ACTION = "com.yibao.niannian.PROACTIVE";
+    static final String ACTION_HOLIDAY = "com.yibao.niannian.PROACTIVE_HOLIDAY";
     private static final int REQ = 7301;
+    private static final int REQ_HOLIDAY = 7302;
     // 主动时段（本地时间）：上午 / 下午 / 傍晚，深夜不打扰
     private static final int[][] WINDOWS = {{9, 11}, {14, 17}, {19, 21}};
 
@@ -40,6 +42,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
     public static void ensureScheduled(Context ctx) {
         SharedPreferences prefs = ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
         if (!prefs.getBoolean("lab_proactive", true)) return;
+        ensureHoliday(ctx, prefs);
         long next = prefs.getLong("proactive_next", 0);
         if (next > System.currentTimeMillis()) {
             scheduleAt(ctx, next);
@@ -48,11 +51,61 @@ public class ProactiveReceiver extends BroadcastReceiver {
         scheduleNext(ctx, prefs);
     }
 
+    /**
+     * 节日问候排期：节日当天念念必发一条。
+     * 今天是节日且还没问候：早上9点前排到9点多，9-21点打开 App 后尽快补发（约1分钟后），
+     * 21点后不深夜打扰、也不补了。今天已问候则看明天是不是节日，提前排明天早上。
+     */
+    private static void ensureHoliday(Context ctx, SharedPreferences prefs) {
+        long now = System.currentTimeMillis();
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(now);
+        String today = dayKey(now);
+        boolean greeted = today.equals(prefs.getString("holiday_greeted_day", ""));
+        if (!greeted && Holidays.festivalOn(cal) != null) {
+            int hour = cal.get(Calendar.HOUR_OF_DAY);
+            if (hour < 9) {
+                scheduleHolidayAt(ctx, morningOf(cal, 0));
+            } else if (hour < 21) {
+                long planned = prefs.getLong("holiday_next", 0);
+                // 已排的补发还没到就别反复推迟（onResume 会多次调用）
+                if (planned <= now || planned > now + 10 * 60000L) {
+                    planned = now + 60 * 1000L;
+                    prefs.edit().putLong("holiday_next", planned).apply();
+                }
+                scheduleHolidayAt(ctx, planned);
+            }
+            return;
+        }
+        // 今天不是节日或已问候：明天是节日就提前排明天早上9点多
+        Calendar tomorrow = (Calendar) cal.clone();
+        tomorrow.add(Calendar.DAY_OF_YEAR, 1);
+        if (Holidays.festivalOn(tomorrow) != null)
+            scheduleHolidayAt(ctx, morningOf(cal, 1));
+    }
+
+    /** 某天早上 9:05-9:50 之间一个稳定时刻（同一天每次算都一样，不乱跳）。 */
+    private static long morningOf(Calendar base, int addDays) {
+        Calendar t = (Calendar) base.clone();
+        t.add(Calendar.DAY_OF_YEAR, addDays);
+        int seed = t.get(Calendar.YEAR) * 10000 + (t.get(Calendar.MONTH) + 1) * 100
+                + t.get(Calendar.DAY_OF_MONTH);
+        int minute = 5 + (seed * 37) % 46;
+        t.set(Calendar.HOUR_OF_DAY, 9);
+        t.set(Calendar.MINUTE, minute);
+        t.set(Calendar.SECOND, 0);
+        t.set(Calendar.MILLISECOND, 0);
+        return t.getTimeInMillis();
+    }
+
     public static void cancel(Context ctx) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am != null) am.cancel(pending(ctx));
+        if (am != null) {
+            am.cancel(pending(ctx));
+            am.cancel(pendingHoliday(ctx));
+        }
         ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE)
-                .edit().remove("proactive_next").apply();
+                .edit().remove("proactive_next").remove("holiday_next").apply();
     }
 
     private static PendingIntent pending(Context ctx) {
@@ -61,11 +114,23 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    private static PendingIntent pendingHoliday(Context ctx) {
+        Intent i = new Intent(ctx, ProactiveReceiver.class).setAction(ACTION_HOLIDAY);
+        return PendingIntent.getBroadcast(ctx, REQ_HOLIDAY, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     private static void scheduleAt(Context ctx, long when) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         // 不用 exact alarm（免权限），系统可能略有延迟，主动消息不在乎几分钟
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending(ctx));
+    }
+
+    private static void scheduleHolidayAt(Context ctx, long when) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pendingHoliday(ctx));
     }
 
     /** 今天已发次数（按本地日期记）。 */
@@ -128,42 +193,68 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
         if (!prefs.getBoolean("lab_proactive", true)) return;
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        if (hour < 8 || hour >= 22 || sentToday(prefs) >= 2) {
+        boolean holiday = ACTION_HOLIDAY.equals(intent.getAction());
+        if (holiday) {
+            // 节日问候不占每天1-2次的额度，但深夜不发、已问候不重复
+            String today = dayKey(System.currentTimeMillis());
+            if (hour < 8 || hour >= 22
+                    || Holidays.festivalToday(System.currentTimeMillis()) == null
+                    || today.equals(prefs.getString("holiday_greeted_day", ""))) {
+                ensureHoliday(ctx, prefs);
+                return;
+            }
+        } else if (hour < 8 || hour >= 22 || sentToday(prefs) >= 2) {
             scheduleNext(ctx, prefs); // 深夜/已满额：只改期不发
             return;
         }
         final PendingResult pendingResult = goAsync();
         new Thread(() -> {
             try {
-                deliver(ctx, prefs);
+                deliver(ctx, prefs, holiday);
             } catch (Exception ignored) {
             } finally {
-                scheduleNext(ctx, prefs);
+                if (holiday) ensureHoliday(ctx, prefs);
+                else scheduleNext(ctx, prefs);
                 pendingResult.finish();
             }
         }).start();
     }
 
-    private void deliver(Context ctx, SharedPreferences prefs) throws Exception {
+    private void deliver(Context ctx, SharedPreferences prefs, boolean holidayGreeting)
+            throws Exception {
         Random rnd = new Random();
-        // 念念权重最高，其余小猫和自定义联系人轮着来
-        List<String[]> pool = new ArrayList<>();
-        for (int i = 0; i < 4; i++) pool.add(CATS[0]);
-        for (int i = 1; i < CATS.length; i++) pool.add(CATS[i]);
-        try {
-            JSONArray custom = new JSONArray(prefs.getString("custom_contacts", "[]"));
-            for (int i = 0; i < custom.length(); i++) {
-                JSONObject o = custom.optJSONObject(i);
-                if (o != null && !o.optString("id").isEmpty())
-                    pool.add(new String[]{o.optString("id"), o.optString("name", "小猫")});
-            }
-        } catch (Exception ignored) {}
-        String[] cat = pool.get(rnd.nextInt(pool.size()));
-        String id = cat[0], name = displayName(prefs, id, cat[1]);
+        String festival = Holidays.festivalToday(System.currentTimeMillis());
+        String id, name;
+        if (holidayGreeting) {
+            id = CATS[0][0];
+            name = displayName(prefs, id, CATS[0][1]);
+        } else {
+            // 念念权重最高，其余小猫和自定义联系人轮着来
+            List<String[]> pool = new ArrayList<>();
+            for (int i = 0; i < 4; i++) pool.add(CATS[0]);
+            for (int i = 1; i < CATS.length; i++) pool.add(CATS[i]);
+            try {
+                JSONArray custom = new JSONArray(prefs.getString("custom_contacts", "[]"));
+                for (int i = 0; i < custom.length(); i++) {
+                    JSONObject o = custom.optJSONObject(i);
+                    if (o != null && !o.optString("id").isEmpty())
+                        pool.add(new String[]{o.optString("id"), o.optString("name", "小猫")});
+                }
+            } catch (Exception ignored) {}
+            String[] cat = pool.get(rnd.nextInt(pool.size()));
+            id = cat[0];
+            name = displayName(prefs, id, cat[1]);
+        }
+        // 节日当天普通主动消息若正好抽到念念且还没问候，就把这条当节日问候
+        boolean asGreeting = holidayGreeting || (festival != null && "niannian".equals(id)
+                && !dayKey(System.currentTimeMillis())
+                        .equals(prefs.getString("holiday_greeted_day", "")));
 
         String text = null;
-        try { text = apiText(prefs, id, name); } catch (Exception ignored) {}
-        if (text == null || text.trim().isEmpty()) text = localText(id, rnd);
+        try { text = apiText(prefs, id, name, asGreeting ? festival : null); }
+        catch (Exception ignored) {}
+        if (text == null || text.trim().isEmpty())
+            text = asGreeting ? Holidays.greeting(festival, rnd) : localText(id, rnd);
         text = text.trim();
         if (text.length() > 120) text = text.substring(0, 120);
 
@@ -175,13 +266,16 @@ public class ProactiveReceiver extends BroadcastReceiver {
         o.put("content", text);
         o.put("time", System.currentTimeMillis());
         o.put("proactive", true);
+        if (asGreeting) o.put("holiday", festival);
         h.put(o);
         String today = dayKey(System.currentTimeMillis());
-        prefs.edit()
-                .putString("history_" + id, h.toString())
-                .putString("proactive_day", today)
-                .putInt("proactive_count", sentToday(prefs) + 1)
-                .apply();
+        SharedPreferences.Editor ed = prefs.edit()
+                .putString("history_" + id, h.toString());
+        if (asGreeting) ed.putString("holiday_greeted_day", today).remove("holiday_next");
+        if (!holidayGreeting)
+            ed.putString("proactive_day", today)
+                    .putInt("proactive_count", sentToday(prefs) + 1);
+        ed.apply();
         notify(ctx, id, name, text);
     }
 
@@ -190,8 +284,10 @@ public class ProactiveReceiver extends BroadcastReceiver {
         return remark.isEmpty() ? fallback : remark;
     }
 
-    /** 有 API Key（非 ChatGPT/本地通道）时按人设生成一句；没有就返回 null 走本地池。 */
-    private String apiText(SharedPreferences prefs, String id, String name) throws Exception {
+    /** 有 API Key（非 ChatGPT/本地通道）时按人设生成一句；没有就返回 null 走本地池。
+     *  greetingFestival 非空时这条必须是节日问候。 */
+    private String apiText(SharedPreferences prefs, String id, String name,
+                           String greetingFestival) throws Exception {
         String provider = prefs.getString("provider_" + id,
                 prefs.getString("provider", "apikey"));
         if (!"apikey".equals(provider)) return null;
@@ -221,7 +317,13 @@ public class ProactiveReceiver extends BroadcastReceiver {
             if (t > 0) { lastTime = t; break; }
         }
         String persona = "你是" + name + "，一只陪怡宝聊天的小猫。用简体中文，"
-                + "主动给怡宝发一条消息关心她日常，"
+                + (greetingFestival != null
+                        ? "今天是" + greetingFestival + "，主动给怡宝发一条节日问候，"
+                                + "必须明确祝她" + greetingFestival + "快乐"
+                                + (Holidays.BIRTHDAY.equals(greetingFestival)
+                                        ? "（这是她的生日，要祝生日快乐、问她蛋糕和愿望）" : "")
+                                + "，再带一句贴合她日常的关心，"
+                        : "主动给怡宝发一条消息关心她日常，")
                 + "一两句、具体真实、轻松可爱，不要模板情话，不要堆待办，不要说教。"
                 + (extra.isEmpty() ? "" : "\n补充人设：" + extra)
                 + (memory.isEmpty() ? "" : "\n你记得的她：" + memory)
@@ -242,7 +344,9 @@ public class ProactiveReceiver extends BroadcastReceiver {
                             + content));
         }
         hist.put(new JSONObject().put("role", "user")
-                .put("content", "（现在主动发一条贴合当前时段的消息）"));
+                .put("content", greetingFestival != null
+                        ? "（现在主动发一条" + greetingFestival + "问候）"
+                        : "（现在主动发一条贴合当前时段的消息）"));
         String out = ApiClient.chat(base, key, model, persona, hist);
         return out == null ? null : out.replaceAll("\\|\\|\\|", "\n").trim();
     }
@@ -253,6 +357,10 @@ public class ProactiveReceiver extends BroadcastReceiver {
     }
 
     private String localText(String id, Random rnd) {
+        // 节日当天其他小猫的主动消息也带节日语境（八成节日句、两成日常）
+        String festival = Holidays.festivalToday(System.currentTimeMillis());
+        if (festival != null && rnd.nextInt(10) < 8)
+            return Holidays.catLine(festival, rnd);
         Calendar cal = Calendar.getInstance();
         int hour = cal.get(Calendar.HOUR_OF_DAY);
         int minuteOfDay = hour * 60 + cal.get(Calendar.MINUTE);

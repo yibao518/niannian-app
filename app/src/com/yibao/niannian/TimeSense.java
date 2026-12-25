@@ -181,6 +181,7 @@ final class TimeSense {
         sb.append("\n跨天或隔了很久再聊时，第一句要先意识到时间已经变了：昨天说好困、累、饿、在上课、要交作业，都是昨天的状态，不能当成现在还这样。可以自然问后续，比如“昨天困成那样，昨晚睡好了吗”“昨天那件事后来怎么样啦”，再聊今天。");
         sb.append("\n").append(scheduleHint(cal));
         sb.append("\n").append(careHint(cal));
+        sb.append(Holidays.promptHint(now));
         sb.append("\n怡宝的习惯：有早课约8:20起、没早课约9:30起，早上关心睡眠和早饭；中午、傍晚关心吃饭；晚上常背单词或赶作业；她睡得偏晚，深夜关心一次就好。课表和习惯只在相关时自然提，不要查岗，不要堆待办。");
         return sb.toString();
     }
