@@ -1,1 +1,1 @@
-{"versionCode": 90, "versionName": "7.29", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.29：主题只留默认/半调星星/灰底爱心+液态玻璃四变体（灰蓝水纹/冰雪/雾紫/薄荷），删掉的四个主题自动回灰蓝。液态玻璃照水纹清冷参考打磨：胶囊气泡、玻璃输入栏、每变体自己的背景质感和图标色调，游戏厅跟随主题变色。文字大小位置逐页校准，卡片不再过高过圆、字不贴边。布局位置不变，聊天记录和进度不丢。"}
+{"versionCode": 91, "versionName": "7.30", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.30：液态玻璃加黑白版本（浅灰白底+墨黑点缀+水纹质感，图标和游戏厅都跟随）。修聊天列表时间贴右边缘被裁，通讯录/发现/我页右边缘一并对齐。修液态玻璃切页闪灰白：窗口底色跟随主题，背景预渲染缓存。布局位置不变，聊天记录和进度不丢。"}
