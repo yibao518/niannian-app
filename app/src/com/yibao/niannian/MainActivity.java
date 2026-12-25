@@ -11632,32 +11632,34 @@ public class MainActivity extends Activity {
             R.drawable.game_px_mushroom, R.drawable.game_px_planet, R.drawable.game_px_clover,
             R.drawable.game_px_gameboy};
 
-    // 游戏厅定版色板（DESIGN-NOTES 第六节）：暖奶白60/纸面25/墨+豆沙粉点缀，
-    // 灰全部带暖色温，不再随手调 rgb
-    private static final int GAME_CREAM = Color.rgb(250, 246, 240);   // #FAF6F0
-    private static final int GAME_PAPER = Color.rgb(255, 253, 249);   // #FFFDF9
-    private static final int GAME_INK = Color.rgb(46, 39, 35);        // #2E2723
-    private static final int GAME_MUTED = Color.rgb(138, 123, 114);   // #8A7B72
-    private static final int GAME_FAINT = Color.rgb(180, 164, 154);   // #B4A49A
-    private static final int GAME_PINK = Color.rgb(217, 154, 176);    // #D99AB0 豆沙粉
-    private static final int GAME_PINK_DEEP = Color.rgb(176, 106, 132); // #B06A84
-    private static final int GAME_PINK_SOFT = Color.rgb(246, 227, 233); // #F6E3E9
-    private static final int GAME_GREY_SOFT = Color.rgb(241, 234, 227); // #F1EAE3
-    private static final int GAME_LINE = Color.rgb(233, 221, 211);    // #E9DDD3
-    private static final int GAME_TRACK = Color.rgb(87, 74, 68);      // #574A44
-    private static final int GAME_ON_DARK = Color.rgb(226, 214, 206); // 黑卡次级字
+    // 游戏厅定版色板（DESIGN-NOTES 第十一节）：灰蓝网感。怡宝不喜欢偏黄白的
+    // 奶油底，弃暖奶白+豆沙粉；灰蓝底60/半透明浅蓝白毛玻璃卡30/淡蓝点缀10，
+    // 灰全部带冷色温（蓝灰），点缀与底同色相，不再随手调 rgb
+    private static final int GAME_BG = Color.rgb(221, 231, 239);      // #DDE7EF 灰蓝底
+    // #F8FBFD 75% 不透明：半透明浅蓝白，波点底纹隐约透出=毛玻璃感
+    private static final int GAME_GLASS = Color.argb(191, 248, 251, 253);
+    private static final int GAME_INK = Color.rgb(38, 49, 61);        // #26313D 蓝黑墨
+    private static final int GAME_MUTED = Color.rgb(82, 104, 124);    // #52687C
+    private static final int GAME_FAINT = Color.rgb(147, 166, 182);   // #93A6B6
+    private static final int GAME_ACCENT = Color.rgb(110, 147, 176);  // #6E93B0 淡蓝点缀
+    private static final int GAME_ACCENT_DEEP = Color.rgb(70, 106, 134); // #466A86
+    private static final int GAME_ACCENT_SOFT = Color.rgb(214, 228, 238); // #D6E4EE
+    private static final int GAME_GREY_SOFT = Color.rgb(232, 238, 243); // #E8EEF3
+    private static final int GAME_LINE = Color.rgb(195, 210, 222);    // #C3D2DE
+    private static final int GAME_TRACK = Color.rgb(74, 93, 110);     // #4A5D6E
+    private static final int GAME_ON_DARK = Color.rgb(201, 214, 225); // #C9D6E1 深卡次级字
 
-    /** 奶白底 + 浅灰/浅粉波点平铺背景。 */
+    /** 灰蓝底 + 极淡蓝灰波点平铺背景（网感）。 */
     private Drawable gameBg() {
         int tile = dp(56);
         android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
                 tile, tile, android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Canvas cv = new android.graphics.Canvas(bmp);
-        cv.drawColor(GAME_CREAM);
+        cv.drawColor(GAME_BG);
         android.graphics.Paint pt = new android.graphics.Paint(
                 android.graphics.Paint.ANTI_ALIAS_FLAG);
-        // 只留一色极淡暖灰波点，不做粉灰双色点阵（去 AI 纹理味）
-        pt.setColor(Color.rgb(243, 235, 227));
+        // 只留一色极淡蓝灰波点，比底深一档（参考截图的灰蓝波点底）
+        pt.setColor(Color.rgb(199, 213, 225));
         cv.drawCircle(tile * 0.25f, tile * 0.25f, dp(2), pt);
         cv.drawCircle(tile * 0.75f, tile * 0.75f, dp(2), pt);
         android.graphics.drawable.BitmapDrawable d =
@@ -11731,8 +11733,8 @@ public class MainActivity extends Activity {
         TextView b = tv(text, 15, primary ? Color.WHITE : GAME_INK, true);
         b.setGravity(Gravity.CENTER);
         b.setPadding(dp(22), dp(12), dp(22), dp(12));
-        b.setBackground(gameCard(primary ? GAME_INK : Color.WHITE, 999,
-                primary ? 0 : GAME_PINK));
+        b.setBackground(gameCard(primary ? GAME_INK : GAME_GLASS, 999,
+                primary ? 0 : GAME_ACCENT));
         b.setElevation(dp(2));
         b.setOnClickListener(v -> { gamePop(v); click.onClick(v); });
         return b;
@@ -11742,7 +11744,7 @@ public class MainActivity extends Activity {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
         p.setGravity(Gravity.CENTER);
-        p.setBackground(gameCard(GAME_PAPER, 14, GAME_LINE));
+        p.setBackground(gameCard(GAME_GLASS, 14, GAME_LINE));
         p.setPadding(dp(6), dp(9), dp(6), dp(9));
         TextView l = tv(label, 11, GAME_MUTED, false);
         l.setGravity(Gravity.CENTER);
@@ -11768,7 +11770,7 @@ public class MainActivity extends Activity {
         row.setLayoutParams(rp);
         row.addView(gameSticker(R.drawable.game_px_pxcat, 32, -3));
         TextView bubble = tv("念念陪你玩，输了不许哭鼻子哦", 14, GAME_INK, false);
-        bubble.setBackground(gameCard(GAME_PAPER, 16, GAME_LINE));
+        bubble.setBackground(gameCard(GAME_GLASS, 16, GAME_LINE));
         bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
@@ -11841,7 +11843,7 @@ public class MainActivity extends Activity {
             TextView chip = tv(names[i], 13, i == selected ? Color.WHITE : GAME_INK, i == selected);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(17), dp(8), dp(17), dp(8));
-            chip.setBackground(gameCard(i == selected ? GAME_INK : GAME_PAPER,
+            chip.setBackground(gameCard(i == selected ? GAME_INK : GAME_GLASS,
                     999, i == selected ? 0 : GAME_LINE));
             chip.setElevation(dp(1));
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
@@ -11973,7 +11975,7 @@ public class MainActivity extends Activity {
         TextView label = tv("第 " + stage + " 关  " + starText(progStars(game, stage)),
                 15, GAME_INK, true);
         label.setGravity(Gravity.CENTER);
-        label.setBackground(gameCard(GAME_PINK_SOFT, 999, 0));
+        label.setBackground(gameCard(GAME_ACCENT_SOFT, 999, 0));
         label.setPadding(dp(18), dp(9), dp(18), dp(9));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -12026,7 +12028,7 @@ public class MainActivity extends Activity {
                 LinearLayout cellBox = new LinearLayout(this);
                 cellBox.setOrientation(LinearLayout.VERTICAL);
                 cellBox.setGravity(Gravity.CENTER);
-                cellBox.setBackground(gameCard(GAME_PAPER, 16, GAME_LINE));
+                cellBox.setBackground(gameCard(GAME_GLASS, 16, GAME_LINE));
                 cellBox.setPadding(dp(6), dp(10), dp(6), dp(8));
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
@@ -12058,7 +12060,7 @@ public class MainActivity extends Activity {
         box.addView(dexSub);
         LinearLayout dexCard = new LinearLayout(this);
         dexCard.setOrientation(LinearLayout.VERTICAL);
-        dexCard.setBackground(gameCard(GAME_PAPER, 20, GAME_LINE));
+        dexCard.setBackground(gameCard(GAME_GLASS, 20, GAME_LINE));
         dexCard.setPadding(dp(16), dp(12), dp(16), dp(12));
         // 里程碑排成 4 列数字格，不用符号前缀的长列表
         for (int r = 0; r < 3; r++) {
@@ -12175,7 +12177,7 @@ public class MainActivity extends Activity {
         heroTexts.addView(starRow);
         LinearLayout stickerBar = gameProgress(
                 (float) stickerGot / GAME_STICKERS.length,
-                GAME_TRACK, GAME_PINK);
+                GAME_TRACK, GAME_ACCENT);
         LinearLayout.LayoutParams sbp = (LinearLayout.LayoutParams)
                 stickerBar.getLayoutParams();
         sbp.topMargin = dp(12);
@@ -12243,7 +12245,7 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(gameCard(GAME_PAPER, 20, GAME_LINE));
+        card.setBackground(gameCard(GAME_GLASS, 20, GAME_LINE));
         card.setPadding(dp(16), dp(16), dp(10), dp(16));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -12252,7 +12254,7 @@ public class MainActivity extends Activity {
 
         // 图标砖全统一：64dp、圆角16、同一浅粉底，不交替换色
         FrameLayout tile = new FrameLayout(this);
-        tile.setBackground(gameCard(GAME_PINK_SOFT, 16, 0));
+        tile.setBackground(gameCard(GAME_ACCENT_SOFT, 16, 0));
         tile.setLayoutParams(new LinearLayout.LayoutParams(dp(64), dp(64)));
         if ("merge".equals(game)) {
             TextView num = tv("2048", 18, GAME_INK, true);
@@ -12267,7 +12269,7 @@ public class MainActivity extends Activity {
             bars.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             int[] widths = {24, 34, 44};
-            int[] colors = {GAME_PINK, GAME_FAINT, GAME_INK};
+            int[] colors = {GAME_ACCENT, GAME_FAINT, GAME_INK};
             for (int i = 0; i < 3; i++) {
                 View bar = new View(this);
                 bar.setBackground(gameCard(colors[i], 4, 0));
@@ -12313,7 +12315,7 @@ public class MainActivity extends Activity {
         progRow.setLayoutParams(prp);
         LinearLayout bar = gameProgress(
                 (float) stars / Math.max(3, unlocked * 3),
-                GAME_GREY_SOFT, GAME_PINK);
+                GAME_GREY_SOFT, GAME_ACCENT);
         LinearLayout.LayoutParams barp = (LinearLayout.LayoutParams) bar.getLayoutParams();
         barp.width = 0; barp.weight = 1;
         progRow.addView(bar);
@@ -12323,10 +12325,10 @@ public class MainActivity extends Activity {
         card.addView(texts);
 
         // 右边选关入口：直接写字，不用泛用闪光图标
-        TextView stageBtn = tv("选关", 13, GAME_PINK_DEEP, true);
+        TextView stageBtn = tv("选关", 13, GAME_ACCENT_DEEP, true);
         stageBtn.setGravity(Gravity.CENTER);
         stageBtn.setPadding(dp(14), dp(9), dp(14), dp(9));
-        stageBtn.setBackground(gameCard(GAME_PINK_SOFT, 999, 0));
+        stageBtn.setBackground(gameCard(GAME_ACCENT_SOFT, 999, 0));
         LinearLayout.LayoutParams sbp2 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sbp2.leftMargin = dp(10);
@@ -12428,7 +12430,7 @@ public class MainActivity extends Activity {
         hero.addView(head);
         LinearLayout bar = gameProgress(
                 (float) gameStars / Math.max(3, unlocked * 3),
-                GAME_TRACK, GAME_PINK);
+                GAME_TRACK, GAME_ACCENT);
         LinearLayout.LayoutParams bp = (LinearLayout.LayoutParams) bar.getLayoutParams();
         bp.topMargin = dp(10);
         hero.addView(bar);
@@ -12445,7 +12447,7 @@ public class MainActivity extends Activity {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackground(gameCard(open ? GAME_PAPER : GAME_GREY_SOFT, 20,
+            card.setBackground(gameCard(open ? GAME_GLASS : GAME_GREY_SOFT, 20,
                     open ? GAME_LINE : 0));
             card.setPadding(dp(16), dp(13), dp(16), dp(13));
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
@@ -12467,7 +12469,7 @@ public class MainActivity extends Activity {
             texts.addView(rule);
             card.addView(texts);
             TextView go = tv(open ? "去玩" : "未解锁", 13,
-                    open ? GAME_PINK_DEEP : GAME_FAINT, true);
+                    open ? GAME_ACCENT_DEEP : GAME_FAINT, true);
             card.addView(go);
             card.setOnClickListener(v -> {
                 if (open) { gamePop(card); startGameStage(game, st); }
@@ -12540,11 +12542,11 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(cell, cell);
                 if (c > 0) cp.leftMargin = dp(8);
                 card.setLayoutParams(cp);
-                TextView back = tv("♡", 26, GAME_PINK, true);
+                TextView back = tv("♡", 26, GAME_ACCENT, true);
                 back.setGravity(Gravity.CENTER);
                 GradientDrawable backBg = new GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
-                        new int[]{Color.rgb(58, 50, 46), GAME_INK});
+                        new int[]{Color.rgb(52, 68, 84), GAME_INK});
                 backBg.setCornerRadius(dp(18));
                 back.setBackground(backBg);
                 back.setElevation(dp(2));
@@ -12553,7 +12555,7 @@ public class MainActivity extends Activity {
                 ImageView front = new ImageView(this);
                 front.setImageResource(GAME_MEMORY_FACES[deck[idx] % GAME_MEMORY_FACES.length]);
                 front.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                front.setBackground(gameCard(Color.WHITE, 18, GAME_PINK));
+                front.setBackground(gameCard(GAME_GLASS, 18, GAME_ACCENT));
                 front.setElevation(dp(2));
                 front.setPadding(dp(10), dp(10), dp(10), dp(10));
                 front.setLayoutParams(new FrameLayout.LayoutParams(
@@ -12739,7 +12741,7 @@ public class MainActivity extends Activity {
         int cell = (boardPx - dp(16) - dp(8) * 3) / 4;
         LinearLayout boardView = new LinearLayout(this);
         boardView.setOrientation(LinearLayout.VERTICAL);
-        boardView.setBackground(gameCard(Color.rgb(74, 64, 58), 24, 0));
+        boardView.setBackground(gameCard(Color.rgb(62, 78, 94), 24, 0));
         boardView.setElevation(dp(3));
         boardView.setPadding(dp(8), dp(8), dp(8), dp(8));
         LinearLayout.LayoutParams bvp = new LinearLayout.LayoutParams(boardPx,
@@ -12782,18 +12784,18 @@ public class MainActivity extends Activity {
                     TextView t = cells[i][j];
                     if (v == 0) {
                         t.setText("");
-                        t.setBackground(gameCard(Color.rgb(96, 84, 76), 16, 0));
+                        t.setBackground(gameCard(Color.rgb(84, 102, 120), 16, 0));
                     } else {
                         int lv = Integer.numberOfTrailingZeros(v); // 2->1 ... 2048->11
-                        int[] tileColors = {0, Color.rgb(250, 240, 233),
-                                Color.rgb(248, 226, 232), Color.rgb(243, 205, 218),
-                                Color.rgb(236, 226, 216), Color.rgb(222, 210, 198),
-                                Color.rgb(206, 192, 180), Color.rgb(188, 168, 156),
-                                Color.rgb(164, 144, 132), Color.rgb(138, 118, 106),
-                                Color.rgb(104, 88, 78), GAME_INK, Color.rgb(30, 26, 24)};
+                        int[] tileColors = {0, Color.rgb(238, 244, 248),
+                                Color.rgb(220, 232, 241), Color.rgb(199, 218, 232),
+                                Color.rgb(174, 199, 217), Color.rgb(148, 176, 199),
+                                Color.rgb(122, 153, 179), Color.rgb(98, 129, 156),
+                                Color.rgb(76, 106, 133), Color.rgb(56, 82, 106),
+                                GAME_INK, Color.rgb(28, 38, 48)};
                         int tc = tileColors[Math.min(lv, 12)];
                         t.setBackground(gameCard(tc, 16, 0));
-                        t.setTextColor(lv >= 8 ? Color.WHITE : GAME_INK);
+                        t.setTextColor(lv >= 7 ? Color.WHITE : GAME_INK);
                         t.setText(String.valueOf(v));
                         t.setTextSize(v >= 1024 ? 22 : v >= 128 ? 26 : 30);
                     }
@@ -12975,7 +12977,7 @@ public class MainActivity extends Activity {
         svp.topMargin = dp(14);
         svp.gravity = Gravity.CENTER_HORIZONTAL;
         stack.setLayoutParams(svp);
-        stack.setBackground(gameCard(Color.WHITE, 24, GAME_LINE));
+        stack.setBackground(gameCard(GAME_GLASS, 24, GAME_LINE));
         stack.setElevation(dp(3));
         content.addView(stack);
         TextView say = gameCatBar(content);
@@ -13134,9 +13136,9 @@ public class MainActivity extends Activity {
         private final android.graphics.Paint paint =
                 new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final int[] palette = {
-                Color.rgb(243, 205, 218), Color.rgb(250, 240, 233),
-                Color.rgb(222, 210, 198), Color.rgb(236, 226, 216),
-                Color.rgb(248, 226, 232), Color.rgb(206, 192, 180)};
+                Color.rgb(199, 218, 232), Color.rgb(238, 244, 248),
+                Color.rgb(174, 199, 217), Color.rgb(220, 232, 241),
+                Color.rgb(148, 176, 199), Color.rgb(122, 153, 179)};
 
         StackView(android.content.Context ctx) { super(ctx); }
 
@@ -13228,7 +13230,7 @@ public class MainActivity extends Activity {
             if (layers.isEmpty()) return;
             float lh = dp(22);
             // 地面
-            paint.setColor(Color.rgb(74, 64, 58));
+            paint.setColor(Color.rgb(62, 78, 94));
             cv.drawRoundRect(dp(14), getHeight() - dp(26),
                     getWidth() - dp(14), getHeight() - dp(16), dp(5), dp(5), paint);
             // 已叠层
@@ -13238,13 +13240,13 @@ public class MainActivity extends Activity {
                 paint.setColor(palette[i % palette.length]);
                 cv.drawRoundRect(layers.get(i)[0], y,
                         layers.get(i)[0] + layers.get(i)[1], y + lh, dp(7), dp(7), paint);
-                paint.setColor(Color.argb(46, 43, 38, 34));
+                paint.setColor(Color.argb(46, 38, 49, 61));
                 cv.drawRoundRect(layers.get(i)[0], y + lh - dp(5),
                         layers.get(i)[0] + layers.get(i)[1], y + lh, dp(3), dp(3), paint);
             }
             // 切掉的悬空部分
             if (falling) {
-                paint.setColor(Color.rgb(196, 178, 166));
+                paint.setColor(Color.rgb(168, 188, 205));
                 cv.drawRoundRect(fallX, fallY, fallX + fallW, fallY + lh,
                         dp(7), dp(7), paint);
             }
@@ -13253,12 +13255,12 @@ public class MainActivity extends Activity {
                 float y = layerY(layers.size());
                 paint.setColor(GAME_INK);
                 cv.drawRoundRect(curX, y, curX + curW, y + lh, dp(7), dp(7), paint);
-                paint.setColor(GAME_PINK);
+                paint.setColor(GAME_ACCENT);
                 float heartR = dp(4);
                 cv.drawCircle(curX + curW / 2f, y + lh / 2f, heartR, paint);
             }
             if (perfectFlash > 0) {
-                paint.setColor(GAME_PINK);
+                paint.setColor(GAME_ACCENT);
                 paint.setTextSize(dp(20));
                 paint.setTextAlign(android.graphics.Paint.Align.CENTER);
                 paint.setFakeBoldText(true);
@@ -13324,7 +13326,7 @@ public class MainActivity extends Activity {
                 final int idx = r * cols + c;
                 TextView t = tv("", 15, TEXT, true);
                 t.setGravity(Gravity.CENTER);
-                t.setBackground(gameCard(Color.rgb(74, 64, 58), 10, 0));
+                t.setBackground(gameCard(Color.rgb(62, 78, 94), 10, 0));
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(cell, cell);
                 if (c > 0) cp.leftMargin = dp(4);
                 t.setLayoutParams(cp);
@@ -13368,7 +13370,7 @@ public class MainActivity extends Activity {
                                 cells[i].setTextColor(i == idx
                                         ? Color.rgb(180, 50, 50) : TEXT);
                                 cells[i].setBackground(gameCard(
-                                        i == idx ? Color.rgb(250, 226, 232)
+                                        i == idx ? Color.rgb(220, 232, 241)
                                                 : GAME_GREY_SOFT, 10, GAME_LINE));
                                 if (i == idx) gamePop(cells[i]);
                             }
@@ -13469,13 +13471,13 @@ public class MainActivity extends Activity {
             revealedCount[0]++;
             int n = CatGames.neighborMines(mine, rows, cols, idx);
             TextView t = cells[idx];
-            t.setBackground(gameCard(Color.WHITE, 10, GAME_LINE));
+            t.setBackground(gameCard(GAME_GLASS, 10, GAME_LINE));
             if (n > 0) {
                 t.setText(String.valueOf(n));
-                int[] numColors = {0, Color.rgb(196, 138, 158),
-                        Color.rgb(150, 138, 130), Color.rgb(120, 104, 96),
-                        Color.rgb(96, 82, 74), Color.rgb(74, 64, 58),
-                        Color.rgb(58, 50, 46), GAME_INK, GAME_INK};
+                int[] numColors = {0, Color.rgb(70, 106, 134),
+                        Color.rgb(82, 104, 124), Color.rgb(110, 147, 176),
+                        Color.rgb(76, 106, 133), Color.rgb(56, 82, 106),
+                        Color.rgb(52, 68, 84), GAME_INK, GAME_INK};
                 t.setTextColor(numColors[Math.min(n, 8)]);
             } else {
                 t.setText("");
