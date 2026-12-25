@@ -12333,6 +12333,18 @@ public class MainActivity extends Activity {
                         int gain = 100 + (combo[0] - 1) * 50;
                         score[0] += gain;
                         gameSetStat(scorePill, String.valueOf(score[0]));
+                        // 第二张牌的翻牌动画与下面的 gamePop 共用同一个
+                        // ViewPropertyAnimator，弹跳会覆盖翻牌的结束回调，
+                        // 导致第二张牌面永远切不出来。先取消动画并把两张
+                        // 牌面直接锁定为翻开状态，再做弹跳反馈。
+                        cards[a].animate().cancel();
+                        cards[idx].animate().cancel();
+                        backs[a].setVisibility(View.INVISIBLE);
+                        fronts[a].setVisibility(View.VISIBLE);
+                        backs[idx].setVisibility(View.INVISIBLE);
+                        fronts[idx].setVisibility(View.VISIBLE);
+                        cards[a].setScaleX(1f); cards[a].setScaleY(1f);
+                        cards[idx].setScaleX(1f); cards[idx].setScaleY(1f);
                         gamePop(cards[a]); gamePop(cards[idx]);
                         gameVibrate(35);
                         if (combo[0] >= 3)
