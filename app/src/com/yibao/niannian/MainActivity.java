@@ -83,43 +83,53 @@ public class MainActivity extends Activity {
     private static int GREY = Color.rgb(140, 140, 140);
     private static int LINE = Color.rgb(222, 222, 222);
 
+    // 液态玻璃色板（applyThemeColors 按变体赋值）：玻璃面/点缀/深点缀/我方气泡
+    private static int GLASS_TINT = Color.rgb(232, 240, 247);
+    private static int GLASS_ACCENT = Color.rgb(110, 147, 176);
+    private static int GLASS_DEEP = Color.rgb(70, 106, 134);
+    private static int GLASS_BUBBLE_TOP = Color.rgb(207, 226, 240);
+    private static int GLASS_BUBBLE_BOT = Color.rgb(178, 205, 228);
+
     private int themeId() {
         if (prefs == null) return 0;
         if (!prefs.contains("theme_id"))
             return prefs.getBoolean("theme_star", false) ? 1 : 0;
-        return prefs.getInt("theme_id", 0);
+        int id = prefs.getInt("theme_id", 0);
+        // v7.29 删掉灰点条纹2/描边星星3/灰白格纹5/灰色格子6：
+        // 选中过被删主题的自动回灰蓝液态玻璃，不崩、不丢数据。
+        if (id == 2 || id == 3 || id == 5 || id == 6) return 7;
+        return id;
     }
     private boolean starTheme() { return themeId() == 1; }
-    private boolean glassTheme() { return themeId() == 7; }
+    private boolean glassTheme() { int id = themeId(); return id >= 7 && id <= 10; }
     private boolean themed() { return themeId() > 0; }
     private String themeName() {
         switch (themeId()) {
             case 1: return "半调星星";
-            case 2: return "灰点条纹";
-            case 3: return "描边星星";
             case 4: return "灰底爱心";
-            case 5: return "灰白格纹";
-            case 6: return "灰色格子";
-            case 7: return "灰蓝液态玻璃";
+            case 7: return "灰蓝水纹";
+            case 8: return "冰雪液态玻璃";
+            case 9: return "雾紫液态玻璃";
+            case 10: return "薄荷液态玻璃";
             default: return "默认";
         }
     }
     private int cardColor() {
-        if (glassTheme()) return Color.argb(191, 248, 251, 253);
+        if (glassTheme()) return Color.argb(205, Color.red(GLASS_TINT), Color.green(GLASS_TINT), Color.blue(GLASS_TINT));
         return themed() ? Color.argb(215, 255, 255, 255) : Color.WHITE;
     }
     // ---- 灰蓝液态玻璃（主题7）：半透明填充+高光描边+内侧亮边模拟玻璃，
     // 原生无真背景模糊，靠波点底纹透出+柔和投影营造雾感，不假装真模糊。
     private Drawable glassDrawable(float radius, int alpha) {
         GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(alpha, 255, 255, 255), Color.argb(alpha, 232, 240, 247)});
+                new int[]{Color.argb(alpha, 255, 255, 255), Color.argb(alpha, Color.red(GLASS_TINT), Color.green(GLASS_TINT), Color.blue(GLASS_TINT))});
         fill.setCornerRadius(dp(radius));
         fill.setStroke(Math.max(1, dp(1)), Color.argb(170, 255, 255, 255));
         GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{Color.argb(120, 255, 255, 255), Color.argb(0, 255, 255, 255)});
         sheen.setCornerRadius(dp(radius));
         LayerDrawable layer = new LayerDrawable(new Drawable[]{fill, sheen});
-        layer.setLayerInset(1, dp(1), dp(1), dp(1), dp(10));
+        layer.setLayerInset(1, dp(1), dp(1), dp(1), dp(6));
         return layer;
     }
     private Drawable glassState(float radius, int alpha) {
@@ -134,9 +144,16 @@ public class MainActivity extends Activity {
     }
     private Drawable glassBar() {
         GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(205, 244, 249, 252), Color.argb(185, 221, 231, 239)});
+                new int[]{Color.argb(200, 255, 255, 255),
+                        Color.argb(185, Color.red(BG), Color.green(BG), Color.blue(BG))});
         fill.setStroke(Math.max(1, dp(1)), Color.argb(150, 255, 255, 255));
         return fill;
+    }
+    private static int mix(int a, int b, float t) {
+        return Color.rgb(
+                (int) (Color.red(a) + (Color.red(b) - Color.red(a)) * t),
+                (int) (Color.green(a) + (Color.green(b) - Color.green(a)) * t),
+                (int) (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
     }
     private void applyThemeColors() {
         switch (themeId()) {
@@ -145,30 +162,65 @@ public class MainActivity extends Activity {
                 GREEN = Color.rgb(30,30,30); BUBBLE_ME = Color.rgb(205,205,205);
                 TEXT = Color.rgb(20,20,20); GREY = Color.rgb(120,120,120); LINE = Color.rgb(230,230,230);
                 break;
-            case 2:
-                BG = Color.rgb(250,250,250); BAR = Color.rgb(255,255,255);
-                GREEN = Color.rgb(45,45,45); BUBBLE_ME = Color.rgb(195,195,195);
-                TEXT = Color.rgb(25,25,25); GREY = Color.rgb(115,115,115); LINE = Color.rgb(232,232,232);
-                break;
-            case 4: case 5: case 6:
+            case 4:
                 BG = Color.rgb(240,240,240); BAR = Color.rgb(235,235,235);
                 GREEN = Color.rgb(40,40,40); BUBBLE_ME = Color.rgb(200,200,200);
                 TEXT = Color.rgb(25,25,25); GREY = Color.rgb(115,115,115); LINE = Color.rgb(220,220,220);
                 break;
-            case 7: // 灰蓝液态玻璃（DESIGN-NOTES 第十一/十二节色板）
-                BG = Color.rgb(221,231,239); BAR = Color.rgb(221,231,239);
+            case 7: // 灰蓝水纹（DESIGN-NOTES 第十一至十三节）
+                BG = Color.rgb(221,231,239); BAR = BG;
                 GREEN = Color.rgb(70,106,134); BUBBLE_ME = Color.rgb(191,214,232);
-                TEXT = Color.rgb(38,49,61); GREY = Color.rgb(82,104,124); LINE = Color.rgb(195,210,222);
+                TEXT = Color.rgb(38,49,61); GREY = Color.rgb(78,101,121); LINE = Color.rgb(195,210,222);
+                GLASS_TINT = Color.rgb(232,240,247); GLASS_ACCENT = Color.rgb(110,147,176);
+                GLASS_DEEP = Color.rgb(70,106,134);
+                GLASS_BUBBLE_TOP = Color.rgb(207,226,240); GLASS_BUBBLE_BOT = Color.rgb(178,205,228);
                 break;
-            case 3:
-                BG = Color.rgb(222,222,222); BAR = Color.rgb(214,214,214);
-                GREEN = Color.rgb(35,35,40); BUBBLE_ME = Color.rgb(255,255,255);
-                TEXT = Color.rgb(22,22,26); GREY = Color.rgb(105,105,112); LINE = Color.rgb(205,205,205);
+            case 8: // 冰雪白：近白冷灰 + 冰蓝点缀
+                BG = Color.rgb(233,240,245); BAR = BG;
+                GREEN = Color.rgb(85,120,143); BUBBLE_ME = Color.rgb(214,231,242);
+                TEXT = Color.rgb(43,53,64); GREY = Color.rgb(90,107,120); LINE = Color.rgb(205,218,227);
+                GLASS_TINT = Color.rgb(240,246,250); GLASS_ACCENT = Color.rgb(143,176,196);
+                GLASS_DEEP = Color.rgb(85,120,143);
+                GLASS_BUBBLE_TOP = Color.rgb(226,239,248); GLASS_BUBBLE_BOT = Color.rgb(199,222,238);
+                break;
+            case 9: // 雾紫：灰调芋泥紫，低饱和不艳
+                BG = Color.rgb(230,226,239); BAR = BG;
+                GREEN = Color.rgb(110,95,148); BUBBLE_ME = Color.rgb(216,205,238);
+                TEXT = Color.rgb(52,47,66); GREY = Color.rgb(101,93,122); LINE = Color.rgb(208,200,224);
+                GLASS_TINT = Color.rgb(241,238,248); GLASS_ACCENT = Color.rgb(154,138,184);
+                GLASS_DEEP = Color.rgb(110,95,148);
+                GLASS_BUBBLE_TOP = Color.rgb(227,218,244); GLASS_BUBBLE_BOT = Color.rgb(205,191,232);
+                break;
+            case 10: // 薄荷海盐：青瓷薄荷，零发黄
+                BG = Color.rgb(221,238,232); BAR = BG;
+                GREEN = Color.rgb(63,122,99); BUBBLE_ME = Color.rgb(196,230,214);
+                TEXT = Color.rgb(36,58,52); GREY = Color.rgb(79,110,100); LINE = Color.rgb(191,219,207);
+                GLASS_TINT = Color.rgb(238,248,243); GLASS_ACCENT = Color.rgb(111,168,146);
+                GLASS_DEEP = Color.rgb(63,122,99);
+                GLASS_BUBBLE_TOP = Color.rgb(214,240,227); GLASS_BUBBLE_BOT = Color.rgb(182,224,203);
                 break;
             default:
                 BG = Color.rgb(237,237,237); BAR = Color.rgb(237,237,237);
                 GREEN = Color.rgb(7,193,96); BUBBLE_ME = Color.rgb(149,236,105);
                 TEXT = Color.rgb(25,25,25); GREY = Color.rgb(140,140,140); LINE = Color.rgb(222,222,222);
+        }
+        // 游戏厅跟随液态玻璃变体（非玻璃主题回到灰蓝定版）
+        if (glassTheme()) {
+            GAME_BG = BG; GAME_INK = TEXT; GAME_MUTED = GREY;
+            GAME_ACCENT = GLASS_ACCENT; GAME_ACCENT_DEEP = GLASS_DEEP;
+            GAME_ACCENT_SOFT = GLASS_BUBBLE_TOP; GAME_LINE = LINE;
+            GAME_FAINT = mix(GREY, BG, 0.45f);
+            GAME_GREY_SOFT = GLASS_TINT;
+            GAME_TRACK = mix(GLASS_DEEP, TEXT, 0.35f);
+            GAME_ON_DARK = GLASS_BUBBLE_TOP;
+            GAME_GLASS = Color.argb(205, Color.red(GLASS_TINT), Color.green(GLASS_TINT), Color.blue(GLASS_TINT));
+        } else {
+            GAME_BG = Color.rgb(221,231,239); GAME_GLASS = Color.argb(191,248,251,253);
+            GAME_INK = Color.rgb(38,49,61); GAME_MUTED = Color.rgb(82,104,124);
+            GAME_FAINT = Color.rgb(147,166,182); GAME_ACCENT = Color.rgb(110,147,176);
+            GAME_ACCENT_DEEP = Color.rgb(70,106,134); GAME_ACCENT_SOFT = Color.rgb(214,228,238);
+            GAME_GREY_SOFT = Color.rgb(232,238,243); GAME_LINE = Color.rgb(195,210,222);
+            GAME_TRACK = Color.rgb(74,93,110); GAME_ON_DARK = Color.rgb(201,214,225);
         }
     }
     private Drawable tile(int res) {
@@ -178,15 +230,11 @@ public class MainActivity extends Activity {
         return d;
     }
     private Drawable pageBackground() {
-        if (glassTheme()) return new GlassBgDrawable(dp(1));
+        if (glassTheme()) return new GlassBgDrawable(dp(1), themeId());
         int res;
         switch (themeId()) {
             case 1: res = R.drawable.theme_bg1; break;
-            case 2: res = R.drawable.theme_bg2; break;
-            case 3: res = R.drawable.theme_bg3; break;
             case 4: res = R.drawable.theme_bg4; break;
-            case 5: res = R.drawable.theme_bg5; break;
-            case 6: res = R.drawable.theme_bg6; break;
             default: return new ColorDrawable(BG);
         }
         // 用无固有尺寸的 drawable，避免大图把顶栏/底栏撑大
@@ -203,39 +251,112 @@ public class MainActivity extends Activity {
         return themed() ? pageBackground() : new ColorDrawable(BAR);
     }
 
-    /** 灰蓝波点底：上深下浅的灰蓝渐变 + 均匀波点 + 少量气泡圈（参考网感图方向，原创绘制）。
-     *  波点会透过半透明玻璃卡隐约可见，模拟毛玻璃雾感。 */
+    /** 液态玻璃背景（程序绘制，不用参考图原图）：每变体自己的质感——
+     *  7 灰蓝水纹（正弦水波线+淡波点）/ 8 冰雪白（雪点+斜光）/
+     *  9 雾紫（大团柔雾+淡波点）/ 10 薄荷海盐（气泡圈+淡波点）。
+     *  纹理都压得很淡，透过半透明玻璃卡隐约可见，不抢字。 */
     private static class GlassBgDrawable extends Drawable {
         private final float unit;
+        private final int variant;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        GlassBgDrawable(float unit) { this.unit = Math.max(1f, unit); }
+        GlassBgDrawable(float unit, int variant) {
+            this.unit = Math.max(1f, unit); this.variant = variant;
+        }
+        private int[] gradColors() {
+            switch (variant) {
+                case 8: return new int[]{Color.rgb(222,233,240), Color.rgb(233,240,245), Color.rgb(247,250,252)};
+                case 9: return new int[]{Color.rgb(216,209,232), Color.rgb(230,226,239), Color.rgb(242,239,248)};
+                case 10: return new int[]{Color.rgb(203,230,220), Color.rgb(221,238,232), Color.rgb(239,248,243)};
+                default: return new int[]{Color.rgb(203,217,230), Color.rgb(221,231,239), Color.rgb(236,243,248)};
+            }
+        }
+        private int dotColor() {
+            switch (variant) {
+                case 8: return Color.argb(55, 150, 175, 195);
+                case 9: return Color.argb(55, 165, 150, 195);
+                case 10: return Color.argb(55, 130, 180, 160);
+                default: return Color.argb(55, 140, 168, 192);
+            }
+        }
         @Override public void draw(Canvas canvas) {
             Rect b = getBounds();
             if (b.width() <= 0 || b.height() <= 0) return;
             android.graphics.LinearGradient grad = new android.graphics.LinearGradient(
-                    0, b.top, 0, b.bottom,
-                    new int[]{Color.rgb(203, 217, 230), Color.rgb(221, 231, 239), Color.rgb(236, 243, 248)},
+                    0, b.top, 0, b.bottom, gradColors(),
                     new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
             paint.setShader(grad); paint.setStyle(Paint.Style.FILL);
             canvas.drawRect(b, paint);
             paint.setShader(null);
-            // 波点：均匀网格、错行，极淡蓝灰
-            paint.setColor(Color.argb(90, 160, 182, 201));
-            float step = 34 * unit, r = 3.2f * unit;
+
+            if (variant == 9) { // 雾团：两团大柔光，左上主光+右下邻近光
+                paint.setColor(Color.argb(38, 255, 255, 255));
+                canvas.drawCircle(b.left + b.width() * 0.18f, b.top + b.height() * 0.16f,
+                        b.width() * 0.42f, paint);
+                paint.setColor(Color.argb(30, 190, 175, 220));
+                canvas.drawCircle(b.left + b.width() * 0.88f, b.top + b.height() * 0.78f,
+                        b.width() * 0.46f, paint);
+            }
+            // 淡波点：均匀错行，比 v7.28 更淡更疏，不抢字
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(dotColor());
+            float step = 38 * unit, r = 2.6f * unit;
             int row = 0;
             for (float y = b.top + step * 0.6f; y < b.bottom; y += step, row++) {
                 float off = (row % 2 == 0) ? 0 : step / 2f;
                 for (float x = b.left + step * 0.6f + off; x < b.right; x += step)
                     canvas.drawCircle(x, y, r, paint);
             }
-            // 气泡圈：少量、位置按比例定死，不抢字
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.2f * unit);
-            paint.setColor(Color.argb(70, 255, 255, 255));
-            float[][] bubbles = {{0.14f,0.22f,16},{0.86f,0.16f,11},{0.72f,0.52f,20},
-                    {0.10f,0.68f,12},{0.90f,0.82f,15},{0.30f,0.90f,9}};
-            for (float[] bb : bubbles)
-                canvas.drawCircle(b.left + bb[0] * b.width(), b.top + bb[1] * b.height(), bb[2] * unit, paint);
+            if (variant == 7) { // 水纹：几道正弦波高光线，模拟水面
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.4f * unit);
+                for (int i = 0; i < 7; i++) {
+                    float baseY = b.top + b.height() * (0.10f + i * 0.135f);
+                    float amp = (5 + (i % 3) * 3) * unit;
+                    float phase = i * 1.7f;
+                    paint.setColor(Color.argb(i % 2 == 0 ? 85 : 55, 255, 255, 255));
+                    android.graphics.Path path = new android.graphics.Path();
+                    for (float x = b.left; x <= b.right; x += 8 * unit) {
+                        float y = baseY + (float) Math.sin(x / (46 * unit) + phase) * amp;
+                        if (x == b.left) path.moveTo(x, y); else path.lineTo(x, y);
+                    }
+                    canvas.drawPath(path, paint);
+                }
+            } else if (variant == 8) { // 冰雪：雪点大小错落 + 两道斜光
+                paint.setStyle(Paint.Style.FILL);
+                float[][] snow = {{0.12f,0.10f,3},{0.34f,0.20f,2},{0.62f,0.08f,4},
+                        {0.84f,0.24f,2.5f},{0.22f,0.42f,2},{0.52f,0.36f,3.5f},
+                        {0.76f,0.52f,2},{0.16f,0.66f,3},{0.44f,0.60f,2},
+                        {0.68f,0.74f,4},{0.90f,0.86f,2.5f},{0.30f,0.88f,3}};
+                paint.setColor(Color.argb(120, 255, 255, 255));
+                for (float[] sn : snow)
+                    canvas.drawCircle(b.left + sn[0] * b.width(),
+                            b.top + sn[1] * b.height(), sn[2] * unit, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(10 * unit);
+                paint.setColor(Color.argb(26, 255, 255, 255));
+                canvas.drawLine(b.left + b.width() * 0.15f, b.bottom,
+                        b.left + b.width() * 0.75f, b.top, paint);
+                canvas.drawLine(b.left + b.width() * 0.55f, b.bottom,
+                        b.left + b.width() * 1.05f, b.top, paint);
+            } else if (variant == 10) { // 薄荷气泡圈
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.3f * unit);
+                float[][] bubbles = {{0.14f,0.18f,15},{0.84f,0.14f,10},{0.68f,0.44f,19},
+                        {0.12f,0.62f,11},{0.88f,0.78f,14},{0.34f,0.86f,9},{0.56f,0.28f,7}};
+                paint.setColor(Color.argb(95, 255, 255, 255));
+                for (float[] bb : bubbles)
+                    canvas.drawCircle(b.left + bb[0] * b.width(),
+                            b.top + bb[1] * b.height(), bb[2] * unit, paint);
+            } else { // 雾紫/灰蓝少量气泡圈
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.2f * unit);
+                paint.setColor(Color.argb(65, 255, 255, 255));
+                float[][] bubbles = {{0.14f,0.22f,14},{0.86f,0.16f,10},
+                        {0.10f,0.68f,11},{0.90f,0.82f,13}};
+                for (float[] bb : bubbles)
+                    canvas.drawCircle(b.left + bb[0] * b.width(),
+                            b.top + bb[1] * b.height(), bb[2] * unit, paint);
+            }
             paint.setStyle(Paint.Style.FILL);
         }
         @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
@@ -443,22 +564,22 @@ public class MainActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackground(topBackground());
         if (glassTheme()) bar.setElevation(dp(4));
-        bar.setPadding(dp(8), dp(10), dp(8), dp(10));
-        TextView left = tv(back ? "‹" : "", 30, TEXT, false);
+        bar.setPadding(dp(10), dp(6), dp(10), dp(6));
+        TextView left = tv(back ? "‹" : "", 28, TEXT, false);
         left.setGravity(Gravity.CENTER);
-        left.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-        if (glassTheme() && back) left.setBackground(glassState(20, 120));
+        left.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
+        if (glassTheme() && back) left.setBackground(glassState(19, 135));
         if (back) left.setOnClickListener(v -> goBack());
         bar.addView(left);
-        TextView t = tv(title, 18, TEXT, true);
+        TextView t = tv(title, 17, TEXT, true);
         t.setGravity(Gravity.CENTER);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.addView(t);
         TextView right = tv(rightText == null ? "" : rightText, 22, TEXT, false);
         right.setGravity(Gravity.CENTER);
-        right.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        right.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
         if (glassTheme() && rightText != null && !rightText.isEmpty())
-            right.setBackground(glassState(20, 120));
+            right.setBackground(glassState(19, 135));
         if (rightClick != null) right.setOnClickListener(rightClick);
         bar.addView(right);
         return bar;
@@ -780,12 +901,12 @@ public class MainActivity extends Activity {
             root.addView(topBar(total > 0 ? "微信(" + total + ")" : "微信", false,
                     v -> showPlusMenu(v), "＋"));
 
-            TextView search = tv("🔍  搜索", 15, GREY, false);
+            TextView search = tv("🔍  搜索", 14, GREY, false);
             search.setGravity(Gravity.CENTER);
-            search.setBackground(glassTheme() ? glassState(19, 170) : round(Color.WHITE, 6));
+            search.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 6));
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-            sp.setMargins(dp(10), dp(4), dp(10), dp(8));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+            sp.setMargins(dp(14), dp(2), dp(14), dp(8));
             search.setLayoutParams(sp);
             search.setOnClickListener(v -> toast("小猫们都在下面啦，点一个就能聊"));
             root.addView(search);
@@ -877,15 +998,15 @@ public class MainActivity extends Activity {
             LinearLayout me = new LinearLayout(this);
             me.setOrientation(LinearLayout.HORIZONTAL);
             me.setGravity(Gravity.CENTER_VERTICAL);
-            if (glassTheme()) { me.setBackground(glassInset(24, 185, 12, 4)); me.setElevation(dp(2)); }
+            if (glassTheme()) { me.setBackground(glassInset(20, 200, 14, 4)); me.setElevation(dp(2)); }
             else me.setBackgroundColor(cardColor());
-            me.setPadding(dp(16), dp(18), dp(16), dp(18));
-            me.addView(avatarView(R.drawable.avatar_yibao, 64));
+            me.setPadding(dp(glassTheme() ? 28 : 16), dp(14), dp(glassTheme() ? 24 : 16), dp(14));
+            me.addView(avatarView(R.drawable.avatar_yibao, 58));
             LinearLayout names = new LinearLayout(this);
             names.setOrientation(LinearLayout.VERTICAL);
             names.setPadding(dp(14), 0, 0, 0);
-            names.addView(tv("怡宝", 20, TEXT, true));
-            TextView sign = tv("静谧慢节奏，安安稳稳过小日子", 14, GREY, false);
+            names.addView(tv("怡宝", 19, TEXT, true));
+            TextView sign = tv("静谧慢节奏，安安稳稳过小日子", 13, GREY, false);
             sign.setPadding(0, dp(4), 0, 0);
             names.addView(sign);
             me.addView(names);
@@ -4663,12 +4784,17 @@ public class MainActivity extends Activity {
     }
 
     private void showThemePicker() {
-        String[] names = {"默认主题", "半调星星", "灰点条纹", "描边星星", "灰底爱心", "灰白格纹", "灰色格子", "灰蓝液态玻璃"};
+        // v7.29 只留怡宝勾选的默认/半调星星/灰底爱心 + 液态玻璃四变体
+        final int[] ids = {0, 1, 4, 7, 8, 9, 10};
+        String[] names = {"默认主题", "半调星星", "灰底爱心",
+                "灰蓝水纹", "冰雪液态玻璃", "雾紫液态玻璃", "薄荷液态玻璃"};
+        int checked = 0;
+        for (int i = 0; i < ids.length; i++) if (ids[i] == themeId()) checked = i;
         new AlertDialog.Builder(this)
                 .setTitle("选择主题")
-                .setSingleChoiceItems(names, themeId(), (d, which) -> {
-                    prefs.edit().putInt("theme_id", which)
-                            .putBoolean("theme_star", which == 1).apply();
+                .setSingleChoiceItems(names, checked, (d, which) -> {
+                    prefs.edit().putInt("theme_id", ids[which])
+                            .putBoolean("theme_star", ids[which] == 1).apply();
                     applyThemeColors();
                     d.dismiss();
                     toast("换上" + names[which] + "啦");
@@ -4682,17 +4808,20 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        if (glassTheme()) { row.setBackground(glassInset(20, 185, 12, 3)); row.setElevation(dp(2)); }
+        if (glassTheme()) { row.setBackground(glassInset(16, 200, 14, 3)); row.setElevation(dp(2)); }
         else row.setBackgroundColor(cardColor());
-        row.setPadding(dp(16), dp(16), dp(16), dp(16));
+        row.setPadding(dp(glassTheme() ? 28 : 16), dp(13), dp(glassTheme() ? 24 : 16), dp(13));
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.topMargin = dp(10);
+        rp.topMargin = dp(8);
         row.setLayoutParams(rp);
         TextView t = tv(title, 16, TEXT, false);
+        t.setSingleLine(true);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.addView(t);
-        row.addView(tv(sub, 13, GREY, false));
+        TextView subTv = tv(sub, 13, GREY, false);
+        subTv.setSingleLine(true);
+        row.addView(subTv);
         row.addView(tv("  ›", 18, GREY, false));
         row.setOnClickListener(click);
         return row;
@@ -4702,9 +4831,9 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(10), dp(14), dp(10));
+        row.setPadding(dp(glassTheme() ? 26 : 14), dp(9), dp(glassTheme() ? 22 : 14), dp(9));
         if (glassTheme()) {
-            row.setBackground(glassInset(20, isPinned(c) ? 225 : 185, 10, 3));
+            row.setBackground(glassInset(16, isPinned(c) ? 230 : 200, 12, 3));
             row.setElevation(dp(2));
         } else if (isPinned(c)) row.setBackgroundColor(Color.rgb(247, 247, 247));
 
@@ -4750,10 +4879,10 @@ public class MainActivity extends Activity {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         if (glassTheme()) {
-            tabs.setBackground(new InsetDrawable(glassDrawable(28, 205), dp(12), dp(4), dp(12), dp(8)));
+            tabs.setBackground(new InsetDrawable(glassDrawable(26, 215), dp(14), dp(4), dp(14), dp(8)));
             tabs.setElevation(dp(6));
         } else tabs.setBackground(themed() ? topBackground() : new ColorDrawable(Color.rgb(247,247,247)));
-        tabs.setPadding(0, dp(6), 0, dp(8));
+        tabs.setPadding(0, dp(5), 0, dp(7));
         String[][] items = {{"wechat", "chat", "微信"}, {"contacts", "contacts", "通讯录"},
                 {"discover", "discover", "发现"}, {"me", "me", "我"}};
         for (String[] item : items) {
@@ -4762,14 +4891,15 @@ public class MainActivity extends Activity {
             cell.setGravity(Gravity.CENTER);
             cell.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             boolean selected = item[0].equals(active);
-            int color = selected ? (glassTheme() ? Color.rgb(70,106,134) : TEXT) : GREY;
+            int color = selected ? (glassTheme() ? GLASS_DEEP : TEXT) : GREY;
             ImageView icon = new ImageView(this);
+            // 液态玻璃每变体有自己色调的底栏图标（t7灰蓝/t8冰蓝/t9雾紫/t10薄荷）
             String iconName = themed()
                     ? "tab_t" + themeId() + "_" + item[1] + (selected ? "_on" : "_off")
                     : "tab_" + item[1] + (selected ? "_on" : "_off");
             int resId = getResources().getIdentifier(iconName, "drawable", getPackageName());
             icon.setImageResource(resId);
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(27), dp(27));
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(26), dp(26));
             ip.gravity = Gravity.CENTER_HORIZONTAL;
             icon.setLayoutParams(ip);
             TextView label = tv(item[2], 12, color, selected);
@@ -4916,8 +5046,8 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(10), dp(14), dp(10));
-        if (glassTheme()) { row.setBackground(glassInset(20, 185, 10, 3)); row.setElevation(dp(2)); }
+        row.setPadding(dp(glassTheme() ? 26 : 14), dp(9), dp(glassTheme() ? 22 : 14), dp(9));
+        if (glassTheme()) { row.setBackground(glassInset(16, 200, 12, 3)); row.setElevation(dp(2)); }
         TextView iconView = tv(icon, 20, Color.WHITE, true);
         iconView.setGravity(Gravity.CENTER);
         iconView.setBackground(round(TEXT, 6));
@@ -4943,8 +5073,8 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(9), dp(14), dp(9));
-        if (glassTheme()) { row.setBackground(glassInset(20, 185, 10, 3)); row.setElevation(dp(2)); }
+        row.setPadding(dp(glassTheme() ? 26 : 14), dp(8), dp(glassTheme() ? 22 : 14), dp(8));
+        if (glassTheme()) { row.setBackground(glassInset(16, 200, 12, 3)); row.setElevation(dp(2)); }
         row.addView(avatarView(c, 44));
         TextView t = tv(displayName(c), 16, TEXT, false);
         t.setPadding(dp(14), 0, 0, 0);
@@ -6119,9 +6249,9 @@ public class MainActivity extends Activity {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setBackgroundColor(cardColor());
-        TextView search = tv("🔍  搜索", 15, GREY, false);
+        TextView search = tv("🔍  搜索", 14, GREY, false);
         search.setGravity(Gravity.CENTER);
-        search.setBackground(glassTheme() ? glassState(19, 170) : round(Color.WHITE, 6));
+        search.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 6));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
         sp.setMargins(dp(10), dp(8), dp(10), dp(8));
@@ -6162,7 +6292,7 @@ public class MainActivity extends Activity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(14), dp(9), dp(14), dp(9));
+            row.setPadding(dp(glassTheme() ? 26 : 14), dp(8), dp(glassTheme() ? 22 : 14), dp(8));
             TextView circle = tv("", 14, TEXT, false);
             circle.setGravity(Gravity.CENTER);
             circle.setBackground(roundStroke(Color.WHITE, GREY, 14));
@@ -6268,7 +6398,7 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         TextView search = tv("🔍  微信号/手机号", 15, GREY, false);
         search.setGravity(Gravity.CENTER);
-        search.setBackground(glassTheme() ? glassState(19, 170) : round(Color.WHITE, 6));
+        search.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 6));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         sp.setMargins(dp(12), dp(12), dp(12), dp(12));
@@ -6436,22 +6566,22 @@ public class MainActivity extends Activity {
         inputBar.setOrientation(LinearLayout.HORIZONTAL);
         inputBar.setGravity(Gravity.CENTER_VERTICAL);
         inputBar.setBackground(themed() ? topBackground() : new ColorDrawable(Color.rgb(247,247,247)));
-        inputBar.setPadding(dp(8), dp(7), dp(8), dp(7));
+        inputBar.setPadding(dp(10), dp(6), dp(10), dp(8));
 
         ImageView voice = new ImageView(this);
         voice.setImageResource(R.drawable.icon_voice);
         voice.setPadding(dp(4), dp(4), dp(4), dp(4));
         voice.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         voice.setOnClickListener(v -> toast("语音功能还没长出来，先打字陪我聊嘛"));
-        if (glassTheme()) voice.setBackground(glassState(20, 110));
+        if (glassTheme()) { voice.setBackground(glassState(19, 140)); voice.setColorFilter(GLASS_DEEP); }
         inputBar.addView(voice);
 
         input = new EditText(this);
         input.setHint("");
         input.setTextSize(16);
-        input.setBackground(glassTheme() ? glassDrawable(20, 200) : round(Color.WHITE, 6));
+        input.setBackground(glassTheme() ? glassDrawable(22, 215) : round(Color.WHITE, 6));
         if (glassTheme()) input.setTextColor(TEXT);
-        input.setPadding(dp(10), dp(8), dp(10), dp(8));
+        input.setPadding(dp(14), dp(9), dp(14), dp(9));
         input.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         inputBar.addView(input);
 
@@ -6461,7 +6591,7 @@ public class MainActivity extends Activity {
         emoji.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         emoji.setOnClickListener(v -> { emojiPanelOpen = !emojiPanelOpen; openChatKeepPanel(c); });
         emojiButtonView = emoji;
-        if (glassTheme()) emoji.setBackground(glassState(20, 110));
+        if (glassTheme()) { emoji.setBackground(glassState(19, 140)); emoji.setColorFilter(GLASS_DEEP); }
         inputBar.addView(emoji);
 
         ImageView plus = new ImageView(this);
@@ -6493,7 +6623,7 @@ public class MainActivity extends Activity {
                 }
             }).show();
         });
-        if (glassTheme()) plus.setBackground(glassState(20, 110));
+        if (glassTheme()) { plus.setBackground(glassState(19, 140)); plus.setColorFilter(GLASS_DEEP); }
         inputBar.addView(plus);
 
         Button send = new Button(this);
@@ -6502,13 +6632,13 @@ public class MainActivity extends Activity {
         send.setTextSize(15);
         if (glassTheme()) {
             GradientDrawable sg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{Color.rgb(110,147,176), Color.rgb(70,106,134)});
-            sg.setCornerRadius(dp(20));
+                    new int[]{GLASS_ACCENT, GLASS_DEEP});
+            sg.setCornerRadius(dp(19));
             sg.setStroke(Math.max(1, dp(1)), Color.argb(170, 255, 255, 255));
             send.setBackground(sg);
         } else send.setBackground(round(GREEN, 6));
         if (glassTheme()) send.setTextColor(Color.WHITE);
-        send.setLayoutParams(new LinearLayout.LayoutParams(dp(62), dp(40)));
+        send.setLayoutParams(new LinearLayout.LayoutParams(dp(60), dp(38)));
         send.setOnClickListener(v -> sendMessage());
         send.setVisibility(View.GONE);
         inputBar.addView(send);
@@ -6737,15 +6867,18 @@ public class MainActivity extends Activity {
         });
         if (glassTheme()) {
             GradientDrawable bgd = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    mine ? new int[]{Color.argb(225, 207, 226, 240), Color.argb(225, 178, 205, 228)}
-                         : new int[]{Color.argb(215, 255, 255, 255), Color.argb(215, 238, 245, 250)});
-            bgd.setCornerRadius(dp(8));
+                    mine ? new int[]{Color.argb(232, Color.red(GLASS_BUBBLE_TOP), Color.green(GLASS_BUBBLE_TOP), Color.blue(GLASS_BUBBLE_TOP)),
+                                     Color.argb(232, Color.red(GLASS_BUBBLE_BOT), Color.green(GLASS_BUBBLE_BOT), Color.blue(GLASS_BUBBLE_BOT))}
+                         : new int[]{Color.argb(222, 255, 255, 255),
+                                     Color.argb(222, Color.red(GLASS_TINT), Color.green(GLASS_TINT), Color.blue(GLASS_TINT))});
+            bgd.setCornerRadius(dp(18));
             bgd.setStroke(Math.max(1, dp(1)), Color.argb(160, 255, 255, 255));
             bubble.setBackground(bgd);
             bubble.setElevation(dp(1));
-        } else bubble.setBackground(round(mine ? BUBBLE_ME : (themeId()==3 ? Color.rgb(238,238,238) : Color.WHITE), 8));
-        bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
-        bubble.setMaxWidth(dp(250));
+        } else bubble.setBackground(round(mine ? BUBBLE_ME : Color.WHITE, 8));
+        bubble.setPadding(dp(14), dp(9), dp(14), dp(9));
+        bubble.setLineSpacing(0, 1.15f);
+        bubble.setMaxWidth(dp(262));
         if (typing) bubble.setTextColor(GREY);
 
         if (mine) {
@@ -9051,11 +9184,12 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        if (glassTheme()) { row.setBackground(glassInset(20, 185, 12, 3)); row.setElevation(dp(2)); }
+        if (glassTheme()) { row.setBackground(glassInset(16, 200, 14, 3)); row.setElevation(dp(2)); }
         else row.setBackgroundColor(cardColor());
-        row.setPadding(dp(16), dp(15), dp(16), dp(15));
+        row.setPadding(dp(glassTheme() ? 28 : 16), dp(13), dp(glassTheme() ? 24 : 16), dp(13));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
+        if (glassTheme()) icon.setColorFilter(GLASS_DEEP);
         icon.setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(26)));
         row.addView(icon);
         TextView t = tv(title, 16, TEXT, false);
@@ -9083,11 +9217,12 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        if (glassTheme()) { row.setBackground(glassInset(20, 185, 12, 3)); row.setElevation(dp(2)); }
+        if (glassTheme()) { row.setBackground(glassInset(16, 200, 14, 3)); row.setElevation(dp(2)); }
         else row.setBackgroundColor(cardColor());
-        row.setPadding(dp(16), dp(15), dp(16), dp(15));
+        row.setPadding(dp(glassTheme() ? 28 : 16), dp(13), dp(glassTheme() ? 24 : 16), dp(13));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
+        if (glassTheme()) icon.setColorFilter(GLASS_DEEP);
         icon.setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(26)));
         row.addView(icon);
         TextView t = tv(title, 16, TEXT, false);
@@ -11765,22 +11900,23 @@ public class MainActivity extends Activity {
     // 游戏厅定版色板（DESIGN-NOTES 第十一节）：灰蓝网感。怡宝不喜欢偏黄白的
     // 奶油底，弃暖奶白+豆沙粉；灰蓝底60/半透明浅蓝白毛玻璃卡30/淡蓝点缀10，
     // 灰全部带冷色温（蓝灰），点缀与底同色相，不再随手调 rgb
-    private static final int GAME_BG = Color.rgb(221, 231, 239);      // #DDE7EF 灰蓝底
+    private static int GAME_BG = Color.rgb(221, 231, 239);      // #DDE7EF 灰蓝底
     // #F8FBFD 75% 不透明：半透明浅蓝白，波点底纹隐约透出=毛玻璃感
-    private static final int GAME_GLASS = Color.argb(191, 248, 251, 253);
-    private static final int GAME_INK = Color.rgb(38, 49, 61);        // #26313D 蓝黑墨
-    private static final int GAME_MUTED = Color.rgb(82, 104, 124);    // #52687C
-    private static final int GAME_FAINT = Color.rgb(147, 166, 182);   // #93A6B6
-    private static final int GAME_ACCENT = Color.rgb(110, 147, 176);  // #6E93B0 淡蓝点缀
-    private static final int GAME_ACCENT_DEEP = Color.rgb(70, 106, 134); // #466A86
-    private static final int GAME_ACCENT_SOFT = Color.rgb(214, 228, 238); // #D6E4EE
-    private static final int GAME_GREY_SOFT = Color.rgb(232, 238, 243); // #E8EEF3
-    private static final int GAME_LINE = Color.rgb(195, 210, 222);    // #C3D2DE
-    private static final int GAME_TRACK = Color.rgb(74, 93, 110);     // #4A5D6E
-    private static final int GAME_ON_DARK = Color.rgb(201, 214, 225); // #C9D6E1 深卡次级字
+    private static int GAME_GLASS = Color.argb(191, 248, 251, 253);
+    private static int GAME_INK = Color.rgb(38, 49, 61);        // #26313D 蓝黑墨
+    private static int GAME_MUTED = Color.rgb(82, 104, 124);    // #52687C
+    private static int GAME_FAINT = Color.rgb(147, 166, 182);   // #93A6B6
+    private static int GAME_ACCENT = Color.rgb(110, 147, 176);  // #6E93B0 淡蓝点缀
+    private static int GAME_ACCENT_DEEP = Color.rgb(70, 106, 134); // #466A86
+    private static int GAME_ACCENT_SOFT = Color.rgb(214, 228, 238); // #D6E4EE
+    private static int GAME_GREY_SOFT = Color.rgb(232, 238, 243); // #E8EEF3
+    private static int GAME_LINE = Color.rgb(195, 210, 222);    // #C3D2DE
+    private static int GAME_TRACK = Color.rgb(74, 93, 110);     // #4A5D6E
+    private static int GAME_ON_DARK = Color.rgb(201, 214, 225); // #C9D6E1 深卡次级字
 
     /** 灰蓝底 + 极淡蓝灰波点平铺背景（网感）。 */
     private Drawable gameBg() {
+        if (glassTheme()) return pageBackground(); // 水纹/冰雪/雾紫/薄荷质感跟随主题
         int tile = dp(56);
         android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
                 tile, tile, android.graphics.Bitmap.Config.ARGB_8888);
@@ -11789,7 +11925,7 @@ public class MainActivity extends Activity {
         android.graphics.Paint pt = new android.graphics.Paint(
                 android.graphics.Paint.ANTI_ALIAS_FLAG);
         // 只留一色极淡蓝灰波点，比底深一档（参考截图的灰蓝波点底）
-        pt.setColor(Color.rgb(199, 213, 225));
+        pt.setColor(GAME_LINE);
         cv.drawCircle(tile * 0.25f, tile * 0.25f, dp(2), pt);
         cv.drawCircle(tile * 0.75f, tile * 0.75f, dp(2), pt);
         android.graphics.drawable.BitmapDrawable d =
@@ -12676,7 +12812,7 @@ public class MainActivity extends Activity {
                 back.setGravity(Gravity.CENTER);
                 GradientDrawable backBg = new GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
-                        new int[]{Color.rgb(52, 68, 84), GAME_INK});
+                        new int[]{mix(GAME_INK, GAME_ACCENT_DEEP, 0.4f), GAME_INK});
                 backBg.setCornerRadius(dp(18));
                 back.setBackground(backBg);
                 back.setElevation(dp(2));
@@ -12871,7 +13007,7 @@ public class MainActivity extends Activity {
         int cell = (boardPx - dp(16) - dp(8) * 3) / 4;
         LinearLayout boardView = new LinearLayout(this);
         boardView.setOrientation(LinearLayout.VERTICAL);
-        boardView.setBackground(gameCard(Color.rgb(62, 78, 94), 24, 0));
+        boardView.setBackground(gameCard(GAME_TRACK, 24, 0));
         boardView.setElevation(dp(3));
         boardView.setPadding(dp(8), dp(8), dp(8), dp(8));
         LinearLayout.LayoutParams bvp = new LinearLayout.LayoutParams(boardPx,
@@ -12914,15 +13050,15 @@ public class MainActivity extends Activity {
                     TextView t = cells[i][j];
                     if (v == 0) {
                         t.setText("");
-                        t.setBackground(gameCard(Color.rgb(84, 102, 120), 16, 0));
+                        t.setBackground(gameCard(GAME_MUTED, 16, 0));
                     } else {
                         int lv = Integer.numberOfTrailingZeros(v); // 2->1 ... 2048->11
-                        int[] tileColors = {0, Color.rgb(238, 244, 248),
-                                Color.rgb(220, 232, 241), Color.rgb(199, 218, 232),
-                                Color.rgb(174, 199, 217), Color.rgb(148, 176, 199),
-                                Color.rgb(122, 153, 179), Color.rgb(98, 129, 156),
-                                Color.rgb(76, 106, 133), Color.rgb(56, 82, 106),
-                                GAME_INK, Color.rgb(28, 38, 48)};
+                        int[] tileColors = {0, mix(GAME_ACCENT_SOFT, Color.WHITE, 0.55f),
+                                GAME_ACCENT_SOFT, mix(GAME_ACCENT_SOFT, GAME_ACCENT, 0.35f),
+                                mix(GAME_ACCENT_SOFT, GAME_ACCENT, 0.6f), GAME_ACCENT,
+                                mix(GAME_ACCENT, GAME_ACCENT_DEEP, 0.5f), GAME_ACCENT_DEEP,
+                                GAME_ACCENT_DEEP, mix(GAME_ACCENT_DEEP, GAME_INK, 0.45f),
+                                GAME_INK, GAME_INK};
                         int tc = tileColors[Math.min(lv, 12)];
                         t.setBackground(gameCard(tc, 16, 0));
                         t.setTextColor(lv >= 7 ? Color.WHITE : GAME_INK);
@@ -13266,9 +13402,9 @@ public class MainActivity extends Activity {
         private final android.graphics.Paint paint =
                 new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final int[] palette = {
-                Color.rgb(199, 218, 232), Color.rgb(238, 244, 248),
-                Color.rgb(174, 199, 217), Color.rgb(220, 232, 241),
-                Color.rgb(148, 176, 199), Color.rgb(122, 153, 179)};
+                mix(GAME_ACCENT_SOFT, GAME_ACCENT, 0.35f), mix(GAME_ACCENT_SOFT, Color.WHITE, 0.55f),
+                mix(GAME_ACCENT_SOFT, GAME_ACCENT, 0.6f), GAME_ACCENT_SOFT,
+                GAME_ACCENT, mix(GAME_ACCENT, GAME_ACCENT_DEEP, 0.5f)};
 
         StackView(android.content.Context ctx) { super(ctx); }
 
@@ -13360,7 +13496,7 @@ public class MainActivity extends Activity {
             if (layers.isEmpty()) return;
             float lh = dp(22);
             // 地面
-            paint.setColor(Color.rgb(62, 78, 94));
+            paint.setColor(GAME_TRACK);
             cv.drawRoundRect(dp(14), getHeight() - dp(26),
                     getWidth() - dp(14), getHeight() - dp(16), dp(5), dp(5), paint);
             // 已叠层
@@ -13370,13 +13506,13 @@ public class MainActivity extends Activity {
                 paint.setColor(palette[i % palette.length]);
                 cv.drawRoundRect(layers.get(i)[0], y,
                         layers.get(i)[0] + layers.get(i)[1], y + lh, dp(7), dp(7), paint);
-                paint.setColor(Color.argb(46, 38, 49, 61));
+                paint.setColor(Color.argb(46, Color.red(GAME_INK), Color.green(GAME_INK), Color.blue(GAME_INK)));
                 cv.drawRoundRect(layers.get(i)[0], y + lh - dp(5),
                         layers.get(i)[0] + layers.get(i)[1], y + lh, dp(3), dp(3), paint);
             }
             // 切掉的悬空部分
             if (falling) {
-                paint.setColor(Color.rgb(168, 188, 205));
+                paint.setColor(GAME_ACCENT_SOFT);
                 cv.drawRoundRect(fallX, fallY, fallX + fallW, fallY + lh,
                         dp(7), dp(7), paint);
             }
@@ -13456,7 +13592,7 @@ public class MainActivity extends Activity {
                 final int idx = r * cols + c;
                 TextView t = tv("", 15, TEXT, true);
                 t.setGravity(Gravity.CENTER);
-                t.setBackground(gameCard(Color.rgb(62, 78, 94), 10, 0));
+                t.setBackground(gameCard(GAME_TRACK, 10, 0));
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(cell, cell);
                 if (c > 0) cp.leftMargin = dp(4);
                 t.setLayoutParams(cp);
@@ -13500,7 +13636,7 @@ public class MainActivity extends Activity {
                                 cells[i].setTextColor(i == idx
                                         ? Color.rgb(180, 50, 50) : TEXT);
                                 cells[i].setBackground(gameCard(
-                                        i == idx ? Color.rgb(220, 232, 241)
+                                        i == idx ? GAME_ACCENT_SOFT
                                                 : GAME_GREY_SOFT, 10, GAME_LINE));
                                 if (i == idx) gamePop(cells[i]);
                             }
@@ -13604,10 +13740,10 @@ public class MainActivity extends Activity {
             t.setBackground(gameCard(GAME_GLASS, 10, GAME_LINE));
             if (n > 0) {
                 t.setText(String.valueOf(n));
-                int[] numColors = {0, Color.rgb(70, 106, 134),
-                        Color.rgb(82, 104, 124), Color.rgb(110, 147, 176),
-                        Color.rgb(76, 106, 133), Color.rgb(56, 82, 106),
-                        Color.rgb(52, 68, 84), GAME_INK, GAME_INK};
+                int[] numColors = {0, GAME_ACCENT_DEEP,
+                        GAME_MUTED, GAME_ACCENT,
+                        GAME_ACCENT_DEEP, mix(GAME_ACCENT_DEEP, GAME_INK, 0.45f),
+                        mix(GAME_INK, GAME_ACCENT_DEEP, 0.4f), GAME_INK, GAME_INK};
                 t.setTextColor(numColors[Math.min(n, 8)]);
             } else {
                 t.setText("");
