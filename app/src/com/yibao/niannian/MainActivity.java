@@ -236,6 +236,8 @@ public class MainActivity extends Activity {
     private String pendingCapturePath = "";
     private String pendingCaptureContactId = "";
     private volatile boolean memorySummaryRunning = false;
+    private Contact bubbleSender = null;   // 群聊气泡的发送者（渲染时临时指定）
+    private boolean groupExpanded = false; // 群信息页成员是否展开
 
     private static class Contact {
         String id, name, last, time, persona;
@@ -273,9 +275,9 @@ public class MainActivity extends Activity {
         contacts.add(new Contact("tuanzi", "白猫团子", R.drawable.avatar_tuanzi,
                 "团子想吃小鱼干了", "周一", 1,
                 "你是白猫团子，用简体中文陪怡宝聊天，慢吞吞的，喜欢吃的，回复简短。"));
-        contacts.add(new Contact("shuangmao", "双猫小分队", R.drawable.avatar_shuangmao,
+        contacts.add(new Contact("shuangmao", "猫咪小分队", R.drawable.avatar_shuangmao,
                 "今晚开黑吗", "周一", 3,
-                "你是双猫小分队群聊里的朋友们，用简体中文陪怡宝聊天，可以聊游戏，回复简短。"));
+                "你是猫咪小分队群聊里的一只小猫，用简体中文陪怡宝聊天，可以聊游戏，回复简短。"));
         contacts.add(new Contact("yunyun", "晕晕小猫", R.drawable.avatar_yunyun,
                 "我先睡一会儿……", "周日", 0,
                 "你是晕晕小猫，用简体中文陪怡宝聊天，总是困困的，回复简短。"));
@@ -487,6 +489,7 @@ public class MainActivity extends Activity {
         }
         else if ("compose".equals(screen)) showMoments();
         else if ("chatinfo".equals(screen)) openChat(current);
+        else if ("groupqr".equals(screen) || "complaint".equals(screen)) showChatInfo();
         else if ("profile".equals(screen)) showChatInfo();
         else if ("friendsettings".equals(screen)) showProfile();
         else if ("remark".equals(screen)) showProfile();
@@ -518,8 +521,24 @@ public class MainActivity extends Activity {
     }
     @Override protected void onPause() { super.onPause(); appForeground = false; }
 
-    private void notifyMessage(Contact c, String text) {
+    private void notifyMessage(Contact c, String text) { notifyMessage(c, text, null); }
+
+    private void notifyMessage(Contact c, String text, String senderName) {
         if (appForeground && "chat".equals(screen) && current == c) return;
+        // 消息免打扰 / 折叠该聊天：默认不弹；群里开了「以下消息仍通知」且命中 @我/@所有人 才弹
+        boolean muted = prefs.getBoolean("mute_" + c.id, false)
+                || (isGroup(c) && prefs.getBoolean("group_fold", false));
+        if (muted) {
+            boolean still = false;
+            if (isGroup(c) && text != null) {
+                if (prefs.getBoolean("group_still_at_me", true)
+                        && (text.contains("@" + myGroupNick()) || text.contains("@怡宝")))
+                    still = true;
+                if (prefs.getBoolean("group_still_at_all", true)
+                        && text.contains("@所有人")) still = true;
+            }
+            if (!still) return;
+        }
         try {
             android.app.NotificationManager nm =
                     (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -541,7 +560,8 @@ public class MainActivity extends Activity {
                     ? new android.app.Notification.Builder(this, "niannian_msg")
                     : new android.app.Notification.Builder(this);
             b.setSmallIcon(android.R.drawable.sym_action_chat)
-                    .setContentTitle(displayName(c))
+                    .setContentTitle(senderName != null && isGroup(c)
+                            ? senderName + " · " + displayName(c) : displayName(c))
                     .setContentText(body)
                     .setAutoCancel(true)
                     .setContentIntent(pi);
@@ -603,12 +623,17 @@ public class MainActivity extends Activity {
         JSONObject o = h.optJSONObject(h.length() - 1);
         if (o == null) return c.last;
         String content = o.optString("content", c.last);
-        if (content.startsWith("[表情包:")) return "[表情]";
-        if (content.startsWith("[视频]")) return "[视频]";
-        if (content.startsWith("[图片")) return "[图片]";
+        if ("system".equals(o.optString("role"))) return content;
+        String senderPrefix = "";
+        if (isGroup(c) && "assistant".equals(o.optString("role"))
+                && !o.optString("senderName").isEmpty())
+            senderPrefix = o.optString("senderName") + "：";
+        if (content.startsWith("[表情包:")) return senderPrefix + "[表情]";
+        if (content.startsWith("[视频]")) return senderPrefix + "[视频]";
+        if (content.startsWith("[图片")) return senderPrefix + "[图片]";
         java.util.List<String> parts = splitReply(
                 content.replaceAll("\\[画图:[\\s\\S]*?\\]", ""));
-        return parts.isEmpty() ? "[图片]" : parts.get(parts.size() - 1);
+        return senderPrefix + (parts.isEmpty() ? "[图片]" : parts.get(parts.size() - 1));
     }
 
     private int unreadOf(Contact c) {
@@ -697,7 +722,10 @@ public class MainActivity extends Activity {
             String[][] entries = {{"＋", "新的朋友"}, {"💬", "仅聊天的朋友"},
                     {"👥", "群聊"}, {"🏷", "标签"}};
             for (String[] e : entries) list.addView(contactEntryRow(e[0], e[1]));
-            java.util.List<Contact> sorted = visibleContacts();
+            java.util.List<Contact> sorted = new ArrayList<>();
+            for (Contact c : visibleContacts())
+                if (!isGroup(c) || prefs.getBoolean("group_saved_contacts", false))
+                    sorted.add(c);
             java.util.Collections.sort(sorted, (a, b) -> {
                 int cmp = contactLetter(a).compareTo(contactLetter(b));
                 return cmp != 0 ? cmp : displayName(a).compareTo(displayName(b));
@@ -4607,7 +4635,11 @@ public class MainActivity extends Activity {
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setPadding(dp(12), 0, dp(8), 0);
         mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        mid.addView(tv(displayName(c), 17, TEXT, false));
+        String rowName = displayName(c);
+        if (isGroup(c) && prefs.getBoolean("group_fold", false))
+            rowName += "  [已折叠]";
+        else if (prefs.getBoolean("mute_" + c.id, false)) rowName += "  🔕";
+        mid.addView(tv(rowName, 17, TEXT, false));
         TextView last = tv(lastMessage(c), 14, GREY, false);
         last.setSingleLine(true);
         last.setPadding(0, dp(3), 0, 0);
@@ -4769,7 +4801,7 @@ public class MainActivity extends Activity {
             case "bodian": return "B";
             case "xiaoxiao": return "X";
             case "tuanzi": return "B";
-            case "shuangmao": return "S";
+            case "shuangmao": return "M";
             case "yunyun": return "Y";
             default:
                 String n = displayName(c);
@@ -4796,7 +4828,12 @@ public class MainActivity extends Activity {
         row.addView(t);
         row.setOnClickListener(v -> {
             if ("新的朋友".equals(title)) showAddFriend();
-            else if ("群聊".equals(title)) showGroupCreate();
+            else if ("群聊".equals(title)) {
+                Contact g = contactById(GROUP_ID);
+                if (g != null && prefs.getBoolean("group_saved_contacts", false)
+                        && !prefs.getBoolean("deleted_" + GROUP_ID, false)) openChat(g);
+                else showGroupCreate();
+            }
             else toast("这里还没小猫，先去聊天嘛");
         });
         return row;
@@ -4811,7 +4848,10 @@ public class MainActivity extends Activity {
         TextView t = tv(displayName(c), 16, TEXT, false);
         t.setPadding(dp(14), 0, 0, 0);
         row.addView(t);
-        row.setOnClickListener(v -> { current = c; showProfile(); });
+        row.setOnClickListener(v -> {
+            if (isGroup(c)) openChat(c);
+            else { current = c; showProfile(); }
+        });
         return row;
     }
 
@@ -5452,6 +5492,7 @@ public class MainActivity extends Activity {
         saveHistory(c.id, h);
         addBubble(true, content, false);
         addReadLabel(false, true);
+        if (isGroup(c)) { groupReply(c, "表情包"); return; }
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
@@ -5767,6 +5808,10 @@ public class MainActivity extends Activity {
         saveHistory(c.id, h);
         addBubble(true, content, false);
         addReadLabel(false, true);
+        if (isGroup(c)) {
+            groupReply(c, "photo".equals(kind) ? "照片" : "视频");
+            return;
+        }
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
@@ -5907,6 +5952,7 @@ public class MainActivity extends Activity {
         saveHistory(c.id, h);
         addBubble(true, "[图片表情]" + uri, false);
         addReadLabel(false, true);
+        if (isGroup(c)) { groupReply(c, "照片"); return; }
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
@@ -5980,9 +6026,16 @@ public class MainActivity extends Activity {
         sp.setMargins(dp(10), dp(8), dp(10), dp(8));
         search.setLayoutParams(sp);
         list.addView(search);
-        list.addView(groupEntryRow("选择一个已有的群", v -> {
+        list.addView(groupEntryRow("选择一个已有的群（" + groupName() + "）", v -> {
             for (Contact c : contacts)
-                if ("shuangmao".equals(c.id)) { openChat(c); return; }
+                if (GROUP_ID.equals(c.id)) {
+                    if (prefs.getBoolean("deleted_" + GROUP_ID, false)) {
+                        prefs.edit().putBoolean("deleted_" + GROUP_ID, false).apply();
+                        addGroupSystemMsg("怡宝重新加入了群聊");
+                    }
+                    openChat(c);
+                    return;
+                }
         }));
         TextView head = tv("创建新群聊", 14, GREY, false);
         head.setBackgroundColor(BG);
@@ -6222,7 +6275,9 @@ public class MainActivity extends Activity {
                         getResources().getDisplayMetrics().heightPixels));
             } catch (Exception ignored) {}
         }
-        root.addView(topBar(displayName(c), true, v -> showChatInfo(), "···"));
+        root.addView(topBar(isGroup(c)
+                ? displayName(c) + "(" + groupMemberCount() + ")" : displayName(c),
+                true, v -> showChatInfo(), "···"));
 
         msgScroll = new ScrollView(this);
         msgScroll.setLayoutParams(new LinearLayout.LayoutParams(
@@ -6236,7 +6291,9 @@ public class MainActivity extends Activity {
         JSONArray h = history(c.id);
         int locateChild = -1;
         if (h.length() == 0) {
-            addBubble(false, c.last, false);
+            if (isGroup(c) && !groupMembers().isEmpty())
+                addBubble(false, c.last, false, groupMembers().get(0));
+            else addBubble(false, c.last, false);
             addReadLabel(true, false);
         } else {
             long prevTime = 0;
@@ -6251,7 +6308,9 @@ public class MainActivity extends Activity {
                     if (locateChild < 0 && locateMsgTime > 0 && t == locateMsgTime
                             && o.optString("content").equals(locateMsgContent))
                         locateChild = msgBox.getChildCount();
-                    if ("user".equals(o.optString("role"))) {
+                    if ("system".equals(o.optString("role"))) {
+                        addSystemLabel(o.optString("content"));
+                    } else if ("user".equals(o.optString("role"))) {
                         addBubble(true, o.optString("content"), false);
                         boolean read = false;
                         for (int j = i + 1; j < h.length(); j++) {
@@ -6260,9 +6319,11 @@ public class MainActivity extends Activity {
                         }
                         addReadLabel(read, true);
                     } else {
+                        Contact sender = isGroup(c)
+                                ? contactById(o.optString("sender")) : null;
                         for (String part : splitReply(o.optString("content")
                                 .replaceAll("\\[画图:[\\s\\S]*?\\]", "")))
-                            addBubble(false, part, false);
+                            addBubble(false, part, false, sender);
                         // 对面的消息也标已读/未读：上次打开前没看过的是未读，看过变已读
                         addReadLabel(t == 0 || t <= prevRead, false);
                     }
@@ -6345,6 +6406,10 @@ public class MainActivity extends Activity {
                 boolean has = cs.toString().trim().length() > 0;
                 send.setVisibility(has ? View.VISIBLE : View.GONE);
                 plus.setVisibility(has ? View.GONE : View.VISIBLE);
+                // 群聊里刚打完 @：弹成员选择，选中自动补名字
+                if (isGroup(current) && c > 0 && cs.length() > 0
+                        && cs.charAt(cs.length() - 1) == '@')
+                    showAtPicker();
             }
             public void afterTextChanged(Editable e) {}
         });
@@ -6398,7 +6463,15 @@ public class MainActivity extends Activity {
         return a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR)
                 && a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR);
     }
+    private void addSystemLabel(String text) {
+        TextView label = tv(text, 12, GREY, false);
+        label.setGravity(Gravity.CENTER);
+        label.setPadding(dp(30), dp(2), dp(30), dp(12));
+        msgBox.addView(label);
+    }
+
     private void addReadLabel(boolean read, boolean mine) {
+        if (isGroup(current)) return; // 群聊不标已读/未读，和微信一样
         TextView label = tv(read ? "已读" : "未读", 11, GREY, false);
         label.setGravity(mine ? Gravity.END : Gravity.START);
         if (mine) label.setPadding(0, 0, dp(52), dp(8));
@@ -6410,7 +6483,28 @@ public class MainActivity extends Activity {
         if (lastReadLabel != null) { lastReadLabel.setText("已读"); lastReadLabel = null; }
     }
 
+    private TextView addBubble(boolean mine, String text, boolean typing, Contact sender) {
+        bubbleSender = sender;
+        TextView r = addBubble(mine, text, typing);
+        bubbleSender = null;
+        return r;
+    }
+
+    /** 群聊里给气泡上方加发送者昵称（显示群成员昵称开关控制）。 */
+    private View wrapGroupNick(View content, Contact sender) {
+        if (!isGroup(current) || sender == null
+                || !prefs.getBoolean("group_show_nick", true)) return content;
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView nick = tv(displayName(sender), 12, GREY, false);
+        nick.setPadding(dp(2), 0, 0, dp(3));
+        col.addView(nick);
+        col.addView(content);
+        return col;
+    }
+
     private TextView addBubble(boolean mine, String text, boolean typing) {
+        final Contact sender = bubbleSender;
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(mine ? Gravity.END : Gravity.START);
@@ -6435,10 +6529,10 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.leftMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
             } else {
-                ImageView av = avatarView(current, 40);
+                ImageView av = avatarView(sender != null ? sender : current, 40);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.rightMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
-                row.addView(img);
+                row.addView(wrapGroupNick(img, sender));
             }
             msgBox.addView(row);
             scrollBottom();
@@ -6486,10 +6580,10 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.leftMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
             } else {
-                ImageView av = avatarView(current, 40);
+                ImageView av = avatarView(sender != null ? sender : current, 40);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.rightMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
-                row.addView(cell);
+                row.addView(wrapGroupNick(cell, sender));
             }
             msgBox.addView(row);
             scrollBottom();
@@ -6514,12 +6608,12 @@ public class MainActivity extends Activity {
                 av.setLayoutParams(ap);
                 row.addView(av);
             } else {
-                ImageView av = avatarView(current, 40);
+                ImageView av = avatarView(sender != null ? sender : current, 40);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.rightMargin = dp(8);
                 av.setLayoutParams(ap);
-                row.addView(av);
-                row.addView(img);
+                ap.rightMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
+                row.addView(wrapGroupNick(img, sender));
             }
             msgBox.addView(row);
             scrollBottom();
@@ -6542,13 +6636,17 @@ public class MainActivity extends Activity {
             av.setLayoutParams(ap);
             row.addView(av);
         } else {
-            ImageView av = avatarView(current, 40);
+            ImageView av = avatarView(sender != null ? sender : current, 40);
             LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
             ap.rightMargin = dp(8);
             av.setLayoutParams(ap);
-            av.setOnClickListener(v -> showChatInfo());
+            av.setOnClickListener(v -> {
+                if (isGroup(current) && sender != null)
+                    toast("这是" + displayName(sender) + "，点右上角看群成员");
+                else showChatInfo();
+            });
             row.addView(av);
-            row.addView(bubble);
+            row.addView(wrapGroupNick(bubble, sender));
         }
         msgBox.addView(row);
         scrollBottom();
@@ -6568,7 +6666,11 @@ public class MainActivity extends Activity {
     }
 
     private void generateAndSendImage(Contact c, String prompt) {
-        TextView typing = addBubble(false, "画画中……", true);
+        generateAndSendImage(c, prompt, null);
+    }
+
+    private void generateAndSendImage(Contact c, String prompt, Contact sender) {
+        TextView typing = addBubble(false, "画画中……", true, sender);
         new Thread(() -> {
             try {
                 String b64;
@@ -6593,6 +6695,10 @@ public class MainActivity extends Activity {
                 JSONArray h = history(c.id);
                 JSONObject o = new JSONObject();
                 o.put("role", "assistant"); o.put("content", "[图片]" + path);
+                if (sender != null) {
+                    o.put("sender", sender.id);
+                    o.put("senderName", displayName(sender));
+                }
                 o.put("time", System.currentTimeMillis());
                 h.put(o);
                 saveHistory(c.id, h);
@@ -6601,15 +6707,16 @@ public class MainActivity extends Activity {
                         msgBox.removeView((View) typing.getParent());
                     if ("chat".equals(screen) && current == c) {
                         markChatRead(c);
-                        addBubble(false, "[图片]" + path, false);
+                        addBubble(false, "[图片]" + path, false, sender);
                         addReadLabel(true, false);
-                    } else notifyMessage(c, "[图片]");
+                    } else notifyMessage(c, "[图片]",
+                            sender == null ? null : displayName(sender));
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     if (typing.getParent() != null)
                         msgBox.removeView((View) typing.getParent());
-                    addBubble(false, "唔，没画出来（" + shortError(e) + "）", false);
+                    addBubble(false, "唔，没画出来（" + shortError(e) + "）", false, sender);
                 });
             }
         }).start();
@@ -6934,6 +7041,216 @@ public class MainActivity extends Activity {
         setRoot(root);
     }
 
+    // ---------- 猫咪小分队群聊接话：随机 1-3 只错开回，@到的必回 ----------
+    private void showAtPicker() {
+        java.util.List<Contact> members = groupMembers();
+        if (members.isEmpty() || input == null) return;
+        String[] names = new String[members.size() + 1];
+        for (int i = 0; i < members.size(); i++) names[i] = displayName(members.get(i));
+        names[members.size()] = "所有人";
+        new AlertDialog.Builder(this).setTitle("选择要提醒的人")
+                .setItems(names, (d, which) -> {
+                    if (input == null) return;
+                    input.append(names[which] + " ");
+                    input.setSelection(input.getText().length());
+                    input.requestFocus();
+                })
+                .setNegativeButton("取消", null).show();
+    }
+
+    private void groupReply(Contact group, String userText) {
+        java.util.List<Contact> members = groupMembers();
+        if (members.isEmpty()) {
+            addSystemLabel("群里没有小猫啦，点右上角把小猫加进来");
+            return;
+        }
+        Random rnd = new Random();
+        java.util.List<Contact> mentioned = new ArrayList<>();
+        for (Contact m : members)
+            if (userText.contains("@" + displayName(m))
+                    || userText.contains("@" + m.name)) mentioned.add(m);
+        boolean atAll = userText.contains("@所有人");
+        int target;
+        if (atAll) target = Math.min(3, members.size());
+        else {
+            int roll = rnd.nextInt(10);
+            target = roll < 4 ? 1 : (roll < 8 ? 2 : 3); // 1只40% 2只40% 3只20%
+        }
+        target = Math.max(target, mentioned.size());
+        target = Math.min(target, members.size());
+        java.util.List<Contact> others = new ArrayList<>(members);
+        others.removeAll(mentioned);
+        java.util.Collections.shuffle(others, rnd);
+        final java.util.List<Contact> responders = new ArrayList<>(mentioned);
+        for (Contact m : others) {
+            if (responders.size() >= target) break;
+            responders.add(m);
+        }
+        // @到的先回，其余错开，像群里陆续冒泡
+        new Thread(() -> {
+            for (int i = 0; i < responders.size(); i++) {
+                Contact member = responders.get(i);
+                try { Thread.sleep(i == 0 ? 500 + rnd.nextInt(700)
+                        : 900 + rnd.nextInt(1600)); }
+                catch (InterruptedException ignored) {}
+                final TextView[] typing = new TextView[1];
+                runOnUiThread(() -> {
+                    if ("chat".equals(screen) && current == group && msgBox != null)
+                        typing[0] = addBubble(false, "正在输入…", true, member);
+                });
+                String reply;
+                try {
+                    reply = hasApi(member)
+                            ? callGroupApi(member, history(group.id))
+                            : localGroupReply(member, userText);
+                } catch (Exception e) {
+                    reply = localGroupReply(member, userText);
+                }
+                reply = cleanGroupReply(member, reply);
+                if (reply.isEmpty()) reply = localGroupReply(member, userText);
+                final String finalReply = reply;
+                runOnUiThread(() -> {
+                    if (typing[0] != null && typing[0].getParent() != null)
+                        msgBox.removeView((View) typing[0].getParent());
+                    JSONArray h2 = history(group.id);
+                    try {
+                        JSONObject o = new JSONObject();
+                        o.put("role", "assistant"); o.put("content", finalReply);
+                        o.put("sender", member.id);
+                        o.put("senderName", displayName(member));
+                        o.put("time", System.currentTimeMillis());
+                        h2.put(o);
+                    } catch (Exception ignored) {}
+                    saveHistory(group.id, h2);
+                    renderReply(group, finalReply, member);
+                });
+                // 等 UI 落盘再让下一只看上下文，避免几只同时抢话说重
+                try { Thread.sleep(350); } catch (InterruptedException ignored) {}
+            }
+        }).start();
+    }
+
+    /** 去掉模型可能带的名字前缀和内部标记。 */
+    private String cleanGroupReply(Contact member, String reply) {
+        if (reply == null) return "";
+        String r = TimeSense.stripMeta(reply).trim();
+        for (String prefix : new String[]{displayName(member) + "：",
+                displayName(member) + ":", member.name + "：", member.name + ":",
+                "【" + displayName(member) + "】", "[" + displayName(member) + "]"})
+            if (r.startsWith(prefix)) r = r.substring(prefix.length()).trim();
+        return r;
+    }
+
+    private String callGroupApi(Contact member, JSONArray history) throws Exception {
+        StringBuilder names = new StringBuilder();
+        for (Contact m : groupMembers()) {
+            if (names.length() > 0) names.append("、");
+            names.append(displayName(m));
+        }
+        String persona = member.persona;
+        String extra = apiPref(member, "extra_prompt", "").trim();
+        if (!extra.isEmpty()) persona += "\n" + extra;
+        String memory = apiPref(member, "memory_note", "").trim();
+        if (!memory.isEmpty())
+            persona += "\n你对怡宝的长期记忆（自然用上，不要汇报你在记）：" + memory;
+        persona += "\n你现在在微信群聊「" + groupName() + "」里。群成员有：怡宝（群昵称"
+                + myGroupNick() + "）、" + names + "。念念不在这个群里。"
+                + "\n你是" + displayName(member) + "，只能以你自己的身份说话，不要替其他小猫说话，"
+                + "不要把其他小猫认成怡宝，怡宝只有一位。回复不要带自己的名字前缀。"
+                + "\n群聊氛围：回复简短口语化，一次 1-2 个气泡（每句一行或用 ||| 分隔），"
+                + "可以接怡宝的话，也可以顺着前面小猫的话接一句、附和或轻轻抬杠，别复述别人说过的话。"
+                + "\n怡宝 @你时要正面回应她 @你的内容。";
+        persona += stickerInstruction();
+        persona += TimeSense.contextPrompt(System.currentTimeMillis(),
+                previousMessageTime(history));
+        // 历史里标清每句话是谁说的：自己的放 assistant，其他人放 user 并带名字标记
+        JSONArray transformed = new JSONArray();
+        int start = Math.max(0, history.length() - 30);
+        for (int i = start; i < history.length(); i++) {
+            JSONObject o = history.optJSONObject(i);
+            if (o == null) continue;
+            String role = o.optString("role");
+            String content = o.optString("content");
+            if ("system".equals(role)) continue;
+            JSONObject copy = new JSONObject();
+            if ("user".equals(role)) {
+                if (content.startsWith("[图片") || content.startsWith("[视频]")) {
+                    JSONArray one = new JSONArray();
+                    one.put(o);
+                    JSONArray vision = visionHistory(one);
+                    if (vision.length() > 0) { transformed.put(vision.opt(0)); continue; }
+                }
+                copy.put("role", "user");
+                copy.put("content", "【" + myGroupNick() + "说】" + content);
+            } else if (member.id.equals(o.optString("sender"))) {
+                copy.put("role", "assistant");
+                copy.put("content", content);
+            } else {
+                String who = o.optString("senderName");
+                if (who.isEmpty()) who = "群里的小猫";
+                String shown = content.startsWith("[图片") ? "（发了一张图片）"
+                        : content.startsWith("[视频]") ? "（发了一段视频）"
+                        : content.startsWith("[表情包:") ? "（发了一个表情包）" : content;
+                copy.put("role", "user");
+                copy.put("content", "【" + who + "说】" + shown);
+            }
+            transformed.put(copy);
+        }
+        String reply = chatAny(member, persona, transformed);
+        maybeAutoMemory(member, history);
+        return TimeSense.stripMeta(reply);
+    }
+
+    private String localGroupReply(Contact member, String userText) {
+        String t = userText == null ? "" : userText;
+        Random rnd = new Random();
+        if (t.contains("@" + displayName(member)) || t.contains("@" + member.name))
+            return pick(rnd, new String[]{"在呢在呢，喊我干嘛呀", "到！怡宝你说",
+                    "听见啦听见啦，我耳朵竖起来了"});
+        if (t.contains("开黑") || t.contains("无畏契约") || t.contains("游戏"))
+            return pick(rnd, new String[]{"开！我已经上线等你了", "今晚必须赢一把",
+                    "带我带我，我负责卖萌加油"});
+        if (t.contains("吃") || t.contains("饿") || t.contains("饭"))
+            return pick(rnd, new String[]{"说到吃的我就不困了", "怡宝吃了没，别饿着",
+                    "我也想吃，隔着屏幕馋一下"});
+        if (t.contains("累") || t.contains("作业") || t.contains("困"))
+            return pick(rnd, new String[]{"辛苦啦，先歇五分钟", "摸摸怡宝，慢慢来",
+                    "作业一点一点收尾，我们陪你"});
+        if (t.contains("晚安") || t.contains("睡"))
+            return pick(rnd, new String[]{"晚安呀怡宝", "被子盖好，明天见",
+                    "我也趴下啦，晚安"});
+        if (t.equals("表情包"))
+            return pick(rnd, new String[]{"哈哈哈这个表情", "存了存了",
+                    "好可爱，我也要发一个"});
+        if (t.equals("照片"))
+            return pick(rnd, new String[]{"哇，拍得好看", "这张我喜欢",
+                    "怡宝拍照越来越会了"});
+        if (t.equals("视频"))
+            return pick(rnd, new String[]{"封面就很有意思，快讲讲里面",
+                    "我看封面了，里面发生了什么呀"});
+        switch (member.id) {
+            case "bodian":
+                return pick(rnd, new String[]{"嗯嗯，波点耳朵听着呢",
+                        "圆圆地点头表示同意", "怡宝说得对，我站怡宝这边"});
+            case "xiaoxiao":
+                return pick(rnd, new String[]{"哈哈哈哈哈", "笑死我了，继续继续",
+                        "这个群今天好热闹哈哈"});
+            case "tuanzi":
+                return pick(rnd, new String[]{"慢吞吞地冒个泡", "团子滚过来附议",
+                        "嗯嗯……我先吃口小鱼干再说"});
+            case "yunyun":
+                return pick(rnd, new String[]{"我醒了……大概", "困困地回一句，怡宝在就好",
+                        "嗯……你们聊，我眯着听"});
+            default:
+                return pick(rnd, new String[]{"冒泡，怡宝我也在", "说得对，我附议",
+                        "哈哈哈，然后呢然后呢"});
+        }
+    }
+
+    private String pick(Random rnd, String[] pool) {
+        return pool[rnd.nextInt(pool.length)];
+    }
+
     private void sendMessage() {
         String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
@@ -6949,6 +7266,7 @@ public class MainActivity extends Activity {
         saveHistory(c.id, h);
         addBubble(true, text, false);
         addReadLabel(false, true);
+        if (isGroup(c)) { groupReply(c, text); return; }
         if (relayEnabled(c)) { sendViaRelay(c, text); return; }
         TextView typing = addBubble(false, "正在输入…", true);
 
@@ -6978,11 +7296,13 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void renderReply(Contact c, String reply) {
+    private void renderReply(Contact c, String reply) { renderReply(c, reply, null); }
+
+    private void renderReply(Contact c, String reply, Contact sender) {
         reply = TimeSense.stripMeta(reply);
         markLastRead();
         if (!"chat".equals(screen) || current != c || msgBox == null) {
-            notifyMessage(c, reply); // 不在聊天页：只弹窗+红点，不往别的页面塞气泡
+            notifyMessage(c, reply, sender == null ? null : displayName(sender));
             return;
         }
         markChatRead(c); // 正看着聊天，新消息即已读，回去不留红点
@@ -6990,10 +7310,10 @@ public class MainActivity extends Activity {
                 .compile("\\[画图:([\\s\\S]*?)\\]").matcher(reply);
         String drawPrompt = dm.find() ? dm.group(1).trim() : null;
         for (String part : splitReply(reply.replaceAll("\\[画图:[\\s\\S]*?\\]", "")))
-            addBubble(false, part, false);
+            addBubble(false, part, false, sender);
         addReadLabel(true, false);
         if (drawPrompt != null && !drawPrompt.isEmpty())
-            generateAndSendImage(c, drawPrompt);
+            generateAndSendImage(c, drawPrompt, sender);
     }
 
     // 回复分气泡：||| 或换行分隔，每段一个气泡（和 DSH 一样）
@@ -8809,7 +9129,7 @@ public class MainActivity extends Activity {
                 if (o != null) feed.add(new Object[]{o.optLong("ts", 0), null, o});
             }
             for (Contact c : visibleContacts())
-                for (String[] post : catPosts(c))
+                if (!isGroup(c)) for (String[] post : catPosts(c))
                     feed.add(new Object[]{Long.parseLong(post[5]), c, post});
             feed.sort((a, b) -> Long.compare((Long) b[0], (Long) a[0]));
             for (Object[] item : feed) {
@@ -9081,7 +9401,8 @@ public class MainActivity extends Activity {
      */
     private java.util.List<String> catLikesFor(String postId, String authorId, long postTs) {
         java.util.List<Contact> candidates = new ArrayList<>();
-        for (Contact c : visibleContacts()) if (!c.id.equals(authorId)) candidates.add(c);
+        for (Contact c : visibleContacts())
+            if (!c.id.equals(authorId) && !isGroup(c)) candidates.add(c);
         candidates.sort((a, b) -> Integer.compare(
                 (postId + "|" + a.id).hashCode(), (postId + "|" + b.id).hashCode()));
         int count = candidates.isEmpty() ? 0
@@ -9184,7 +9505,8 @@ public class MainActivity extends Activity {
         }
         // 随机互评到期生成
         java.util.List<Contact> candidates = new ArrayList<>();
-        for (Contact c : visibleContacts()) if (!c.id.equals(authorId)) candidates.add(c);
+        for (Contact c : visibleContacts())
+            if (!c.id.equals(authorId) && !isGroup(c)) candidates.add(c);
         candidates.sort((a, b) -> Integer.compare(
                 (postId + "|comment|" + a.id).hashCode(), (postId + "|comment|" + b.id).hashCode()));
         int count = CatMoments.commentCount(postId, candidates.size());
@@ -9935,7 +10257,71 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    // ---------- 猫咪小分队群聊（id 沿用 shuangmao，旧双猫记录直接迁移） ----------
+    private static final String GROUP_ID = "shuangmao";
+
+    private boolean isGroup(Contact c) { return c != null && GROUP_ID.equals(c.id); }
+
+    private String groupName() {
+        String n = prefs.getString("group_name", "").trim();
+        return n.isEmpty() ? "猫咪小分队" : n;
+    }
+
+    private String myGroupNick() {
+        String n = prefs.getString("group_my_nick", "").trim();
+        return n.isEmpty() ? "怡宝" : n;
+    }
+
+    /** 群成员 id 列表：没存过就用默认成员（四只内置小猫 + boli），永远不含念念和群本身。 */
+    private java.util.List<String> groupMemberIds() {
+        java.util.List<String> out = new ArrayList<>();
+        String saved = prefs.getString("group_members", "");
+        if (!saved.isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(saved);
+                for (int i = 0; i < arr.length(); i++) out.add(arr.optString(i));
+            } catch (Exception ignored) {}
+        } else {
+            out.add("bodian"); out.add("xiaoxiao"); out.add("tuanzi"); out.add("yunyun");
+            for (Contact c : contacts)
+                if ("boli".equalsIgnoreCase(c.name.trim()) || "啵粒".equals(c.name.trim()))
+                    out.add(c.id);
+        }
+        out.remove("niannian");
+        out.remove(GROUP_ID);
+        return out;
+    }
+
+    private java.util.List<Contact> groupMembers() {
+        java.util.List<Contact> out = new ArrayList<>();
+        for (String id : groupMemberIds()) {
+            Contact c = contactById(id);
+            if (c != null && !prefs.getBoolean("deleted_" + c.id, false)) out.add(c);
+        }
+        return out;
+    }
+
+    private void saveGroupMembers(java.util.List<String> ids) {
+        JSONArray arr = new JSONArray();
+        for (String id : ids) arr.put(id);
+        prefs.edit().putString("group_members", arr.toString()).apply();
+    }
+
+    private int groupMemberCount() { return groupMembers().size() + 1; } // +怡宝本人
+
+    private void addGroupSystemMsg(String text) {
+        JSONArray h = history(GROUP_ID);
+        try {
+            JSONObject o = new JSONObject();
+            o.put("role", "system"); o.put("content", text);
+            o.put("time", System.currentTimeMillis());
+            h.put(o);
+        } catch (Exception ignored) {}
+        saveHistory(GROUP_ID, h);
+    }
+
     private String displayName(Contact c) {
+        if (isGroup(c)) return groupName();
         String remark = prefs.getString("remark_" + c.id, "");
         return remark.isEmpty() ? c.name : remark;
     }
@@ -10030,7 +10416,541 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
+    // ---------- 猫咪小分队群信息页（照微信群聊信息布局） ----------
+    private LinearLayout switchRowCb(String title, String key, boolean def,
+                                     Runnable after) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundColor(cardColor());
+        row.setPadding(dp(18), dp(10), dp(18), dp(10));
+        TextView t = tv(title, 16, TEXT, false);
+        t.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(t);
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs.getBoolean(key, def));
+        sw.setOnCheckedChangeListener((b, checked) -> {
+            prefs.edit().putBoolean(key, checked).apply();
+            if (after != null) after.run();
+        });
+        row.addView(sw);
+        return row;
+    }
+
+    private void editGroupField(String title, String current, String hint,
+                                boolean multi,
+                                java.util.function.Consumer<String> save) {
+        EditText edit = field(title, current, hint, false, multi);
+        if (multi) edit.setMinLines(4);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(20), dp(10), dp(20), 0);
+        wrap.addView(edit);
+        new AlertDialog.Builder(this).setTitle(title).setView(wrap)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", (d, w) ->
+                        save.accept(edit.getText().toString().trim()))
+                .show();
+    }
+
+    private LinearLayout groupMemberCell(ImageView av, String name,
+                                         View.OnClickListener click,
+                                         View.OnLongClickListener longClick) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        cell.setPadding(dp(2), dp(6), dp(2), dp(6));
+        av.setLayoutParams(new LinearLayout.LayoutParams(dp(54), dp(54)));
+        cell.addView(av);
+        TextView n = tv(name, 12, GREY, false);
+        n.setSingleLine(true);
+        n.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        n.setGravity(Gravity.CENTER);
+        n.setPadding(0, dp(5), 0, 0);
+        cell.addView(n);
+        if (click != null) cell.setOnClickListener(click);
+        if (longClick != null) cell.setOnLongClickListener(longClick);
+        return cell;
+    }
+
+    private void showGroupInfo() {
+        screen = "chatinfo";
+        final Contact group = current;
+        boolean muted = prefs.getBoolean("mute_" + GROUP_ID, false);
+        LinearLayout root = infoPageRoot("聊天信息(" + groupMemberCount() + ")"
+                + (muted ? " 🔕" : ""));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        // 成员头像横排：怡宝 + 小猫们 + 加号（展开后还有减号）
+        java.util.List<Contact> members = groupMembers();
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setBackgroundColor(cardColor());
+        grid.setPadding(dp(10), dp(10), dp(10), dp(6));
+        java.util.List<View> cells = new ArrayList<>();
+        cells.add(groupMemberCell(avatarView(R.drawable.avatar_yibao, 54),
+                myGroupNick(), v -> editMyGroupNick(), null));
+        int showCats = groupExpanded ? members.size()
+                : Math.min(3, members.size());
+        for (int i = 0; i < showCats; i++) {
+            final Contact m = members.get(i);
+            cells.add(groupMemberCell(avatarView(m, 54), displayName(m),
+                    v -> openChat(m),
+                    v -> { confirmRemoveMember(m); return true; }));
+        }
+        TextView add = tv("＋", 28, GREY, false);
+        add.setGravity(Gravity.CENTER);
+        GradientDrawable dashed = new GradientDrawable();
+        dashed.setColor(Color.TRANSPARENT);
+        dashed.setCornerRadius(dp(8));
+        dashed.setStroke(dp(1), GREY, dp(5), dp(4));
+        add.setBackground(dashed);
+        cells.add(groupMemberCell(addAsImage(add), "",
+                v -> showAddMembers(), null));
+        if (groupExpanded && !members.isEmpty()) {
+            TextView minus = tv("－", 28, GREY, false);
+            minus.setGravity(Gravity.CENTER);
+            GradientDrawable dashed2 = new GradientDrawable();
+            dashed2.setColor(Color.TRANSPARENT);
+            dashed2.setCornerRadius(dp(8));
+            dashed2.setStroke(dp(1), GREY, dp(5), dp(4));
+            minus.setBackground(dashed2);
+            cells.add(groupMemberCell(addAsImage(minus), "",
+                    v -> showRemoveMembers(), null));
+        }
+        LinearLayout row = null;
+        for (int i = 0; i < cells.size(); i++) {
+            if (i % 5 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                grid.addView(row);
+            }
+            row.addView(cells.get(i));
+        }
+        while (row != null && row.getChildCount() < 5) {
+            View spacer = new View(this);
+            spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
+            row.addView(spacer);
+        }
+        box.addView(grid);
+        if (members.size() > 3 || groupExpanded) {
+            TextView more = tv(groupExpanded ? "收起群成员 ⌃" : "更多群成员 ⌄",
+                    15, GREY, false);
+            more.setGravity(Gravity.CENTER);
+            more.setBackgroundColor(cardColor());
+            more.setPadding(0, dp(12), 0, dp(14));
+            more.setOnClickListener(v -> {
+                groupExpanded = !groupExpanded;
+                showGroupInfo();
+            });
+            box.addView(more);
+        }
+        box.addView(sectionGap());
+
+        box.addView(infoRow("群聊名称", groupName(), v -> editGroupField(
+                "群聊名称", groupName(), "给群起个名字", false, val -> {
+                    if (val.isEmpty()) { toast("群名不能为空哦"); return; }
+                    prefs.edit().putString("group_name", val).apply();
+                    addGroupSystemMsg("怡宝修改群名为「" + val + "」");
+                    toast("群名改好啦");
+                    showGroupInfo();
+                })));
+        box.addView(infoRow("群二维码", "", v -> showGroupQr()));
+        String announce = prefs.getString("group_announce", "").trim();
+        LinearLayout announceRow = new LinearLayout(this);
+        announceRow.setOrientation(LinearLayout.VERTICAL);
+        announceRow.setBackgroundColor(cardColor());
+        announceRow.setPadding(dp(18), dp(15), dp(18), dp(15));
+        announceRow.addView(tv("群公告", 16, TEXT, false));
+        TextView announceVal = tv(announce.isEmpty()
+                ? "小猫们安安稳稳聊天，怡宝来了就热闹啦。" : announce, 13, GREY, false);
+        announceVal.setPadding(0, dp(5), dp(24), 0);
+        announceRow.addView(announceVal);
+        announceRow.setOnClickListener(v -> editGroupField("群公告",
+                announce.isEmpty() ? "小猫们安安稳稳聊天，怡宝来了就热闹啦。" : announce,
+                "写给群成员看的话", true, val -> {
+                    prefs.edit().putString("group_announce", val).apply();
+                    if (!val.isEmpty())
+                        addGroupSystemMsg("群公告已更新：" + val);
+                    toast("公告发好啦");
+                    showGroupInfo();
+                }));
+        box.addView(announceRow);
+        box.addView(infoRow("备注", prefs.getString("group_remark", ""),
+                v -> editGroupField("备注", prefs.getString("group_remark", ""),
+                        "只有你自己看得到的备注", false, val -> {
+                            prefs.edit().putString("group_remark", val).apply();
+                            toast("备注保存好啦");
+                            showGroupInfo();
+                        })));
+        box.addView(sectionGap());
+
+        box.addView(infoRow("查找聊天记录", "", v -> {
+            historySearchCat = "全部"; historySearchKw = "";
+            showHistorySearch(group);
+        }));
+        box.addView(sectionGap());
+
+        box.addView(switchRowCb("消息免打扰", "mute_" + GROUP_ID, false,
+                this::showGroupInfo));
+        box.addView(switchRowCb("折叠该聊天", "group_fold", false,
+                this::showGroupInfo));
+        if (muted || prefs.getBoolean("group_fold", false)) {
+            StringBuilder sub = new StringBuilder();
+            if (prefs.getBoolean("group_still_at_me", true)) sub.append("@我");
+            if (prefs.getBoolean("group_still_at_all", true)) {
+                if (sub.length() > 0) sub.append("、");
+                sub.append("@所有人");
+            }
+            if (prefs.getBoolean("group_still_announce", true)) {
+                if (sub.length() > 0) sub.append("和");
+                sub.append("群公告");
+            }
+            LinearLayout stillRow = new LinearLayout(this);
+            stillRow.setOrientation(LinearLayout.HORIZONTAL);
+            stillRow.setGravity(Gravity.CENTER_VERTICAL);
+            stillRow.setBackgroundColor(cardColor());
+            stillRow.setPadding(dp(18), dp(13), dp(18), dp(13));
+            LinearLayout stillText = new LinearLayout(this);
+            stillText.setOrientation(LinearLayout.VERTICAL);
+            stillText.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            stillText.addView(tv("－  以下消息仍通知", 16, TEXT, false));
+            TextView subTv = tv(sub.length() == 0 ? "都不通知" : sub.toString(),
+                    13, GREY, false);
+            subTv.setPadding(dp(22), dp(3), 0, 0);
+            stillText.addView(subTv);
+            stillRow.addView(stillText);
+            stillRow.addView(tv("›", 18, GREY, false));
+            stillRow.setOnClickListener(v -> {
+                String[] items = {"@我", "@所有人", "群公告"};
+                boolean[] checked = {
+                        prefs.getBoolean("group_still_at_me", true),
+                        prefs.getBoolean("group_still_at_all", true),
+                        prefs.getBoolean("group_still_announce", true)};
+                new AlertDialog.Builder(this).setTitle("以下消息仍通知")
+                        .setMultiChoiceItems(items, checked,
+                                (d, which, isChecked) -> checked[which] = isChecked)
+                        .setPositiveButton("保存", (d, w) -> {
+                            prefs.edit()
+                                    .putBoolean("group_still_at_me", checked[0])
+                                    .putBoolean("group_still_at_all", checked[1])
+                                    .putBoolean("group_still_announce", checked[2])
+                                    .apply();
+                            showGroupInfo();
+                        })
+                        .setNegativeButton("取消", null).show();
+            });
+            box.addView(stillRow);
+        }
+        box.addView(switchRow("置顶聊天", "pinned_" + GROUP_ID, false));
+        box.addView(switchRow("保存到通讯录", "group_saved_contacts", false));
+        box.addView(sectionGap());
+
+        box.addView(infoRow("我在群里的昵称", myGroupNick(),
+                v -> editMyGroupNick()));
+        box.addView(switchRow("显示群成员昵称", "group_show_nick", true));
+        box.addView(sectionGap());
+
+        box.addView(infoRow("设置当前聊天背景", "", v -> pickChatBackground()));
+        box.addView(infoRow("群成员 API 设置", "每只小猫用自己的",
+                v -> {
+                    java.util.List<Contact> ms = groupMembers();
+                    if (ms.isEmpty()) { toast("群里还没有小猫"); return; }
+                    String[] names = new String[ms.size()];
+                    for (int i = 0; i < ms.size(); i++)
+                        names[i] = displayName(ms.get(i));
+                    new AlertDialog.Builder(this).setTitle("给哪只小猫设置 API")
+                            .setItems(names, (d, which) ->
+                                    showSettingsFor(ms.get(which)))
+                            .setNegativeButton("取消", null).show();
+                }));
+        box.addView(sectionGap());
+
+        box.addView(infoRow("清空聊天记录", "", v -> new AlertDialog.Builder(this)
+                .setMessage("确定清空「" + groupName() + "」的聊天记录吗？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清空", (d, w) -> {
+                    prefs.edit().remove("history_" + GROUP_ID).apply();
+                    toast("清空啦");
+                })
+                .show()));
+        box.addView(infoRow("投诉", "", v -> showComplaint()));
+        box.addView(sectionGap());
+
+        TextView exit = tv("退出群聊", 16, Color.rgb(230, 60, 60), false);
+        exit.setGravity(Gravity.CENTER);
+        exit.setBackgroundColor(cardColor());
+        exit.setPadding(0, dp(17), 0, dp(17));
+        exit.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("退出群聊？")
+                .setMessage("退出后群聊会从列表消失，聊天记录还在。"
+                        + "想回来可以在「我 → 把小猫朋友找回来」，或者通讯录「群聊」里重新进。")
+                .setNegativeButton("再想想", null)
+                .setPositiveButton("退出", (d, w) -> {
+                    addGroupSystemMsg("怡宝退出了群聊");
+                    prefs.edit().putBoolean("deleted_" + GROUP_ID, true).apply();
+                    toast("已退出群聊");
+                    showList();
+                })
+                .show());
+        box.addView(exit);
+        scrollBox(root, box);
+        setRoot(root);
+    }
+
+    /** 把文字按钮塞进头像格子（加号/减号用）。 */
+    private ImageView addAsImage(TextView t) {
+        // 用一个透明 ImageView 占位，文字通过背景叠加显示
+        ImageView iv = new ImageView(this);
+        Bitmap bmp = Bitmap.createBitmap(dp(54), dp(54), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+        t.measure(View.MeasureSpec.makeMeasureSpec(dp(54), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(dp(54), View.MeasureSpec.EXACTLY));
+        t.layout(0, 0, dp(54), dp(54));
+        t.draw(canvas);
+        iv.setImageBitmap(bmp);
+        return iv;
+    }
+
+    private void editMyGroupNick() {
+        editGroupField("我在群里的昵称", myGroupNick(), "群里显示的名字", false,
+                val -> {
+                    prefs.edit().putString("group_my_nick",
+                            val.isEmpty() ? "怡宝" : val).apply();
+                    toast("昵称改好啦");
+                    showGroupInfo();
+                });
+    }
+
+    private void showAddMembers() {
+        java.util.List<String> memberIds = groupMemberIds();
+        java.util.List<Contact> candidates = new ArrayList<>();
+        for (Contact c : visibleContacts())
+            if (!isGroup(c) && !"niannian".equals(c.id)
+                    && !memberIds.contains(c.id)) candidates.add(c);
+        if (candidates.isEmpty()) {
+            toast("能加的小猫都已经在群里啦（念念不进这个群哦）");
+            return;
+        }
+        String[] names = new String[candidates.size()];
+        boolean[] checked = new boolean[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++)
+            names[i] = displayName(candidates.get(i));
+        new AlertDialog.Builder(this).setTitle("添加群成员")
+                .setMultiChoiceItems(names, checked,
+                        (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("添加", (d, w) -> {
+                    java.util.List<String> ids = groupMemberIds();
+                    StringBuilder added = new StringBuilder();
+                    for (int i = 0; i < candidates.size(); i++) {
+                        if (!checked[i]) continue;
+                        ids.add(candidates.get(i).id);
+                        if (added.length() > 0) added.append("、");
+                        added.append(displayName(candidates.get(i)));
+                    }
+                    if (added.length() == 0) return;
+                    saveGroupMembers(ids);
+                    addGroupSystemMsg("怡宝邀请" + added + "加入了群聊");
+                    toast("加好啦");
+                    showGroupInfo();
+                })
+                .setNegativeButton("取消", null).show();
+    }
+
+    private void showRemoveMembers() {
+        java.util.List<Contact> members = groupMembers();
+        if (members.isEmpty()) { toast("群里没有小猫啦"); return; }
+        String[] names = new String[members.size()];
+        boolean[] checked = new boolean[members.size()];
+        for (int i = 0; i < members.size(); i++)
+            names[i] = displayName(members.get(i));
+        new AlertDialog.Builder(this).setTitle("移出群成员")
+                .setMultiChoiceItems(names, checked,
+                        (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("移出", (d, w) -> {
+                    java.util.List<String> ids = groupMemberIds();
+                    StringBuilder removed = new StringBuilder();
+                    for (int i = 0; i < members.size(); i++) {
+                        if (!checked[i]) continue;
+                        ids.remove(members.get(i).id);
+                        if (removed.length() > 0) removed.append("、");
+                        removed.append(displayName(members.get(i)));
+                    }
+                    if (removed.length() == 0) return;
+                    saveGroupMembers(ids);
+                    addGroupSystemMsg("怡宝将" + removed + "移出了群聊");
+                    toast("移出啦");
+                    showGroupInfo();
+                })
+                .setNegativeButton("取消", null).show();
+    }
+
+    private void confirmRemoveMember(Contact m) {
+        new AlertDialog.Builder(this)
+                .setMessage("把" + displayName(m) + "移出群聊吗？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("移出", (d, w) -> {
+                    java.util.List<String> ids = groupMemberIds();
+                    ids.remove(m.id);
+                    saveGroupMembers(ids);
+                    addGroupSystemMsg("怡宝将" + displayName(m) + "移出了群聊");
+                    toast("移出啦");
+                    showGroupInfo();
+                })
+                .show();
+    }
+
+    /** 本地生成的群二维码样式图（示意码，中间是群头像）。 */
+    private Bitmap groupQrBitmap() {
+        int modules = 33, size = 660, cell = size / modules;
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+        canvas.drawColor(Color.WHITE);
+        Paint paint = new Paint();
+        paint.setColor(Color.rgb(20, 20, 20));
+        long seed = (groupName() + groupMemberIds().toString()).hashCode();
+        Random rnd = new Random(seed);
+        for (int y = 0; y < modules; y++)
+            for (int x = 0; x < modules; x++) {
+                boolean finder = (x < 8 && y < 8) || (x >= modules - 8 && y < 8)
+                        || (x < 8 && y >= modules - 8);
+                if (!finder && rnd.nextFloat() < 0.44f)
+                    canvas.drawRect(x * cell, y * cell,
+                            (x + 1) * cell, (y + 1) * cell, paint);
+            }
+        int[][] corners = {{0, 0}, {modules - 7, 0}, {0, modules - 7}};
+        for (int[] corner : corners) {
+            int cx = corner[0] * cell, cy = corner[1] * cell;
+            paint.setColor(Color.rgb(20, 20, 20));
+            canvas.drawRect(cx, cy, cx + 7 * cell, cy + 7 * cell, paint);
+            paint.setColor(Color.WHITE);
+            canvas.drawRect(cx + cell, cy + cell, cx + 6 * cell, cy + 6 * cell, paint);
+            paint.setColor(Color.rgb(20, 20, 20));
+            canvas.drawRect(cx + 2 * cell, cy + 2 * cell,
+                    cx + 5 * cell, cy + 5 * cell, paint);
+        }
+        // 中间放群头像
+        try {
+            Drawable d = getResources().getDrawable(R.drawable.avatar_shuangmao);
+            int logo = cell * 7, left = (size - logo) / 2;
+            paint.setColor(Color.WHITE);
+            canvas.drawRect(left - cell / 2, left - cell / 2,
+                    left + logo + cell / 2, left + logo + cell / 2, paint);
+            d.setBounds(left, left, left + logo, left + logo);
+            d.draw(canvas);
+        } catch (Exception ignored) {}
+        return bmp;
+    }
+
+    private void showGroupQr() {
+        screen = "groupqr";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar("群聊二维码", true, null, ""));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setBackgroundColor(cardColor());
+        box.setPadding(dp(24), dp(28), dp(24), dp(28));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.setMargins(dp(18), dp(24), dp(18), 0);
+        box.setLayoutParams(bp);
+        box.addView(tv(groupName(), 19, TEXT, true));
+        TextView count = tv("共 " + groupMemberCount() + " 位成员", 13, GREY, false);
+        count.setPadding(0, dp(6), 0, dp(18));
+        box.addView(count);
+        final Bitmap qr = groupQrBitmap();
+        ImageView img = new ImageView(this);
+        img.setImageBitmap(qr);
+        img.setLayoutParams(new LinearLayout.LayoutParams(dp(240), dp(240)));
+        box.addView(img);
+        TextView tip = tv("扫一扫上面的二维码图案，加我进群\n（本地生成的示意码，小猫们都在手机里）",
+                13, GREY, false);
+        tip.setGravity(Gravity.CENTER);
+        tip.setPadding(0, dp(18), 0, 0);
+        box.addView(tip);
+        Button save = bigButton("保存到相册", TEXT, Color.WHITE);
+        save.setOnClickListener(v -> {
+            String url = MediaStore.Images.Media.insertImage(
+                    getContentResolver(), qr, groupName() + "群二维码", "");
+            toast(url != null ? "保存到相册啦" : "保存失败");
+        });
+        box.addView(save);
+        root.addView(box);
+        setRoot(root);
+    }
+
+    private void showComplaint() {
+        screen = "complaint";
+        LinearLayout root = infoPageRoot("投诉");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(16), dp(18), dp(24));
+        box.addView(tv("想投诉什么呀？写下来，小猫们会认真看的（只存在你手机里）。",
+                14, GREY, false));
+        String[] reasons = {"小猫太吵了", "小猫不理我", "小猫认错人了",
+                "群聊功能不好用", "其他"};
+        final int[] picked = {0};
+        for (int i = 0; i < reasons.length; i++) {
+            final int idx = i;
+            TextView item = tv((i == 0 ? "● " : "○ ") + reasons[i], 16, TEXT, false);
+            item.setBackgroundColor(cardColor());
+            item.setPadding(dp(16), dp(14), dp(16), dp(14));
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            ip.topMargin = dp(10);
+            item.setLayoutParams(ip);
+            item.setOnClickListener(v -> {
+                picked[0] = idx;
+                for (int j = 0; j < box.getChildCount(); j++) {
+                    View child = box.getChildAt(j);
+                    if (child instanceof TextView && child != item
+                            && ((TextView) child).getText().toString().startsWith("●"))
+                        ((TextView) child).setText("○ "
+                                + ((TextView) child).getText().toString().substring(2));
+                }
+                item.setText("● " + reasons[idx]);
+            });
+            box.addView(item);
+        }
+        EditText detail = field("detail", "", "具体说说（可以不写）", false, true);
+        detail.setMinLines(3);
+        LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        dp2.topMargin = dp(14);
+        detail.setLayoutParams(dp2);
+        box.addView(detail);
+        Button submit = bigButton("提交", GREEN, Color.WHITE);
+        submit.setOnClickListener(v -> {
+            try {
+                JSONArray arr = new JSONArray(
+                        prefs.getString("group_complaints", "[]"));
+                JSONObject o = new JSONObject();
+                o.put("reason", reasons[picked[0]]);
+                o.put("detail", detail.getText().toString().trim());
+                o.put("time", System.currentTimeMillis());
+                arr.put(o);
+                prefs.edit().putString("group_complaints", arr.toString()).apply();
+            } catch (Exception ignored) {}
+            toast("收到啦，小猫们会改的");
+            showChatInfo();
+        });
+        box.addView(submit);
+        scrollBox(root, box);
+        setRoot(root);
+    }
+
     private void showChatInfo() {
+        if (isGroup(current)) { showGroupInfo(); return; }
         screen = "chatinfo";
         Contact c = current;
         LinearLayout root = infoPageRoot("聊天信息");
@@ -10065,7 +10985,22 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams addp = new LinearLayout.LayoutParams(dp(58), dp(58));
         addp.leftMargin = dp(22);
         add.setLayoutParams(addp);
-        add.setOnClickListener(v -> toast("拉小猫建群之后给你加"));
+        add.setOnClickListener(v -> {
+            if ("niannian".equals(c.id)) {
+                toast("念念不进猫咪小分队哦，群里是其他小猫陪你");
+                return;
+            }
+            Contact g = contactById(GROUP_ID);
+            if (g == null) return;
+            java.util.List<String> ids = groupMemberIds();
+            if (!ids.contains(c.id)) {
+                ids.add(c.id);
+                saveGroupMembers(ids);
+                addGroupSystemMsg("怡宝邀请" + displayName(c) + "加入了群聊");
+            }
+            prefs.edit().putBoolean("deleted_" + GROUP_ID, false).apply();
+            openChat(g);
+        });
         head.addView(add);
         box.addView(head);
         box.addView(sectionGap());
@@ -10171,13 +11106,18 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
 
-        // 补充人设 / 长期记忆入口（每只小猫独立，沿用原保存键）
+        // 补充人设 / 长期记忆入口（每只小猫独立，沿用原保存键；群聊里在各自聊天改）
+        if (isGroup(c)) {
+            box.addView(infoRow("群成员人设 / 长期记忆", "在各自聊天里改",
+                    v -> toast("点群成员头像进它的聊天，再到查找聊天记录里改")));
+        } else {
         box.addView(infoRow("补充人设",
                 prefs.getString("extra_prompt_" + c.id, "").isEmpty() ? "跟随全部默认" : "已单独设置",
                 v -> editPersonaMemory(c, false)));
         box.addView(infoRow("长期记忆",
                 prefs.getString("memory_note_" + c.id, "").isEmpty() ? "跟随全部默认" : "已单独设置",
                 v -> editPersonaMemory(c, true)));
+        }
         box.addView(sectionGap());
 
         // 关键词搜索
@@ -10363,7 +11303,11 @@ public class MainActivity extends Activity {
                 item.setBackgroundColor(cardColor());
                 item.setPadding(dp(18), dp(11), dp(18), dp(11));
                 boolean mine = "user".equals(o.optString("role"));
-                TextView meta = tv((mine ? "我" : displayName(c))
+                String who = mine ? "我"
+                        : "system".equals(o.optString("role")) ? "系统消息"
+                        : !o.optString("senderName").isEmpty()
+                                ? o.optString("senderName") : displayName(c);
+                TextView meta = tv(who
                         + (t > 0 ? "  " + timeFmt.format(new java.util.Date(t)) : "")
                         + "  ·  " + msgCategory(o.optString("content")), 12, GREY, false);
                 item.addView(meta);

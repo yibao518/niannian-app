@@ -35,7 +35,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
 
     private static final String[][] CATS = {
             {"niannian", "念念"}, {"bodian", "波点小猫"}, {"xiaoxiao", "笑笑小猫"},
-            {"tuanzi", "白猫团子"}, {"shuangmao", "双猫小分队"}, {"yunyun", "晕晕小猫"},
+            {"tuanzi", "白猫团子"}, {"shuangmao", "猫咪小分队"}, {"yunyun", "晕晕小猫"},
     };
 
     /** 确保下一次主动消息已排好（打开 App / 开机 / 每次发完后调用）。 */
@@ -266,6 +266,31 @@ public class ProactiveReceiver extends BroadcastReceiver {
         o.put("content", text);
         o.put("time", System.currentTimeMillis());
         o.put("proactive", true);
+        String senderName = null;
+        if ("shuangmao".equals(id)) {
+            // 群聊主动消息归到随机一位成员名下，念念不在群里
+            String[][] members = {{"bodian", "波点小猫"}, {"xiaoxiao", "笑笑小猫"},
+                    {"tuanzi", "白猫团子"}, {"yunyun", "晕晕小猫"}};
+            try {
+                JSONArray saved = new JSONArray(prefs.getString("group_members", "[]"));
+                if (saved.length() > 0) {
+                    java.util.List<String[]> list = new ArrayList<>();
+                    for (int i = 0; i < saved.length(); i++) {
+                        String mid = saved.optString(i);
+                        if (mid.isEmpty() || "niannian".equals(mid)) continue;
+                        list.add(new String[]{mid, displayName(prefs, mid, "小猫")});
+                    }
+                    if (!list.isEmpty())
+                        members = list.toArray(new String[0][]);
+                }
+            } catch (Exception ignored) {}
+            String[] sender = members[rnd.nextInt(members.length)];
+            o.put("sender", sender[0]);
+            o.put("senderName", sender[1]);
+            senderName = sender[1];
+            String gn = prefs.getString("group_name", "").trim();
+            name = gn.isEmpty() ? "猫咪小分队" : gn;
+        }
         if (asGreeting) o.put("holiday", festival);
         h.put(o);
         String today = dayKey(System.currentTimeMillis());
@@ -276,10 +301,17 @@ public class ProactiveReceiver extends BroadcastReceiver {
             ed.putString("proactive_day", today)
                     .putInt("proactive_count", sentToday(prefs) + 1);
         ed.apply();
-        notify(ctx, id, name, text);
+        boolean muted = prefs.getBoolean("mute_" + id, false)
+                || ("shuangmao".equals(id) && prefs.getBoolean("group_fold", false));
+        if (!muted)
+            notify(ctx, id, senderName != null ? senderName + " · " + name : name, text);
     }
 
     private String displayName(SharedPreferences prefs, String id, String fallback) {
+        if ("shuangmao".equals(id)) {
+            String gn = prefs.getString("group_name", "").trim();
+            return gn.isEmpty() ? "猫咪小分队" : gn;
+        }
         String remark = prefs.getString("remark_" + id, "").trim();
         return remark.isEmpty() ? fallback : remark;
     }
@@ -401,7 +433,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
                         "慢吞吞地滚过来看看你", "今天吃了什么好吃的呀，我馋了"};
                 break;
             case "shuangmao":
-                generic = new String[]{"怡宝，今晚开黑吗，我们都等你", "双猫小分队集合，就差你啦",
+                generic = new String[]{"怡宝，今晚开黑吗，我们都等你", "猫咪小分队集合，就差你啦",
                         "最近无畏契约玩得怎么样，带带我们"};
                 break;
             case "yunyun":
