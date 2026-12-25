@@ -294,16 +294,22 @@ final class CatMoments {
     }
 
     /** 给模型的评论指令：贴合帖子与评论猫人设（人设由调用方拼）。 */
-    static String commentPrompt(String authorName, String theme, String postText, String replyTo) {
+    static String commentPrompt(String authorName, String commenterName, String theme,
+                                String postText, String replyTo) {
         StringBuilder sb = new StringBuilder();
         if (replyTo != null) {
-            sb.append("怡宝在你的朋友圈下评论了：「").append(replyTo)
-              .append("」。你朋友圈原文：「").append(postText).append("」。");
-            sb.append("以你自己的口吻回复怡宝一句，亲切自然。");
+            sb.append("你是").append(commenterName)
+              .append("，这是你自己发的朋友圈，原文：「").append(postText).append("」。");
+            sb.append("怡宝在你的朋友圈下评论了：「").append(replyTo).append("」。");
+            sb.append("以你自己的口吻回复怡宝一句，亲切自然。被回复的人是怡宝，可以称呼怡宝。");
         } else {
-            sb.append(authorName).append("发了一条朋友圈");
+            sb.append("你是").append(commenterName).append("。这条朋友圈的作者是")
+              .append(authorName).append("，不是怡宝发的，怡宝只是围观者。");
             if (theme != null && !theme.isEmpty()) sb.append("（主题：").append(theme).append("）");
-            sb.append("：「").append(postText).append("」。你在评论区回一句。");
+            sb.append("原文：「").append(postText).append("」。你在评论区回作者")
+              .append(authorName).append("一句。");
+            sb.append("称呼对象只能是作者").append(authorName)
+              .append("，绝对不要称呼怡宝，不要把作者认成怡宝。");
         }
         sb.append("只输出评论正文，一句话，不超过40字，口语化，像朋友随手评的；")
           .append("贴合帖子内容，不要复述帖子原文，不要标题引号，不要复述任何时间标记，不要说自己是AI或模型。");
@@ -311,7 +317,7 @@ final class CatMoments {
     }
 
     /** 本地评论池：按主题/关键词选，模型不可用时兜底。 */
-    static String localComment(String contactId, String theme, String postText, Random rnd) {
+    static String localComment(String contactId, String authorName, String theme, String postText, Random rnd) {
         String t = (theme == null ? "" : theme) + " " + (postText == null ? "" : postText);
         String[] pool;
         if (t.contains("生日")) pool = new String[]{"生日快乐！蛋糕分我一块嘛", "排面！怡宝今天最大", "许愿许愿，我帮你吹蜡烛"};
@@ -325,6 +331,9 @@ final class CatMoments {
         else if (t.contains("心情") || t.contains("开心") || t.contains("快乐") || t.contains("太阳")) pool = new String[]{"开心就好，感染到我了", "这心情不错嘛", "晒太阳带我一个"};
         else pool = new String[]{"哈哈哈", "这条我喜欢", "路过，点个赞再走", "有意思有意思", "日常打卡，看到啦"};
         String text = pool[rnd.nextInt(pool.length)];
+        // 防认错人：作者不是怡宝时，本地池里称呼怡宝的句子改称作者
+        if (authorName != null && !"怡宝".equals(authorName))
+            text = text.replace("怡宝", authorName);
         if ("xiaoxiao".equals(contactId) && rnd.nextBoolean() && !text.startsWith("哈哈")) text = "哈哈哈" + text;
         if ("yunyun".equals(contactId) && rnd.nextBoolean()) text += "……困";
         return text;

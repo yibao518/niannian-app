@@ -213,6 +213,7 @@ public class MainActivity extends Activity {
     private Contact momentsFilter = null;
     private ScrollView momentsScrollView = null;
     private int momentsRestoreY = -1;
+    private String momentsFocusPostId = null;
     private boolean emojiPanelOpen = false;
     private View emojiPanelView;
     private View emojiButtonView;
@@ -288,6 +289,11 @@ public class MainActivity extends Activity {
     /** 点通知直达对应小猫的聊天。 */
     private void handleOpenIntent(Intent intent) {
         if (intent == null) return;
+        if (intent.getBooleanExtra("open_moments_notices", false)) {
+            intent.removeExtra("open_moments_notices");
+            showMomentsNotices();
+            return;
+        }
         String id = intent.getStringExtra("open_contact");
         if (id == null || id.isEmpty()) return;
         intent.removeExtra("open_contact");
@@ -466,7 +472,8 @@ public class MainActivity extends Activity {
     }
 
     private void goBack() {
-        if ("moments".equals(screen)) { if (momentsFilter != null) showProfile(); else showTab("discover"); }
+        if ("momentsnotices".equals(screen)) showMoments();
+        else if ("moments".equals(screen)) { if (momentsFilter != null) showProfile(); else showTab("discover"); }
         else if ("compose".equals(screen)) showMoments();
         else if ("chatinfo".equals(screen)) openChat(current);
         else if ("profile".equals(screen)) showChatInfo();
@@ -720,7 +727,7 @@ public class MainActivity extends Activity {
             box.setOrientation(LinearLayout.VERTICAL);
             box.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-            box.addView(discoverRow(R.drawable.icon_moments, "朋友圈", v -> showMoments()));
+            box.addView(discoverRowBadge(R.drawable.icon_moments, "朋友圈", momentsUnreadCount(), v -> showMoments()));
             LinearLayout gap1 = new LinearLayout(this);
             gap1.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
@@ -4644,7 +4651,7 @@ public class MainActivity extends Activity {
                     iconWrap.addView(badge);
                 }
             }
-            if ("discover".equals(item[0]) && prefs.getBoolean("moments_new", false)) {
+            if ("discover".equals(item[0]) && (prefs.getBoolean("moments_new", false) || momentsUnreadCount() > 0)) {
                 TextView dot = tv("", 6, TEXT, false);
                 dot.setBackground(round(TEXT, 5));
                 FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(9), dp(9));
@@ -8573,6 +8580,21 @@ public class MainActivity extends Activity {
         startActivity(intent);
     }
 
+    private LinearLayout discoverRowBadge(int iconRes, String title, int badgeCount, View.OnClickListener click) {
+        LinearLayout row = discoverRow(iconRes, title, click);
+        if (badgeCount > 0) {
+            TextView badge = tv(String.valueOf(badgeCount), 11, Color.WHITE, true);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(round(Color.rgb(250, 81, 81), 9));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    badgeCount > 9 ? dp(25) : dp(18), dp(18));
+            bp.rightMargin = dp(8);
+            badge.setLayoutParams(bp);
+            row.addView(badge, row.getChildCount() - 1);
+        }
+        return row;
+    }
+
     private LinearLayout discoverRow(int iconRes, String title, View.OnClickListener click) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -8698,6 +8720,29 @@ public class MainActivity extends Activity {
             return true;
         });
         header.addView(camera);
+        // 互动消息入口（铃铛+未读红点）
+        FrameLayout bellWrap = new FrameLayout(this);
+        FrameLayout.LayoutParams bwp = new FrameLayout.LayoutParams(dp(46), dp(46));
+        bwp.gravity = Gravity.TOP | Gravity.END;
+        bwp.topMargin = dp(10); bwp.rightMargin = dp(62);
+        bellWrap.setLayoutParams(bwp);
+        TextView bell = tv("🔔", 20, Color.WHITE, false);
+        bell.setGravity(Gravity.CENTER);
+        bell.setShadowLayer(6, 0, 2, Color.BLACK);
+        bellWrap.addView(bell);
+        int unreadNotices = momentsUnreadCount();
+        if (unreadNotices > 0) {
+            TextView badge = tv(String.valueOf(unreadNotices), 10, Color.WHITE, true);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(round(Color.rgb(250, 81, 81), 9));
+            FrameLayout.LayoutParams bp2 = new FrameLayout.LayoutParams(
+                    unreadNotices > 9 ? dp(25) : dp(18), dp(18));
+            bp2.gravity = Gravity.TOP | Gravity.END;
+            badge.setLayoutParams(bp2);
+            bellWrap.addView(badge);
+        }
+        bellWrap.setOnClickListener(v -> showMomentsNotices());
+        header.addView(bellWrap);
         TextView myName = tv(momentsFilter == null ? "怡宝" : displayName(momentsFilter), 19, TEXT, true);
         FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -8787,7 +8832,19 @@ public class MainActivity extends Activity {
         topBarRef[0] = momentsBar;
         root.addView(momentsBar);
         setRoot(root);
-        if (momentsRestoreY > 0) {
+        momentsScrollView = scroll;
+        if (momentsFocusPostId != null) {
+            final String fid = momentsFocusPostId;
+            momentsFocusPostId = null;
+            scroll.post(() -> {
+                View target = box.findViewWithTag("momentpost:" + fid);
+                if (target != null) {
+                    scroll.scrollTo(0, Math.max(0, target.getTop() - dp(60)));
+                    target.setBackgroundColor(Color.rgb(255, 243, 205));
+                    target.postDelayed(() -> target.setBackgroundColor(Color.TRANSPARENT), 1500);
+                }
+            });
+        } else if (momentsRestoreY > 0) {
             final int y = momentsRestoreY;
             scroll.post(() -> scroll.scrollTo(0, y));
         }
@@ -8920,6 +8977,7 @@ public class MainActivity extends Activity {
 
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setTag("momentpost:" + id);
         wrap.addView(post);
         View line = new View(this);
         line.setBackgroundColor(LINE);
@@ -8948,10 +9006,14 @@ public class MainActivity extends Activity {
         java.util.Set<String> likedIds = new java.util.HashSet<>();
         if (saved != null) for (int i = 0; i < saved.length(); i++) likedIds.add(saved.optString(i));
         boolean changed = false;
+        java.util.List<Contact> newlyLiked = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             Contact c = candidates.get(i);
             long delay = (i + 1) * (2 + ((postId + c.id).hashCode() & Integer.MAX_VALUE) % 24) * 60_000L;
-            if ((postTs <= 0 || now >= postTs + delay) && likedIds.add(c.id)) changed = true;
+            if ((postTs <= 0 || now >= postTs + delay) && likedIds.add(c.id)) {
+                changed = true;
+                newlyLiked.add(c);
+            }
         }
         if (changed) {
             try {
@@ -8962,6 +9024,12 @@ public class MainActivity extends Activity {
                 st.put(postId, m);
                 saveMomentsState(st);
             } catch (Exception ignored) {}
+        }
+        if (!newlyLiked.isEmpty()
+                && ("yibao".equals(authorId) || herParticipated(postId))) {
+            String postText = postTextById(postId);
+            for (Contact c : newlyLiked)
+                addMomentNotice("like", c, postId, postText, "");
         }
         java.util.List<String> names = new ArrayList<>();
         for (Contact c : candidates) if (likedIds.contains(c.id)) names.add(displayName(c));
@@ -9070,18 +9138,24 @@ public class MainActivity extends Activity {
                 JSONArray h = new JSONArray();
                 JSONObject msg = new JSONObject();
                 msg.put("role", "user");
-                msg.put("content", CatMoments.commentPrompt(authorName, theme, postText, replyTo));
+                msg.put("content", CatMoments.commentPrompt(authorName, displayName(commenter), theme, postText, replyTo));
                 h.put(msg);
                 String out = TimeSense.stripMeta(chatAny(commenter, persona, h)).trim()
                         .replaceAll("^[\\\"“「]|\\\"”」]$", "").trim();
+                // 防认错人：作者不是怡宝且不是回复怡宝时，评论里不许称呼怡宝
+                if (replyTo == null && !"yibao".equals(authorId) && out.contains("怡宝"))
+                    out = out.replace("怡宝", authorName);
                 if (!out.isEmpty() && out.length() <= 120) text = out;
             } catch (Exception ignored) {}
         }
         if (text == null) {
             Random rnd = new Random((postId + commenter.id + (replyTo == null ? "" : replyTo)).hashCode());
+            Contact authorC = contactById(authorId);
+            String authorNm = authorC == null ? "怡宝" : displayName(authorC);
             text = replyTo != null ? CatMoments.localAuthorReply(commenter.id, rnd)
-                    : CatMoments.localComment(commenter.id, theme, postText, rnd);
+                    : CatMoments.localComment(commenter.id, authorNm, theme, postText, rnd);
         }
+        boolean addedComment = false;
         synchronized (catCommentQueue) {
             JSONObject st = momentsState();
             JSONObject m = st.optJSONObject(postId);
@@ -9117,10 +9191,231 @@ public class MainActivity extends Activity {
                     m.put("pendingAuthorReplies", kept);
                 }
                 st.put(postId, m);
+                addedComment = true;
             } catch (Exception ignored) {}
             saveMomentsState(st);
         }
+        if (addedComment && (replyTo != null || "yibao".equals(authorId)
+                || herParticipated(postId)))
+            addMomentNotice(replyTo != null ? "reply" : "comment", commenter, postId, postText, text);
         runOnUiThread(() -> { if ("moments".equals(screen)) showMomentsPreservingScroll(); });
+    }
+
+
+    // ---------- 朋友圈互动消息 ----------
+    private JSONArray momentNotices() {
+        try { return new JSONArray(prefs.getString("moments_notices", "[]")); }
+        catch (Exception e) { return new JSONArray(); }
+    }
+
+    private int momentsUnreadCount() {
+        if (prefs == null) return 0;
+        JSONArray arr = momentNotices();
+        int n = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null && !o.optBoolean("read", false)) n++;
+        }
+        return n;
+    }
+
+    /** 怡宝是否参与过这条帖子（点过赞或评论过）。 */
+    private boolean herParticipated(String postId) {
+        JSONObject m = momentsState().optJSONObject(postId);
+        if (m == null) return false;
+        if (m.optBoolean("liked", false)) return true;
+        JSONArray comments = m.optJSONArray("comments");
+        return comments != null && comments.length() > 0;
+    }
+
+    private String postTextById(String postId) {
+        JSONArray own = ownPosts();
+        for (int i = 0; i < own.length(); i++) {
+            JSONObject o = own.optJSONObject(i);
+            if (o != null && postId.equals(o.optString("id"))) return o.optString("text");
+        }
+        JSONArray dyn = catMomentPosts();
+        for (int i = 0; i < dyn.length(); i++) {
+            JSONObject o = dyn.optJSONObject(i);
+            if (o != null && postId.equals(o.optString("id"))) return o.optString("text");
+        }
+        for (Contact c : visibleContacts())
+            for (String[] post : catPosts(c))
+                if (postId.equals(post[0])) return post[1];
+        return "";
+    }
+
+    /** 记一条互动消息（去重、只留最近100条）；不在朋友圈页时顺带系统通知，节制不刷屏。 */
+    private void addMomentNotice(String kind, Contact from, String postId,
+                                 String postText, String commentText) {
+        String nid = kind + "|" + postId + "|" + from.id + "|"
+                + (commentText == null ? "" : commentText).hashCode();
+        JSONArray arr = momentNotices();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null && nid.equals(o.optString("id"))) return;
+        }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("id", nid); o.put("kind", kind); o.put("cid", from.id);
+            o.put("postId", postId);
+            o.put("postText", postText == null ? "" : postText);
+            o.put("commentText", commentText == null ? "" : commentText);
+            o.put("ts", System.currentTimeMillis());
+            o.put("read", false);
+            arr.put(o);
+            while (arr.length() > 100) arr.remove(0);
+            prefs.edit().putString("moments_notices", arr.toString()).apply();
+        } catch (Exception ignored) { return; }
+        if (!(appForeground && "moments".equals(screen))) notifyMoment(from, kind, commentText);
+    }
+
+    private void notifyMoment(Contact from, String kind, String commentText) {
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        "niannian_msg", "念念消息", android.app.NotificationManager.IMPORTANCE_HIGH);
+                nm.createNotificationChannel(ch);
+            }
+            Intent intent = new Intent(this, MainActivity.class);
+            intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            intent.putExtra("open_moments_notices", true);
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 7301, intent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                            | android.app.PendingIntent.FLAG_IMMUTABLE);
+            String body = "like".equals(kind) ? "赞了你的朋友圈"
+                    : "reply".equals(kind) ? "回复了你的评论：" + commentText
+                    : "评论了朋友圈：" + commentText;
+            if (body.length() > 60) body = body.substring(0, 60) + "…";
+            android.app.Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
+                    ? new android.app.Notification.Builder(this, "niannian_msg")
+                    : new android.app.Notification.Builder(this);
+            b.setSmallIcon(android.R.drawable.sym_action_chat)
+                    .setContentTitle(displayName(from) + " · 朋友圈互动")
+                    .setContentText(body)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+            nm.notify(7301, b.build());
+        } catch (Exception ignored) {}
+    }
+
+    private void showMomentsNotices() {
+        screen = "momentsnotices";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackgroundWhite());
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(Color.rgb(247, 247, 247));
+        bar.setPadding(dp(8), dp(8), dp(12), dp(8));
+        TextView back = tv("‹", 30, TEXT, false);
+        back.setGravity(Gravity.CENTER);
+        back.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        back.setOnClickListener(v -> showMoments());
+        bar.addView(back);
+        TextView title = tv("互动消息", 17, TEXT, true);
+        title.setGravity(Gravity.CENTER);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        bar.addView(title);
+        TextView allRead = tv("全部已读", 14, Color.rgb(70, 80, 95), false);
+        allRead.setPadding(dp(8), dp(8), dp(4), dp(8));
+        allRead.setOnClickListener(v -> {
+            JSONArray arr = momentNotices();
+            try {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o != null) o.put("read", true);
+                }
+                prefs.edit().putString("moments_notices", arr.toString()).apply();
+            } catch (Exception ignored) {}
+            showMomentsNotices();
+        });
+        bar.addView(allRead);
+        root.addView(bar);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        JSONArray arr = momentNotices();
+        if (arr.length() == 0) {
+            TextView empty = tv("还没有互动消息，小猫点赞评论了会出现在这里", 15, GREY, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(24), dp(60), dp(24), dp(60));
+            box.addView(empty);
+        }
+        for (int i = arr.length() - 1; i >= 0; i--) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            Contact from = contactById(o.optString("cid"));
+            boolean read = o.optBoolean("read", false);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackgroundColor(read ? cardColor() : Color.rgb(255, 248, 230));
+            row.setPadding(dp(16), dp(12), dp(16), dp(12));
+            row.addView(avatarView(from == null ? R.drawable.avatar_niannian : from.avatar, 44));
+            LinearLayout mid = new LinearLayout(this);
+            mid.setOrientation(LinearLayout.VERTICAL);
+            mid.setPadding(dp(12), 0, dp(8), 0);
+            mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            String kind = o.optString("kind");
+            String action = "like".equals(kind) ? "赞了你的朋友圈"
+                    : "reply".equals(kind) ? "回复了你的评论"
+                    : "评论了你参与的朋友圈";
+            mid.addView(tv((from == null ? o.optString("cid") : displayName(from)) + " " + action,
+                    15, TEXT, !read));
+            String commentText = o.optString("commentText");
+            if (!commentText.isEmpty()) {
+                TextView ct = tv(commentText, 14, TEXT, false);
+                ct.setPadding(0, dp(3), 0, 0);
+                mid.addView(ct);
+            }
+            String postText = o.optString("postText");
+            if (!postText.isEmpty()) {
+                TextView pt = tv("原帖：" + postText, 13, GREY, false);
+                pt.setSingleLine(true);
+                pt.setPadding(0, dp(3), 0, 0);
+                mid.addView(pt);
+            }
+            row.addView(mid);
+            row.addView(tv(CatMoments.timeLabel(o.optLong("ts", 0), System.currentTimeMillis()),
+                    12, GREY, false));
+            if (!read) {
+                TextView dot = tv("", 6, TEXT, false);
+                dot.setBackground(round(Color.rgb(250, 81, 81), 5));
+                LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(dp(9), dp(9));
+                dp2.leftMargin = dp(6);
+                dot.setLayoutParams(dp2);
+                row.addView(dot);
+            }
+            final String nid = o.optString("id");
+            final String postId = o.optString("postId");
+            row.setOnClickListener(v -> {
+                JSONArray a2 = momentNotices();
+                try {
+                    for (int j = 0; j < a2.length(); j++) {
+                        JSONObject oo = a2.optJSONObject(j);
+                        if (oo != null && nid.equals(oo.optString("id"))) oo.put("read", true);
+                    }
+                    prefs.edit().putString("moments_notices", a2.toString()).apply();
+                } catch (Exception ignored) {}
+                momentsFocusPostId = postId;
+                showMoments();
+            });
+            box.addView(row);
+            View line = new View(this);
+            line.setBackgroundColor(LINE);
+            line.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            box.addView(line);
+        }
+        scroll.addView(box);
+        root.addView(scroll);
+        setRoot(root);
     }
 
     private void commentDialog(String postId, String authorId, String postText) {
