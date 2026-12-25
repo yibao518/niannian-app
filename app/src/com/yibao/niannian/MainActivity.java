@@ -11632,13 +11632,20 @@ public class MainActivity extends Activity {
             R.drawable.game_px_mushroom, R.drawable.game_px_planet, R.drawable.game_px_clover,
             R.drawable.game_px_gameboy};
 
-    // ins 韩系可爱风游戏厅配色：奶白底 + 墨黑 + 浅粉点缀 + 灰
-    private static final int GAME_CREAM = Color.rgb(251, 247, 242);
-    private static final int GAME_INK = Color.rgb(43, 38, 34);
-    private static final int GAME_PINK = Color.rgb(232, 162, 184);
-    private static final int GAME_PINK_SOFT = Color.rgb(250, 232, 238);
-    private static final int GAME_GREY_SOFT = Color.rgb(240, 238, 235);
-    private static final int GAME_LINE = Color.rgb(238, 228, 222);
+    // 游戏厅定版色板（DESIGN-NOTES 第六节）：暖奶白60/纸面25/墨+豆沙粉点缀，
+    // 灰全部带暖色温，不再随手调 rgb
+    private static final int GAME_CREAM = Color.rgb(250, 246, 240);   // #FAF6F0
+    private static final int GAME_PAPER = Color.rgb(255, 253, 249);   // #FFFDF9
+    private static final int GAME_INK = Color.rgb(46, 39, 35);        // #2E2723
+    private static final int GAME_MUTED = Color.rgb(138, 123, 114);   // #8A7B72
+    private static final int GAME_FAINT = Color.rgb(180, 164, 154);   // #B4A49A
+    private static final int GAME_PINK = Color.rgb(217, 154, 176);    // #D99AB0 豆沙粉
+    private static final int GAME_PINK_DEEP = Color.rgb(176, 106, 132); // #B06A84
+    private static final int GAME_PINK_SOFT = Color.rgb(246, 227, 233); // #F6E3E9
+    private static final int GAME_GREY_SOFT = Color.rgb(241, 234, 227); // #F1EAE3
+    private static final int GAME_LINE = Color.rgb(233, 221, 211);    // #E9DDD3
+    private static final int GAME_TRACK = Color.rgb(87, 74, 68);      // #574A44
+    private static final int GAME_ON_DARK = Color.rgb(226, 214, 206); // 黑卡次级字
 
     /** 奶白底 + 浅灰/浅粉波点平铺背景。 */
     private Drawable gameBg() {
@@ -11649,12 +11656,10 @@ public class MainActivity extends Activity {
         cv.drawColor(GAME_CREAM);
         android.graphics.Paint pt = new android.graphics.Paint(
                 android.graphics.Paint.ANTI_ALIAS_FLAG);
-        pt.setColor(Color.rgb(240, 231, 224));
-        cv.drawCircle(tile * 0.25f, tile * 0.25f, dp(3), pt);
-        cv.drawCircle(tile * 0.75f, tile * 0.75f, dp(3), pt);
-        pt.setColor(Color.rgb(247, 222, 231));
-        cv.drawCircle(tile * 0.75f, tile * 0.25f, dp(2), pt);
-        cv.drawCircle(tile * 0.25f, tile * 0.75f, dp(2), pt);
+        // 只留一色极淡暖灰波点，不做粉灰双色点阵（去 AI 纹理味）
+        pt.setColor(Color.rgb(243, 235, 227));
+        cv.drawCircle(tile * 0.25f, tile * 0.25f, dp(2), pt);
+        cv.drawCircle(tile * 0.75f, tile * 0.75f, dp(2), pt);
         android.graphics.drawable.BitmapDrawable d =
                 new android.graphics.drawable.BitmapDrawable(getResources(), bmp);
         d.setTileModeXY(android.graphics.Shader.TileMode.REPEAT,
@@ -11665,6 +11670,8 @@ public class MainActivity extends Activity {
     private ImageView gameSticker(int icon, int sizeDp, float rotate) {
         ImageView iv = new ImageView(this);
         iv.setImageResource(icon);
+        // 像素贴纸关平滑过滤，边缘才锐利不糊
+        if (iv.getDrawable() != null) iv.getDrawable().setFilterBitmap(false);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setRotation(rotate);
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
@@ -11691,7 +11698,7 @@ public class MainActivity extends Activity {
     }
 
     private TextView gameMicro(String text) {
-        TextView t = tv(text, 11, Color.rgb(176, 160, 150), true);
+        TextView t = tv(text, 11, GAME_FAINT, true);
         t.setLetterSpacing(0.18f);
         return t;
     }
@@ -11735,11 +11742,9 @@ public class MainActivity extends Activity {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
         p.setGravity(Gravity.CENTER);
-        p.setBackground(gameCard(Color.WHITE, 18, GAME_LINE));
-        p.setElevation(dp(2));
+        p.setBackground(gameCard(GAME_PAPER, 14, GAME_LINE));
         p.setPadding(dp(6), dp(9), dp(6), dp(9));
-        TextView l = tv(label, 11, Color.rgb(196, 138, 158), true);
-        l.setLetterSpacing(0.12f);
+        TextView l = tv(label, 11, GAME_MUTED, false);
         l.setGravity(Gravity.CENTER);
         TextView val = tv(value, 17, GAME_INK, true);
         val.setGravity(Gravity.CENTER);
@@ -11761,10 +11766,9 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rp.topMargin = dp(14);
         row.setLayoutParams(rp);
-        row.addView(gameSticker(R.drawable.game_px_pxcat, 38, -4));
+        row.addView(gameSticker(R.drawable.game_px_pxcat, 32, -3));
         TextView bubble = tv("念念陪你玩，输了不许哭鼻子哦", 14, GAME_INK, false);
-        bubble.setBackground(gameCard(Color.WHITE, 18, GAME_PINK));
-        bubble.setElevation(dp(2));
+        bubble.setBackground(gameCard(GAME_PAPER, 16, GAME_LINE));
         bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
@@ -11791,31 +11795,14 @@ public class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(18), dp(14), dp(18), dp(18));
-        // 标题下贴纸装饰 + 英文小字，ins 风排版
-        String micro = "NIANNIAN GAME CLUB";
-        int[] deco = {R.drawable.game_px_heart, R.drawable.game_px_sparkle,
-                R.drawable.game_px_bow};
-        if (title.contains("翻翻")) {
-            micro = "MEMORY MATCH · FIND THE PAIR";
-            deco = new int[]{R.drawable.game_px_pxcat, R.drawable.game_px_polkaheart,
-                    R.drawable.game_px_starface};
-        } else if (title.contains("2048")) {
-            micro = "2048 · MERGE THE NUMBERS";
-            deco = new int[]{R.drawable.game_px_cake, R.drawable.game_px_heartin,
-                    R.drawable.game_px_trophy};
-        } else if (title.contains("叠叠")) {
-            micro = "STACK UP · DON'T DROP IT";
-            deco = new int[]{R.drawable.game_px_staroutline, R.drawable.game_px_bigheart,
-                    R.drawable.game_px_candy};
-        } else if (title.contains("扫雷")) {
-            micro = "MINESWEEPER · BE CAREFUL";
-            deco = new int[]{R.drawable.game_px_bomb, R.drawable.game_px_ghost,
-                    R.drawable.game_px_moon};
-        }
-        TextView microTv = gameMicro(micro);
-        microTv.setGravity(Gravity.CENTER);
-        content.addView(microTv);
-        gameDecoRow(content, deco);
+        // 页头只留一句具体中文提示，左对齐；不放假英文和贴纸排
+        String hint = "点卡片开始玩";
+        if (title.contains("翻翻")) hint = "记住牌面，在步数内把它们配成对";
+        else if (title.contains("2048")) hint = "滑动合并相同数字，步数内合到目标";
+        else if (title.contains("叠叠")) hint = "点屏幕落下方块，叠得越高越好";
+        else if (title.contains("扫雷")) hint = "长按插旗，限时内挖开所有空地";
+        TextView hintTv = tv(hint, 13, GAME_MUTED, false);
+        content.addView(hintTv);
         View spacer = new View(this);
         spacer.setLayoutParams(new LinearLayout.LayoutParams(1, dp(14)));
         content.addView(spacer);
@@ -11854,7 +11841,7 @@ public class MainActivity extends Activity {
             TextView chip = tv(names[i], 13, i == selected ? Color.WHITE : GAME_INK, i == selected);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(17), dp(8), dp(17), dp(8));
-            chip.setBackground(gameCard(i == selected ? GAME_INK : Color.WHITE,
+            chip.setBackground(gameCard(i == selected ? GAME_INK : GAME_PAPER,
                     999, i == selected ? 0 : GAME_LINE));
             chip.setElevation(dp(1));
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
@@ -12016,15 +12003,12 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(18), dp(16), dp(18), dp(24));
+        box.setPadding(dp(20), dp(18), dp(20), dp(24));
         java.util.Set<Integer> coll = collectionSet();
-        box.addView(gameMicro("STICKER COLLECTION"));
-        TextView head = tv("贴纸收集册 " + coll.size() + " / " + GAME_STICKERS.length,
-                22, GAME_INK, true);
-        head.setPadding(0, dp(6), 0, 0);
+        TextView head = tv("贴纸收集册", 24, GAME_INK, true);
         box.addView(head);
-        TextView sub = tv("每通关一个新关卡，就掉一张像素贴纸", 13,
-                Color.rgb(150, 138, 130), false);
+        TextView sub = tv("已收集 " + coll.size() + " / " + GAME_STICKERS.length
+                + " 张，每通关一个新关卡掉一张", 13, GAME_MUTED, false);
         sub.setPadding(0, dp(4), 0, dp(14));
         box.addView(sub);
         int cols = 4;
@@ -12042,8 +12026,7 @@ public class MainActivity extends Activity {
                 LinearLayout cellBox = new LinearLayout(this);
                 cellBox.setOrientation(LinearLayout.VERTICAL);
                 cellBox.setGravity(Gravity.CENTER);
-                cellBox.setBackground(gameCard(Color.WHITE, 18, GAME_LINE));
-                cellBox.setElevation(dp(2));
+                cellBox.setBackground(gameCard(GAME_PAPER, 16, GAME_LINE));
                 cellBox.setPadding(dp(6), dp(10), dp(6), dp(8));
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
@@ -12054,8 +12037,8 @@ public class MainActivity extends Activity {
                     ImageView iv = gameSticker(GAME_STICKERS[idx], 44, 0);
                     if (!got) { iv.setAlpha(0.16f); iv.setColorFilter(Color.rgb(120, 120, 120)); }
                     cellBox.addView(iv);
-                    TextView nm = tv(got ? GAME_STICKER_NAMES[idx] : "？？？",
-                            11, got ? GAME_INK : Color.rgb(180, 170, 162), got);
+                    TextView nm = tv(got ? GAME_STICKER_NAMES[idx] : "还没拿到",
+                            11, got ? GAME_INK : GAME_FAINT, got);
                     nm.setGravity(Gravity.CENTER);
                     nm.setPadding(0, dp(5), 0, 0);
                     cellBox.addView(nm);
@@ -12070,21 +12053,29 @@ public class MainActivity extends Activity {
         box.addView(dexHead);
         int dexMax = prefs.getInt("prog_merge_dex", 0);
         TextView dexSub = tv("合成出过的数字都会记在这里，已收集 "
-                + Math.min(12, Math.max(0, dexMax)) + " / 12 个", 13, Color.rgb(150, 138, 130), false);
+                + Math.min(12, Math.max(0, dexMax)) + " / 12 个", 13, GAME_MUTED, false);
         dexSub.setPadding(0, 0, 0, dp(10));
         box.addView(dexSub);
         LinearLayout dexCard = new LinearLayout(this);
         dexCard.setOrientation(LinearLayout.VERTICAL);
-        dexCard.setBackground(gameCard(Color.WHITE, 20, GAME_LINE));
-        dexCard.setElevation(dp(2));
+        dexCard.setBackground(gameCard(GAME_PAPER, 20, GAME_LINE));
         dexCard.setPadding(dp(16), dp(12), dp(16), dp(12));
-        for (int lv = 1; lv <= 12; lv++) {
-            boolean got = lv <= dexMax;
-            TextView line = tv((got ? "♡ " : "· ") + (got
-                    ? String.valueOf(1 << lv) : "？？？"),
-                    14, got ? GAME_INK : Color.rgb(190, 180, 172), got);
-            line.setPadding(0, dp(4), 0, dp(4));
-            dexCard.addView(line);
+        // 里程碑排成 4 列数字格，不用符号前缀的长列表
+        for (int r = 0; r < 3; r++) {
+            LinearLayout drow = new LinearLayout(this);
+            drow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int c = 0; c < 4; c++) {
+                int lv = r * 4 + c + 1;
+                boolean got = lv <= dexMax;
+                TextView cell = tv(got ? String.valueOf(1 << lv) : "·",
+                        15, got ? GAME_INK : GAME_FAINT, got);
+                cell.setGravity(Gravity.CENTER);
+                cell.setPadding(0, dp(7), 0, dp(7));
+                cell.setLayoutParams(new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                drow.addView(cell);
+            }
+            dexCard.addView(drow);
         }
         box.addView(dexCard);
         scroll.addView(box);
@@ -12144,30 +12135,21 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(20), dp(20), dp(32));
 
-        // 标题区：一处英文微字 + 大标题 + 一颗贴纸（克制）
-        box.addView(gameMicro("NIANNIAN GAME CLUB · EST. 2026"));
-        LinearLayout headRow = new LinearLayout(this);
-        headRow.setOrientation(LinearLayout.HORIZONTAL);
-        headRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams hrp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hrp.topMargin = dp(6);
-        headRow.setLayoutParams(hrp);
-        TextView title = tv("小猫游戏厅", 32, GAME_INK, true);
-        title.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        headRow.addView(title);
-        headRow.addView(gameCapsule("离线可玩 ♡", GAME_PINK_SOFT,
-                Color.rgb(196, 120, 148)));
-        box.addView(headRow);
+        // 标题区：大标题 + 一句真实说明，不放假英文和徽章
+        TextView title = tv("小猫游戏厅", 34, GAME_INK, true);
+        box.addView(title);
+        TextView titleSub = tv("四个小游戏，离线也能玩。点卡片开始，右边选关刷星。",
+                13, GAME_MUTED, false);
+        titleSub.setPadding(0, dp(6), 0, 0);
+        titleSub.setLineSpacing(0, 1.5f);
+        box.addView(titleSub);
 
         // 黑色主视觉卡：一屏一个锚点，放总星大数字 + 贴纸进度，点开收集册
         int totalStars = progTotalStars();
         int stickerGot = collectionSet().size();
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.HORIZONTAL);
-        hero.setBackground(gameCard(GAME_INK, 28, 0));
-        hero.setElevation(dp(3));
+        hero.setBackground(gameCard(GAME_INK, 24, 0));
         hero.setPadding(dp(20), dp(18), dp(16), dp(18));
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -12177,15 +12159,8 @@ public class MainActivity extends Activity {
         heroTexts.setOrientation(LinearLayout.VERTICAL);
         heroTexts.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        LinearLayout heroTagRow = new LinearLayout(this);
-        heroTagRow.setOrientation(LinearLayout.HORIZONTAL);
-        heroTagRow.setGravity(Gravity.CENTER_VERTICAL);
-        heroTagRow.addView(gameCapsule("闯关进度", GAME_PINK, Color.WHITE));
-        TextView heroMicro = tv("  STAR COLLECTION", 10,
-                Color.rgb(190, 175, 168), true);
-        heroMicro.setLetterSpacing(0.16f);
-        heroTagRow.addView(heroMicro);
-        heroTexts.addView(heroTagRow);
+        TextView heroLabel = tv("闯关进度", 12, GAME_ON_DARK, false);
+        heroTexts.addView(heroLabel);
         LinearLayout starRow = new LinearLayout(this);
         starRow.setOrientation(LinearLayout.HORIZONTAL);
         starRow.setGravity(Gravity.BOTTOM);
@@ -12194,46 +12169,38 @@ public class MainActivity extends Activity {
         srp.topMargin = dp(8);
         starRow.setLayoutParams(srp);
         starRow.addView(tv("★ " + totalStars, 38, Color.WHITE, true));
-        TextView starUnit = tv("  颗星星", 13, Color.rgb(215, 200, 194), false);
+        TextView starUnit = tv("  颗星星", 13, GAME_ON_DARK, false);
         starUnit.setPadding(0, 0, 0, dp(8));
         starRow.addView(starUnit);
         heroTexts.addView(starRow);
         LinearLayout stickerBar = gameProgress(
                 (float) stickerGot / GAME_STICKERS.length,
-                Color.rgb(84, 74, 70), GAME_PINK);
+                GAME_TRACK, GAME_PINK);
         LinearLayout.LayoutParams sbp = (LinearLayout.LayoutParams)
                 stickerBar.getLayoutParams();
         sbp.topMargin = dp(12);
         sbp.rightMargin = dp(14);
         heroTexts.addView(stickerBar);
-        TextView stickerLine = tv("贴纸收集 " + stickerGot + " / "
-                + GAME_STICKERS.length + " · 点开看收集册 ›", 12,
-                Color.rgb(215, 200, 194), false);
+        TextView stickerLine = tv("贴纸 " + stickerGot + " / "
+                + GAME_STICKERS.length + " 张，点开看收集册", 12,
+                GAME_ON_DARK, false);
         stickerLine.setPadding(0, dp(8), 0, 0);
         heroTexts.addView(stickerLine);
         hero.addView(heroTexts);
-        // 右侧拱形贴纸窗 + 编号牌
-        FrameLayout arch = new FrameLayout(this);
-        GradientDrawable archBg = new GradientDrawable();
-        archBg.setColor(GAME_PINK_SOFT);
-        archBg.setCornerRadii(new float[]{dp(44), dp(44), dp(44), dp(44),
-                dp(16), dp(16), dp(16), dp(16)});
-        arch.setBackground(archBg);
-        arch.setLayoutParams(new LinearLayout.LayoutParams(dp(88), dp(112)));
-        ImageView archCat = gameSticker(R.drawable.game_px_pxcat, 64, -5);
-        FrameLayout.LayoutParams acp = new FrameLayout.LayoutParams(dp(64), dp(64));
-        acp.gravity = Gravity.CENTER;
-        archCat.setLayoutParams(acp);
-        arch.addView(archCat);
-        TextView noTag = gameCapsule("NO.01", Color.WHITE, GAME_INK);
-        noTag.setRotation(8);
-        FrameLayout.LayoutParams ntp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ntp.gravity = Gravity.TOP | Gravity.END;
-        ntp.topMargin = dp(6); ntp.rightMargin = dp(2);
-        noTag.setLayoutParams(ntp);
-        arch.addView(noTag);
-        hero.addView(arch);
+        // 右侧不放装饰窗，放真实结论：还差几张贴纸集齐
+        LinearLayout heroSide = new LinearLayout(this);
+        heroSide.setOrientation(LinearLayout.VERTICAL);
+        heroSide.setGravity(Gravity.END | Gravity.BOTTOM);
+        int stickerLeft = GAME_STICKERS.length - stickerGot;
+        TextView sideBig = tv(stickerLeft > 0 ? String.valueOf(stickerLeft) : "齐了",
+                30, Color.WHITE, true);
+        sideBig.setGravity(Gravity.END);
+        heroSide.addView(sideBig);
+        TextView sideSmall = tv(stickerLeft > 0 ? "张贴纸待收集" : "贴纸全收集",
+                11, GAME_ON_DARK, false);
+        sideSmall.setGravity(Gravity.END);
+        heroSide.addView(sideSmall);
+        hero.addView(heroSide);
         hero.setOnClickListener(v -> { gamePop(hero); showCollection(); });
         box.addView(hero);
 
@@ -12254,7 +12221,7 @@ public class MainActivity extends Activity {
         slp.leftMargin = dp(12); slp.rightMargin = dp(12);
         secLine.setLayoutParams(slp);
         secRow.addView(secLine);
-        secRow.addView(gameMicro("04 GAMES"));
+        secRow.addView(tv("点右边选关", 12, GAME_MUTED, false));
         box.addView(secRow);
 
         box.addView(gameEntry(1, "memory", R.drawable.game_px_pxcat, "小猫翻翻乐",
@@ -12266,12 +12233,6 @@ public class MainActivity extends Activity {
         box.addView(gameEntry(4, "mine", R.drawable.game_px_bomb, "小猫扫雷",
                 "找地雷", v -> showMineGame(progUnlocked("mine"))));
 
-        // 页脚节点细线装饰（一处，呼应 HUD 参考但保持可爱）
-        TextView foot = tv("○ ─── ○ ─── ♡ ─── ○ ─── ○", 11,
-                Color.rgb(203, 188, 180), false);
-        foot.setGravity(Gravity.CENTER);
-        foot.setPadding(0, dp(10), 0, 0);
-        box.addView(foot);
         scroll.addView(box);
         root.addView(scroll);
         setRoot(root);
@@ -12282,21 +12243,19 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(gameCard(Color.WHITE, 26, GAME_LINE));
-        card.setElevation(dp(2));
+        card.setBackground(gameCard(GAME_PAPER, 20, GAME_LINE));
         card.setPadding(dp(16), dp(16), dp(10), dp(16));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cp.bottomMargin = dp(12);
         card.setLayoutParams(cp);
 
-        // 大图标砖：一眼看出玩法
+        // 图标砖全统一：64dp、圆角16、同一浅粉底，不交替换色
         FrameLayout tile = new FrameLayout(this);
-        tile.setBackground(gameCard("merge".equals(game) || "mine".equals(game)
-                ? GAME_GREY_SOFT : GAME_PINK_SOFT, 22, 0));
-        tile.setLayoutParams(new LinearLayout.LayoutParams(dp(72), dp(72)));
+        tile.setBackground(gameCard(GAME_PINK_SOFT, 16, 0));
+        tile.setLayoutParams(new LinearLayout.LayoutParams(dp(64), dp(64)));
         if ("merge".equals(game)) {
-            TextView num = tv("2048", 20, GAME_INK, true);
+            TextView num = tv("2048", 18, GAME_INK, true);
             num.setGravity(Gravity.CENTER);
             num.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -12307,11 +12266,11 @@ public class MainActivity extends Activity {
             bars.setGravity(Gravity.CENTER);
             bars.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            int[] widths = {28, 38, 48};
-            int[] colors = {GAME_PINK, Color.rgb(196, 178, 168), GAME_INK};
+            int[] widths = {24, 34, 44};
+            int[] colors = {GAME_PINK, GAME_FAINT, GAME_INK};
             for (int i = 0; i < 3; i++) {
                 View bar = new View(this);
-                bar.setBackground(gameCard(colors[i], 6, 0));
+                bar.setBackground(gameCard(colors[i], 4, 0));
                 LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(widths[i]), dp(11));
                 if (i > 0) bp.topMargin = dp(5);
                 bar.setLayoutParams(bp);
@@ -12322,7 +12281,8 @@ public class MainActivity extends Activity {
             ImageView tileIcon = new ImageView(this);
             tileIcon.setImageResource(icon);
             tileIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            tileIcon.setPadding(dp(10), dp(10), dp(10), dp(10));
+            tileIcon.setPadding(dp(12), dp(12), dp(12), dp(12));
+            if (tileIcon.getDrawable() != null) tileIcon.getDrawable().setFilterBitmap(false);
             tileIcon.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             tile.addView(tileIcon);
@@ -12337,23 +12297,10 @@ public class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         tp.leftMargin = dp(16);
         texts.setLayoutParams(tp);
-        // 编号 + 玩法胶囊
-        LinearLayout tagRow = new LinearLayout(this);
-        tagRow.setOrientation(LinearLayout.HORIZONTAL);
-        tagRow.setGravity(Gravity.CENTER_VERTICAL);
-        tagRow.addView(gameMicro("NO.0" + no));
-        TextView cap = gameCapsule(desc, GAME_PINK_SOFT, Color.rgb(196, 120, 148));
-        LinearLayout.LayoutParams capp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        capp.leftMargin = dp(8);
-        cap.setLayoutParams(capp);
-        tagRow.addView(cap);
-        texts.addView(tagRow);
         TextView nameTv = tv(name, 20, GAME_INK, true);
-        nameTv.setPadding(0, dp(5), 0, 0);
         texts.addView(nameTv);
         TextView sub = tv("第 " + unlocked + " 关 · " + gameStageRule(game, unlocked),
-                12, Color.rgb(150, 138, 130), false);
+                12, GAME_MUTED, false);
         sub.setPadding(0, dp(3), 0, 0);
         texts.addView(sub);
         // 星星进度条 + 星数
@@ -12375,19 +12322,17 @@ public class MainActivity extends Activity {
         texts.addView(progRow);
         card.addView(texts);
 
-        // 右边闪光图标：选关页（粉底圆钮，更好点）
-        FrameLayout sparkleBox = new FrameLayout(this);
-        sparkleBox.setBackground(gameCard(GAME_PINK_SOFT, 999, 0));
-        LinearLayout.LayoutParams sbp2 = new LinearLayout.LayoutParams(dp(44), dp(44));
-        sbp2.leftMargin = dp(8);
-        sparkleBox.setLayoutParams(sbp2);
-        ImageView arrow = gameSticker(R.drawable.game_px_sparkle, 20, 0);
-        FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(dp(20), dp(20));
-        alp.gravity = Gravity.CENTER;
-        arrow.setLayoutParams(alp);
-        sparkleBox.addView(arrow);
-        sparkleBox.setOnClickListener(v -> { gamePop(sparkleBox); showStageSelect(game); });
-        card.addView(sparkleBox);
+        // 右边选关入口：直接写字，不用泛用闪光图标
+        TextView stageBtn = tv("选关", 13, GAME_PINK_DEEP, true);
+        stageBtn.setGravity(Gravity.CENTER);
+        stageBtn.setPadding(dp(14), dp(9), dp(14), dp(9));
+        stageBtn.setBackground(gameCard(GAME_PINK_SOFT, 999, 0));
+        LinearLayout.LayoutParams sbp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbp2.leftMargin = dp(10);
+        stageBtn.setLayoutParams(sbp2);
+        stageBtn.setOnClickListener(v -> { gamePop(stageBtn); showStageSelect(game); });
+        card.addView(stageBtn);
         card.setOnClickListener(v -> { gamePop(card); click.onClick(v); });
         return card;
     }
@@ -12471,32 +12416,24 @@ public class MainActivity extends Activity {
         // 黑色进度头卡，与游戏厅主视觉对齐
         LinearLayout hero = new LinearLayout(this);
         hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setBackground(gameCard(GAME_INK, 26, 0));
-        hero.setElevation(dp(3));
+        hero.setBackground(gameCard(GAME_INK, 24, 0));
         hero.setPadding(dp(18), dp(16), dp(18), dp(16));
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hp.bottomMargin = dp(16);
         hero.setLayoutParams(hp);
-        LinearLayout tagRow = new LinearLayout(this);
-        tagRow.setOrientation(LinearLayout.HORIZONTAL);
-        tagRow.setGravity(Gravity.CENTER_VERTICAL);
-        tagRow.addView(gameCapsule("选关刷星", GAME_PINK, Color.WHITE));
-        TextView micro = tv("  STAGE SELECT", 10, Color.rgb(190, 175, 168), true);
-        micro.setLetterSpacing(0.16f);
-        tagRow.addView(micro);
-        hero.addView(tagRow);
+        hero.addView(tv("选关刷星", 12, GAME_ON_DARK, false));
         TextView head = tv("★ " + gameStars + "  颗星星已收集", 24, Color.WHITE, true);
         head.setPadding(0, dp(8), 0, 0);
         hero.addView(head);
         LinearLayout bar = gameProgress(
                 (float) gameStars / Math.max(3, unlocked * 3),
-                Color.rgb(84, 74, 70), GAME_PINK);
+                GAME_TRACK, GAME_PINK);
         LinearLayout.LayoutParams bp = (LinearLayout.LayoutParams) bar.getLayoutParams();
         bp.topMargin = dp(10);
         hero.addView(bar);
-        TextView sub = tv("点已解锁的关卡回打刷星，未解锁的先通关前一关哦",
-                12, Color.rgb(215, 200, 194), false);
+        TextView sub = tv("已解锁到第 " + unlocked + " 关，点任意一关回打刷星",
+                12, GAME_ON_DARK, false);
         sub.setPadding(0, dp(8), 0, 0);
         hero.addView(sub);
         box.addView(hero);
@@ -12508,9 +12445,8 @@ public class MainActivity extends Activity {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackground(gameCard(open ? Color.WHITE : GAME_GREY_SOFT, 20,
+            card.setBackground(gameCard(open ? GAME_PAPER : GAME_GREY_SOFT, 20,
                     open ? GAME_LINE : 0));
-            card.setElevation(open ? dp(2) : 0);
             card.setPadding(dp(16), dp(13), dp(16), dp(13));
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -12522,16 +12458,16 @@ public class MainActivity extends Activity {
             texts.setLayoutParams(new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             TextView title = tv("第 " + stage + " 关   " + starText(stars),
-                    16, open ? GAME_INK : Color.rgb(160, 150, 142), true);
+                    16, open ? GAME_INK : GAME_FAINT, true);
             texts.addView(title);
             TextView rule = tv(gameStageRule(game, stage) + " · "
-                    + (open ? gameStageBest(game, stage) : "未解锁"),
-                    12, Color.rgb(150, 138, 130), false);
+                    + (open ? gameStageBest(game, stage) : "通关前一关后解锁"),
+                    12, GAME_MUTED, false);
             rule.setPadding(0, dp(3), 0, 0);
             texts.addView(rule);
             card.addView(texts);
-            TextView go = tv(open ? "▶" : "🔒", 15,
-                    open ? GAME_PINK : Color.rgb(170, 160, 152), true);
+            TextView go = tv(open ? "去玩" : "未解锁", 13,
+                    open ? GAME_PINK_DEEP : GAME_FAINT, true);
             card.addView(go);
             card.setOnClickListener(v -> {
                 if (open) { gamePop(card); startGameStage(game, st); }
@@ -12539,8 +12475,8 @@ public class MainActivity extends Activity {
             });
             box.addView(card);
         }
-        TextView more = tv("后面的关卡通关后会继续出现，难度一关比一关高 ♡",
-                12, Color.rgb(176, 160, 150), false);
+        TextView more = tv("后面的关卡通关后会继续出现，难度一关比一关高",
+                12, GAME_FAINT, false);
         more.setGravity(Gravity.CENTER);
         more.setPadding(0, dp(6), 0, 0);
         box.addView(more);
