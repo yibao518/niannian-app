@@ -13,6 +13,7 @@ import android.provider.Settings;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Paint;
@@ -30,7 +31,9 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.Base64;
 import android.view.Gravity;
+import android.view.GestureDetector;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -5047,20 +5050,132 @@ public class MainActivity extends Activity {
         return text.substring(start, end);
     }
 
+    // 大图查看：双指缩放、双击放大/还原、放大后拖动、长按保存/取消、单击返回
+    // 朋友圈与聊天图片共用此页
     private void showImageLightbox(int imageRes, String imageUri) {
         lightboxFromMoments = "moments".equals(screen);
         screen = "lightbox";
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
-        ImageView img = new ImageView(this);
-        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        final ImageView img = new ImageView(this);
+        img.setScaleType(ImageView.ScaleType.MATRIX);
         img.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (imageRes != 0) img.setImageResource(imageRes);
-        else if (imageUri != null && !imageUri.isEmpty()) img.setImageURI(Uri.parse(imageUri));
-        img.setOnClickListener(v -> goBack());
+        else if (imageUri != null && !imageUri.isEmpty()) {
+            if (imageUri.startsWith("http")) loadUriImage(img, imageUri);
+            else img.setImageURI(Uri.parse(imageUri));
+        }
+        final Matrix matrix = new Matrix();
+        final float[] scale = {1f};
+        final float[] baseScale = {1f};
+        final boolean[] fitted = {false};
+        Runnable fit = () -> {
+            Drawable d = img.getDrawable();
+            if (d == null || img.getWidth() == 0) return;
+            int dw = d.getIntrinsicWidth(), dh = d.getIntrinsicHeight();
+            if (dw <= 0 || dh <= 0) return;
+            float sc = Math.min((float) img.getWidth() / dw, (float) img.getHeight() / dh);
+            baseScale[0] = sc; scale[0] = 1f;
+            matrix.reset();
+            matrix.postScale(sc, sc);
+            matrix.postTranslate((img.getWidth() - dw * sc) / 2f,
+                    (img.getHeight() - dh * sc) / 2f);
+            img.setImageMatrix(matrix);
+            fitted[0] = true;
+        };
+        img.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+            if (!fitted[0] || scale[0] == 1f) fit.run();
+        });
+        // 图片异步加载完后也要 fit 一次
+        img.postDelayed(fit, 350);
+        img.postDelayed(fit, 900);
+        ScaleGestureDetector pinch = new ScaleGestureDetector(this,
+                new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    @Override public boolean onScale(ScaleGestureDetector det) {
+                        float ns = Math.max(1f, Math.min(6f, scale[0] * det.getScaleFactor()));
+                        float f = ns / scale[0];
+                        scale[0] = ns;
+                        matrix.postScale(f, f, det.getFocusX(), det.getFocusY());
+                        if (ns == 1f) fit.run(); else img.setImageMatrix(matrix);
+                        return true;
+                    }
+                });
+        final float[] last = new float[2];
+        GestureDetector gestures = new GestureDetector(this,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override public boolean onDown(MotionEvent e) {
+                        last[0] = e.getX(); last[1] = e.getY(); return true;
+                    }
+                    @Override public boolean onScroll(MotionEvent e1, MotionEvent e2,
+                            float dx, float dy) {
+                        if (scale[0] > 1f) {
+                            matrix.postTranslate(-dx, -dy);
+                            img.setImageMatrix(matrix);
+                        }
+                        return true;
+                    }
+                    @Override public boolean onDoubleTap(MotionEvent e) {
+                        if (scale[0] > 1.05f) { fit.run(); }
+                        else {
+                            scale[0] = 2.5f;
+                            matrix.postScale(2.5f, 2.5f, e.getX(), e.getY());
+                            img.setImageMatrix(matrix);
+                        }
+                        return true;
+                    }
+                    @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+                        if (scale[0] <= 1.05f) goBack();
+                        return true;
+                    }
+                    @Override public void onLongPress(MotionEvent e) {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setItems(new String[]{"保存到相册", "取消"}, (d, w) -> {
+                                    if (w == 0) saveLightboxImage(img, imageRes, imageUri);
+                                }).show();
+                    }
+                });
+        img.setOnTouchListener((v, e) -> {
+            pinch.onTouchEvent(e);
+            gestures.onTouchEvent(e);
+            return true;
+        });
         root.addView(img);
+        TextView hint = tv("双指或双击放大 · 长按保存", 12, Color.rgb(200, 200, 200), false);
+        FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        hp.bottomMargin = dp(26);
+        hint.setLayoutParams(hp);
+        root.addView(hint);
         setRoot(root);
+    }
+
+    private void saveLightboxImage(ImageView img, int imageRes, String imageUri) {
+        new Thread(() -> {
+            Bitmap bmp = null;
+            try {
+                if (imageUri != null && imageUri.startsWith("file://"))
+                    bmp = BitmapFactory.decodeFile(Uri.parse(imageUri).getPath());
+                else if (imageUri != null && imageUri.startsWith("/"))
+                    bmp = BitmapFactory.decodeFile(imageUri);
+                else if (imageUri != null && imageUri.startsWith("content://"))
+                    bmp = MediaStore.Images.Media.getBitmap(getContentResolver(), Uri.parse(imageUri));
+                if (bmp == null && img.getDrawable() instanceof BitmapDrawable)
+                    bmp = ((BitmapDrawable) img.getDrawable()).getBitmap();
+                if (bmp == null && imageRes != 0)
+                    bmp = BitmapFactory.decodeResource(getResources(), imageRes);
+            } catch (Exception ignored) {}
+            final Bitmap fb = bmp;
+            runOnUiThread(() -> {
+                if (fb == null) { toast("图片还没加载好，稍等再保存"); return; }
+                try {
+                    String url = MediaStore.Images.Media.insertImage(
+                            getContentResolver(), fb, "念念图片", "");
+                    toast(url != null ? "保存到相册啦" : "保存失败");
+                } catch (Exception e) { toast("保存失败：" + shortError(e)); }
+            });
+        }).start();
     }
 
     private void openChatKeepPanel(Contact c) {
