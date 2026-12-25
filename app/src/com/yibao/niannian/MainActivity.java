@@ -211,6 +211,8 @@ public class MainActivity extends Activity {
     private boolean composeActive = false;
     private Contact settingsContact = null;
     private Contact momentsFilter = null;
+    private ScrollView momentsScrollView = null;
+    private int momentsRestoreY = -1;
     private boolean emojiPanelOpen = false;
     private View emojiPanelView;
     private View emojiButtonView;
@@ -4334,6 +4336,7 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        momentsScrollView = scroll;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(20), dp(16), dp(144)); // px-4 pt-5 pb-36
@@ -4882,7 +4885,7 @@ public class MainActivity extends Activity {
                 }
                 if (made > 0) {
                     prefs.edit().putBoolean("moments_new", true).apply();
-                    runOnUiThread(() -> { if ("moments".equals(screen)) showMomentsOf(momentsFilter); });
+                    runOnUiThread(() -> { if ("moments".equals(screen)) showMomentsPreservingScroll(); });
                 }
             } catch (Exception ignored) {
             } finally { catMomentsRunning = false; }
@@ -8605,6 +8608,12 @@ public class MainActivity extends Activity {
 
     private void showMoments() { showMomentsOf(null); }
 
+    /** 点赞/评论/新帖刷新时保持滚动位置，不闪回顶部。 */
+    private void showMomentsPreservingScroll() {
+        momentsRestoreY = momentsScrollView == null ? -1 : momentsScrollView.getScrollY();
+        showMomentsOf(momentsFilter);
+    }
+
     private void showMomentsOf(Contact filter) {
         maybeCatMoments();
         momentsFilter = filter;
@@ -8722,14 +8731,14 @@ public class MainActivity extends Activity {
                 if (item[1] == null) {
                     JSONObject o = (JSONObject) item[2];
                     long ts = o.optLong("ts", 0);
-                    box.addView(momentPost(o.optString("id"), "怡宝", R.drawable.avatar_yibao,
+                    box.addView(momentPost(o.optString("id"), "yibao", ts, "怡宝", R.drawable.avatar_yibao,
                             o.optString("text"), o.optString("imageUri"), o.optString("videoUri"),
                             0, ts > 0 ? CatMoments.timeLabel(ts, System.currentTimeMillis())
                                     : o.optString("timeLabel", "刚刚")));
                 } else {
                     Contact c = (Contact) item[1];
                     String[] post = (String[]) item[2];
-                    box.addView(momentPost(post[0], displayName(c), c.avatar,
+                    box.addView(momentPost(post[0], c.id, Long.parseLong(post[5]), displayName(c), c.avatar,
                             post[1], post[4], "", Integer.parseInt(post[2]), post[3]));
                 }
             }
@@ -8742,7 +8751,7 @@ public class MainActivity extends Activity {
                 box.addView(empty);
             }
             for (String[] post : posts)
-                box.addView(momentPost(post[0], displayName(momentsFilter), momentsFilter.avatar,
+                box.addView(momentPost(post[0], momentsFilter.id, Long.parseLong(post[5]), displayName(momentsFilter), momentsFilter.avatar,
                         post[1], post[4], "", Integer.parseInt(post[2]), post[3]));
         }
 
@@ -8778,9 +8787,14 @@ public class MainActivity extends Activity {
         topBarRef[0] = momentsBar;
         root.addView(momentsBar);
         setRoot(root);
+        if (momentsRestoreY > 0) {
+            final int y = momentsRestoreY;
+            scroll.post(() -> scroll.scrollTo(0, y));
+        }
+        momentsRestoreY = -1;
     }
 
-    private LinearLayout momentPost(String id, String name, int avatarRes, String text,
+    private LinearLayout momentPost(String id, String authorId, long postTs, String name, int avatarRes, String text,
                                     String imageUri, String videoUri, int imageRes, String timeLabel) {
         LinearLayout post = new LinearLayout(this);
         post.setOrientation(LinearLayout.HORIZONTAL);
@@ -8843,7 +8857,8 @@ public class MainActivity extends Activity {
         JSONObject mine = state.optJSONObject(id);
         boolean liked = mine != null && mine.optBoolean("liked", false);
         JSONArray comments = mine == null ? null : mine.optJSONArray("comments");
-        if (liked || (comments != null && comments.length() > 0)) {
+        java.util.List<String> catLikeNames = catLikesFor(id, authorId, postTs);
+        if (liked || !catLikeNames.isEmpty() || (comments != null && comments.length() > 0)) {
             LinearLayout likeBox = new LinearLayout(this);
             likeBox.setOrientation(LinearLayout.VERTICAL);
             likeBox.setBackground(round(Color.rgb(247, 247, 247), 6));
@@ -8852,7 +8867,11 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lbp.topMargin = dp(10);
             likeBox.setLayoutParams(lbp);
-            if (liked) likeBox.addView(tv("♡ 怡宝", 14, Color.rgb(70, 80, 95), false));
+            java.util.List<String> likeNames = new ArrayList<>();
+            if (liked) likeNames.add("怡宝");
+            likeNames.addAll(catLikeNames);
+            if (!likeNames.isEmpty())
+                likeBox.addView(tv("♡ " + String.join("、", likeNames), 14, Color.rgb(70, 80, 95), false));
             if (comments != null) {
                 for (int i = 0; i < comments.length(); i++)
                     likeBox.addView(tv("怡宝：" + comments.optString(i), 14, TEXT, false));
@@ -8882,7 +8901,7 @@ public class MainActivity extends Activity {
                     if (m == null) m = new JSONObject();
                     try { m.put("liked", !liked); st.put(id, m); } catch (Exception ignored) {}
                     saveMomentsState(st);
-                    showMomentsOf(momentsFilter);
+                    showMomentsPreservingScroll();
                 }
                 return true;
             });
@@ -8901,6 +8920,45 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 1));
         wrap.addView(line);
         return wrap;
+    }
+
+    /**
+     * 小猫随机互赞：每帖按帖子 id 确定性抽 1-3 只其他小猫（不全点），
+     * 按名次错开 2-75 分钟到期；到期后写入 moments_state 持久化，同一猫只点一次。
+     * 怡宝自己的帖子同样适用（authorId=yibao，全部小猫都是候选）。
+     */
+    private java.util.List<String> catLikesFor(String postId, String authorId, long postTs) {
+        java.util.List<Contact> candidates = new ArrayList<>();
+        for (Contact c : visibleContacts()) if (!c.id.equals(authorId)) candidates.add(c);
+        candidates.sort((a, b) -> Integer.compare(
+                (postId + "|" + a.id).hashCode(), (postId + "|" + b.id).hashCode()));
+        int count = candidates.isEmpty() ? 0
+                : 1 + (postId.hashCode() & Integer.MAX_VALUE) % Math.min(3, candidates.size());
+        long now = System.currentTimeMillis();
+        JSONObject st = momentsState();
+        JSONObject m = st.optJSONObject(postId);
+        JSONArray saved = m == null ? null : m.optJSONArray("catLikes");
+        java.util.Set<String> likedIds = new java.util.HashSet<>();
+        if (saved != null) for (int i = 0; i < saved.length(); i++) likedIds.add(saved.optString(i));
+        boolean changed = false;
+        for (int i = 0; i < count; i++) {
+            Contact c = candidates.get(i);
+            long delay = (i + 1) * (2 + ((postId + c.id).hashCode() & Integer.MAX_VALUE) % 24) * 60_000L;
+            if ((postTs <= 0 || now >= postTs + delay) && likedIds.add(c.id)) changed = true;
+        }
+        if (changed) {
+            try {
+                if (m == null) m = new JSONObject();
+                JSONArray arr = new JSONArray();
+                for (String cid : likedIds) arr.put(cid);
+                m.put("catLikes", arr);
+                st.put(postId, m);
+                saveMomentsState(st);
+            } catch (Exception ignored) {}
+        }
+        java.util.List<String> names = new ArrayList<>();
+        for (Contact c : candidates) if (likedIds.contains(c.id)) names.add(displayName(c));
+        return names;
     }
 
     private void commentDialog(String postId) {
@@ -8922,7 +8980,7 @@ public class MainActivity extends Activity {
                     try { m.put("comments", comments); st.put(postId, m); }
                     catch (Exception ignored) {}
                     saveMomentsState(st);
-                    showMomentsOf(momentsFilter);
+                    showMomentsPreservingScroll();
                 })
                 .show();
     }
