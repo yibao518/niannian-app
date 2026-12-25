@@ -4908,6 +4908,9 @@ public class MainActivity extends Activity {
         String fest = Holidays.festivalToday(now);
         boolean holidayDone = fest == null || holidayPostedToday(c.id, fest, now);
         String theme = CatMoments.pickTheme(now, rnd, holidayDone);
+        // 先定配图计划（猫图约两三成，其余按主题非猫图），文案按配图主体写
+        CatMoments.ImagePlan plan = CatMoments.wantsImage(theme, rnd)
+                ? CatMoments.planImage(theme, rnd) : null;
         String text = null;
         if (hasApi(c)) {
             try {
@@ -4916,18 +4919,18 @@ public class MainActivity extends Activity {
                 if (!extra.isEmpty()) persona += "\n" + extra;
                 JSONArray h = new JSONArray();
                 JSONObject m = new JSONObject();
-                m.put("role", "user"); m.put("content", CatMoments.modelPrompt(theme, now));
+                m.put("role", "user"); m.put("content", CatMoments.modelPrompt(theme, now, plan));
                 h.put(m);
                 String out = TimeSense.stripMeta(chatAny(c, persona, h)).trim();
                 out = out.replaceAll("^[\"“「]|\"”」]$", "").trim();
                 if (!out.isEmpty() && out.length() <= 300) text = out;
             } catch (Exception ignored) {}
         }
-        if (text == null) text = CatMoments.localText(c.id, theme, rnd);
+        if (text == null) text = CatMoments.localText(c.id, theme, rnd, plan);
         String id = "cm_" + c.id + "_" + now;
         String imageFile = "";
-        if (CatMoments.wantsImage(theme, rnd)) {
-            File f = fetchMomentImage(CatMoments.imageQuery(theme), id, rnd);
+        if (plan != null) {
+            File f = fetchMomentImage(plan.query, id, rnd);
             if (f != null) imageFile = f.getAbsolutePath();
         }
         try {

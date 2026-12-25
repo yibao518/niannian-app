@@ -25,33 +25,133 @@ final class CatMoments {
         return THEMES[rnd.nextInt(THEMES.length)];
     }
 
-    /** 主题 -> 网上搜图英文关键词（Commons/Openverse 公开图库）。 */
-    static String imageQuery(String theme) {
-        if (theme == null) return "cute cat";
-        if (theme.startsWith("节日:")) {
+    /** 一次配图计划：搜图关键词 + 中文主体描述（给文案对齐用）+ 是否猫图。 */
+    static final class ImagePlan {
+        final String query; final String subject; final boolean cat;
+        ImagePlan(String q, String sub, boolean c) { query = q; subject = sub; cat = c; }
+    }
+
+    // 猫图只占约 25%，其余按主题搜非猫图（怡宝：不要全部都发猫咪）
+    static final int CAT_IMAGE_PERCENT = 25;
+
+    private static ImagePlan pick(Random rnd, String[][] pool) {
+        String[] e = pool[rnd.nextInt(pool.length)];
+        return new ImagePlan(e[0], e[1], e.length > 2);
+    }
+
+    /** 按主题定配图：先抽猫/非猫，再从对应池子里选主体，文案随后按主体写。 */
+    static ImagePlan planImage(String theme, Random rnd) {
+        boolean cat = rnd.nextInt(100) < CAT_IMAGE_PERCENT;
+        if (theme != null && theme.startsWith("节日:")) {
             String f = theme.substring(3);
-            if (f.contains("圣诞") || f.contains("平安夜")) return "christmas cat";
-            if (f.contains("生日")) return "birthday cake candles";
+            if (f.contains("圣诞") || f.contains("平安夜"))
+                return cat ? pick(rnd, new String[][]{{"christmas cat", "圣诞小猫", "cat"}})
+                    : pick(rnd, new String[][]{
+                        {"christmas tree lights night", "圣诞树和彩灯"},
+                        {"christmas market street", "圣诞市集街景"},
+                        {"christmas ornaments decoration", "圣诞装饰"},
+                        {"christmas cookies gingerbread", "圣诞姜饼饼干"},
+                        {"snowy christmas village", "雪夜小镇"}});
+            if (f.contains("生日"))
+                return pick(rnd, new String[][]{
+                    {"birthday cake candles", "生日蛋糕和蜡烛"},
+                    {"birthday balloons party", "生日气球派对"},
+                    {"birthday gift box ribbon", "生日礼物盒"}});
             if (f.contains("春节") || f.contains("除夕") || f.contains("元旦") || f.contains("跨年"))
-                return "new year fireworks celebration";
-            if (f.contains("中秋") || f.contains("元宵")) return "full moon night";
-            if (f.contains("端午")) return "dragon boat festival";
-            if (f.contains("七夕") || f.contains("情人")) return "cat flowers love";
-            if (f.contains("万圣")) return "halloween cat pumpkin";
-            if (f.contains("儿童")) return "cute kitten playing";
-            if (f.contains("国庆")) return "fireworks night sky";
-            return "celebration party lights";
+                return pick(rnd, new String[][]{
+                    {"new year fireworks celebration", "跨年烟花"},
+                    {"red lanterns festival night", "红灯笼夜景"},
+                    {"chinese new year decorations", "新春装饰"}});
+            if (f.contains("中秋") || f.contains("元宵"))
+                return pick(rnd, new String[][]{
+                    {"full moon night", "圆月夜空"},
+                    {"lantern festival lights", "花灯夜景"},
+                    {"mooncake tea table", "月饼和茶"}});
+            if (f.contains("端午")) return pick(rnd, new String[][]{
+                {"dragon boat festival", "龙舟"}, {"zongzi rice dumpling", "粽子"}});
+            if (f.contains("七夕") || f.contains("情人"))
+                return cat ? pick(rnd, new String[][]{{"cat flowers love", "抱着花的猫", "cat"}})
+                    : pick(rnd, new String[][]{
+                        {"roses bouquet flowers", "玫瑰花束"},
+                        {"couple sunset silhouette", "夕阳下的剪影"},
+                        {"heart shaped lights bokeh", "心形光斑"}});
+            if (f.contains("万圣"))
+                return cat ? pick(rnd, new String[][]{{"halloween cat pumpkin", "南瓜旁的猫", "cat"}})
+                    : pick(rnd, new String[][]{
+                        {"halloween pumpkin lantern", "万圣节南瓜灯"},
+                        {"halloween decorations night", "万圣节装饰夜景"}});
+            if (f.contains("儿童"))
+                return cat ? pick(rnd, new String[][]{{"cute kitten playing", "玩耍的小猫", "cat"}})
+                    : pick(rnd, new String[][]{
+                        {"colorful balloons sky", "彩色气球"},
+                        {"ice cream colorful", "彩色冰淇淋"},
+                        {"paper plane sky", "纸飞机和蓝天"}});
+            if (f.contains("国庆")) return pick(rnd, new String[][]{
+                {"fireworks night sky", "夜空烟花"}, {"city skyline night lights", "城市夜景"}});
+            return pick(rnd, new String[][]{
+                {"celebration party lights", "派对彩灯"}, {"festival street lights", "节日街景"}});
         }
-        switch (theme) {
-            case "耍帅": return "cool cat sunglasses";
-            case "可爱": return "cute kitten";
-            case "情绪": return "cat looking window rain";
-            case "美食": return "delicious food table";
-            case "夜晚": return "night stars moon";
-            case "心情": return "cat sunshine relaxing";
-            default: return "cute cat daily life";
+        switch (theme == null ? "" : theme) {
+            case "耍帅":
+                return cat ? pick(rnd, new String[][]{{"cool cat sunglasses", "戴墨镜耍帅的猫", "cat"}})
+                    : pick(rnd, new String[][]{
+                        {"sunglasses street style", "墨镜街头风"},
+                        {"motorcycle night street", "夜晚的机车"},
+                        {"city street neon night", "霓虹街道夜景"},
+                        {"leather jacket fashion street", "街头时尚穿搭"},
+                        {"sports car night city", "夜色里的跑车"}});
+            case "可爱":
+                return cat ? pick(rnd, new String[][]{{"cute kitten", "可爱小猫", "cat"}})
+                    : pick(rnd, new String[][]{
+                        {"cute plush toy", "毛绒玩偶"},
+                        {"strawberry cake dessert", "草莓蛋糕"},
+                        {"small flowers pastel", "粉嫩小花"},
+                        {"cute stationery desk", "可爱文具桌面"},
+                        {"bubble tea cute cafe", "奶茶和咖啡馆"}});
+            case "情绪":
+                return cat ? pick(rnd, new String[][]{{"cat looking window rain", "窗边看雨的猫", "cat"}})
+                    : pick(rnd, new String[][]{
+                        {"rain window city lights", "雨窗和城市灯光"},
+                        {"sunset sea horizon", "海边落日"},
+                        {"empty street evening", "傍晚的空街道"},
+                        {"clouds sky evening", "傍晚的云"},
+                        {"train window scenery", "火车窗外的风景"}});
+            case "美食":
+                return pick(rnd, new String[][]{
+                    {"delicious food table", "一桌美食"},
+                    {"ramen bowl steam", "热气腾腾的拉面"},
+                    {"coffee latte art cafe", "咖啡拉花"},
+                    {"dessert cake cafe", "咖啡馆甜点"},
+                    {"hot pot dinner", "热闹的火锅"},
+                    {"fresh fruit market", "水果摊"}});
+            case "夜晚":
+                return cat ? pick(rnd, new String[][]{{"cat moon night silhouette", "月夜里的猫", "cat"}})
+                    : pick(rnd, new String[][]{
+                        {"night stars moon", "星空和月亮"},
+                        {"city night skyline", "城市夜景"},
+                        {"street lights night road", "夜路灯光"},
+                        {"milky way mountains", "山间银河"}});
+            case "心情":
+                return cat ? pick(rnd, new String[][]{{"cat sunshine relaxing", "晒太阳的猫", "cat"}})
+                    : pick(rnd, new String[][]{
+                        {"sunshine park green trees", "阳光下的公园"},
+                        {"blue sky white clouds", "蓝天白云"},
+                        {"flowers garden spring", "花园里的花"},
+                        {"beach sea sunshine", "阳光海滩"},
+                        {"morning coffee sunlight window", "窗边晨光咖啡"}});
+            default:
+                return cat ? pick(rnd, new String[][]{{"cute cat daily life", "日常小猫", "cat"}})
+                    : pick(rnd, new String[][]{
+                        {"city street daily life", "城市街道日常"},
+                        {"cozy room window plant", "温馨房间一角"},
+                        {"book coffee table cozy", "书和咖啡"},
+                        {"autumn leaves street", "秋日落叶街道"},
+                        {"mountain lake landscape", "山湖风景"}});
         }
     }
+
+    /** 兼容旧调用：随机计划的关键词。 */
+    static String imageQuery(String theme) { return planImage(theme, new Random()).query; }
 
     /** 约 65% 带图，其余纯文字，图文混排自然。节日帖必带图尝试。 */
     static boolean wantsImage(String theme, Random rnd) {
@@ -94,11 +194,16 @@ final class CatMoments {
     }
 
     /** 给模型的发帖指令（人设由调用方拼在前面）。 */
-    static String modelPrompt(String theme, long now) {
+    static String modelPrompt(String theme, long now) { return modelPrompt(theme, now, null); }
+
+    static String modelPrompt(String theme, long now, ImagePlan plan) {
         String fest = Holidays.festivalToday(now);
         StringBuilder sb = new StringBuilder();
         sb.append("你现在要发一条朋友圈（不是聊天回复）。主题：").append(theme).append("。");
         if (fest != null) sb.append("今天是").append(fest).append("，自然带到节日气氛。");
+        if (plan != null) sb.append("这条朋友圈配图是：").append(plan.subject)
+            .append("。文案要和配图对应，围绕配图写，不要写和配图无关的东西")
+            .append(plan.cat ? "。" : "，配图里没有猫，不要提猫出现在图里。");
         sb.append("只输出朋友圈正文，1-3句，口语化，像真人随手发的；")
           .append("可以提怡宝也可以只说自己；不要标题、不要引号、不要话题标签堆砌（至多一个），")
           .append("不要复述任何时间标记，不要说自己是AI或模型。");
@@ -107,6 +212,10 @@ final class CatMoments {
 
     /** 本地文案池：按主题选，带一点每只猫的口吻差异由调用方前缀处理不了就靠池子多样性。 */
     static String localText(String contactId, String theme, Random rnd) {
+        return localText(contactId, theme, rnd, null);
+    }
+
+    static String localText(String contactId, String theme, Random rnd, ImagePlan plan) {
         String[] pool;
         if (theme != null && theme.startsWith("节日:")) {
             String f = theme.substring(3);
@@ -157,6 +266,19 @@ final class CatMoments {
                 "日常巡逻完毕，一切正常",
                 "今天也认真生活了，奖励自己一根小鱼干",
                 "记录一下今天，没什么大事，就是想发"};
+        if (plan != null && !plan.cat) {
+            // 配图非猫时文案围绕配图主体，不写猫出镜
+            String sub = plan.subject;
+            String[] generic = {
+                    "今天拍到" + sub + "，忍不住发出来给怡宝看",
+                    sub + "也太好看了，随手一拍都是壁纸",
+                    "路过看到" + sub + "，心情都变好了",
+                    "把" + sub + "分享给怡宝，今天也要开心哦"};
+            // 美食/夜晚/情绪/节日原池与配图不冲突时保留一半机会用原池
+            if ("可爱".equals(theme) || "耍帅".equals(theme) || "心情".equals(theme)
+                    || theme == null || "日常".equals(theme) || rnd.nextBoolean())
+                pool = generic;
+        }
         String text = pool[rnd.nextInt(pool.length)];
         // 个别猫的口头禅点缀
         if ("yunyun".equals(contactId) && rnd.nextBoolean()) text += "……好困";
