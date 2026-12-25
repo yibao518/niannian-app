@@ -1,1 +1,1 @@
-{"versionCode": 77, "versionName": "7.16", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.16：朋友圈互动消息提醒——小猫点赞/评论你的帖子、回复你的评论、评论你参与的帖子时，发现页和朋友圈铃铛会亮红点，点开互动消息能跳回原帖；修了小猫评论把作者认成怡宝的问题。"}
+{"versionCode": 78, "versionName": "7.17", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.17：朋友圈铃铛换成黑色粗线条新图标；发现页朋友圈未读数紧跟在「朋友圈」后面；从互动消息点进原帖，返回回到互动消息列表；点小猫的评论可直接回复，长按评论可复制；评论可以带图片；小猫朋友圈配图只用网上真实图片，搜不到就纯文字，不再发 AI 生成图。"}

@@ -214,6 +214,14 @@ public class MainActivity extends Activity {
     private ScrollView momentsScrollView = null;
     private int momentsRestoreY = -1;
     private String momentsFocusPostId = null;
+    private boolean momentsFromNotices = false; // 从互动消息跳进朋友圈时，返回回互动消息列表
+    private String commentPickPostId = null;    // 评论选图返回后重开评论框用
+    private String commentPickAuthorId = null;
+    private String commentPickPostText = "";
+    private String commentPickReplyToId = "";
+    private String commentPickReplyToName = "";
+    private String commentPickDraft = "";
+    private String commentPickImageUri = "";
     private boolean emojiPanelOpen = false;
     private View emojiPanelView;
     private View emojiButtonView;
@@ -473,7 +481,10 @@ public class MainActivity extends Activity {
 
     private void goBack() {
         if ("momentsnotices".equals(screen)) showMoments();
-        else if ("moments".equals(screen)) { if (momentsFilter != null) showProfile(); else showTab("discover"); }
+        else if ("moments".equals(screen)) {
+            if (momentsFromNotices) { momentsFromNotices = false; showMomentsNotices(); }
+            else if (momentsFilter != null) showProfile(); else showTab("discover");
+        }
         else if ("compose".equals(screen)) showMoments();
         else if ("chatinfo".equals(screen)) openChat(current);
         else if ("profile".equals(screen)) showChatInfo();
@@ -727,7 +738,7 @@ public class MainActivity extends Activity {
             box.setOrientation(LinearLayout.VERTICAL);
             box.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-            box.addView(discoverRowBadge(R.drawable.icon_moments, "朋友圈", momentsUnreadCount(), v -> showMoments()));
+            box.addView(discoverRowBadge(R.drawable.icon_moments, "朋友圈", momentsUnreadCount(), v -> { momentsFromNotices = false; showMoments(); }));
             LinearLayout gap1 = new LinearLayout(this);
             gap1.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
@@ -4826,17 +4837,17 @@ public class MainActivity extends Activity {
         switch (c.id) {
             case "niannian":
                 posts.add(new String[]{"cat1", "今天的波点也是圆圆的。怡宝，你今天开心吗？",
-                        String.valueOf(R.drawable.post_cat1), "1小时前", "", String.valueOf(now - 3600_000L)});
+                        "0", "1小时前", "", String.valueOf(now - 3600_000L)});
                 posts.add(new String[]{"cat1b", "新学了一个词：serendipity，不期而遇的美好。像你突然来找我聊天一样。",
                         "0", "昨天", "", String.valueOf(now - 26 * 3600_000L)});
                 break;
             case "bodian":
                 posts.add(new String[]{"cat2", "新唱片到了，黑白的，越听越困……",
-                        String.valueOf(R.drawable.post_cat2), "3小时前", "", String.valueOf(now - 3 * 3600_000L)});
+                        "0", "3小时前", "", String.valueOf(now - 3 * 3600_000L)});
                 break;
             case "tuanzi":
                 posts.add(new String[]{"cat3", "小鱼干真好吃，明天还要吃。",
-                        String.valueOf(R.drawable.post_cat3), "昨天", "", String.valueOf(now - 25 * 3600_000L)});
+                        "0", "昨天", "", String.valueOf(now - 25 * 3600_000L)});
                 break;
             case "xiaoxiao":
                 posts.add(new String[]{"cat4", "哈哈哈今天在草地上滚了三圈，耳朵里全是草。",
@@ -4964,7 +4975,7 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return false; }
     }
 
-    /** 网上搜公开图并缓存本地：Wikimedia Commons -> Openverse -> picsum 兜底，失败返回 null 纯文字。 */
+    /** 网上搜真实公开图并缓存本地：Wikimedia Commons -> Openverse，搜不到返回 null 纯文字，绝不生成图凑数。 */
     private File fetchMomentImage(String query, String id, Random rnd) {
         java.util.List<String> urls = new ArrayList<>();
         try { // Commons（CC 图库，免登录）
@@ -4985,6 +4996,10 @@ public class MainActivity extends Activity {
                     String mime = info.optString("mime", "");
                     if (!mime.startsWith("image/jpeg") && !mime.startsWith("image/png")) continue;
                     String u = info.optString("thumburl", "");
+                    String title = pg.optString("title", "").toLowerCase(Locale.US);
+                    if (title.contains("ai-generated") || title.contains("ai generated")
+                            || title.contains("midjourney") || title.contains("dall-e")
+                            || title.contains("stable diffusion")) continue;
                     if (!u.isEmpty()) urls.add(u);
                 }
             }
@@ -5005,7 +5020,8 @@ public class MainActivity extends Activity {
             File f = downloadMomentImage(u, id);
             if (f != null) return f;
         }
-        return downloadMomentImage("https://picsum.photos/seed/" + id + "/700/700", id);
+        // 搜不到真实图片就纯文字帖，绝不拿随机图/AI 图凑数（怡宝 2026-12-26）
+        return null;
     }
 
     private String httpGetText(String url) throws Exception {
@@ -8580,18 +8596,35 @@ public class MainActivity extends Activity {
         startActivity(intent);
     }
 
+    /** 发现页条目：未读数红点紧跟在标题后面（如「朋友圈 ③」），箭头仍在最右。 */
     private LinearLayout discoverRowBadge(int iconRes, String title, int badgeCount, View.OnClickListener click) {
-        LinearLayout row = discoverRow(iconRes, title, click);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundColor(cardColor());
+        row.setPadding(dp(16), dp(15), dp(16), dp(15));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(26)));
+        row.addView(icon);
+        TextView t = tv(title, 16, TEXT, false);
+        t.setPadding(dp(14), 0, 0, 0);
+        row.addView(t);
         if (badgeCount > 0) {
-            TextView badge = tv(String.valueOf(badgeCount), 11, Color.WHITE, true);
+            TextView badge = tv(badgeCount > 99 ? "99+" : String.valueOf(badgeCount), 11, Color.WHITE, true);
             badge.setGravity(Gravity.CENTER);
             badge.setBackground(round(Color.rgb(250, 81, 81), 9));
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                     badgeCount > 9 ? dp(25) : dp(18), dp(18));
-            bp.rightMargin = dp(8);
+            bp.leftMargin = dp(8);
             badge.setLayoutParams(bp);
-            row.addView(badge, row.getChildCount() - 1);
+            row.addView(badge);
         }
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
+        row.addView(spacer);
+        row.addView(tv("›", 20, GREY, false));
+        row.setOnClickListener(click);
         return row;
     }
 
@@ -8634,6 +8667,13 @@ public class MainActivity extends Activity {
     private void showMomentsPreservingScroll() {
         momentsRestoreY = momentsScrollView == null ? -1 : momentsScrollView.getScrollY();
         showMomentsOf(momentsFilter);
+    }
+
+    /** 朋友圈返回：从互动消息进来就回互动消息列表，否则按原路（资料页/发现页）。 */
+    private void momentsBack() {
+        if (momentsFromNotices) { momentsFromNotices = false; showMomentsNotices(); }
+        else if (momentsFilter != null) showProfile();
+        else showTab("discover");
     }
 
     private void showMomentsOf(Contact filter) {
@@ -8703,7 +8743,7 @@ public class MainActivity extends Activity {
         bkp.gravity = Gravity.TOP | Gravity.START;
         bkp.topMargin = dp(8);
         back.setLayoutParams(bkp);
-        back.setOnClickListener(v -> { if (momentsFilter != null) showProfile(); else showTab("discover"); });
+        back.setOnClickListener(v -> momentsBack());
         header.addView(back);
         ImageView camera = new ImageView(this);
         camera.setImageResource(R.drawable.icon_camera_white);
@@ -8726,9 +8766,9 @@ public class MainActivity extends Activity {
         bwp.gravity = Gravity.TOP | Gravity.END;
         bwp.topMargin = dp(10); bwp.rightMargin = dp(62);
         bellWrap.setLayoutParams(bwp);
-        TextView bell = tv("🔔", 20, Color.WHITE, false);
-        bell.setGravity(Gravity.CENTER);
-        bell.setShadowLayer(6, 0, 2, Color.BLACK);
+        ImageView bell = new ImageView(this);
+        bell.setImageResource(R.drawable.icon_bell);
+        bell.setPadding(dp(7), dp(7), dp(7), dp(7));
         bellWrap.addView(bell);
         int unreadNotices = momentsUnreadCount();
         if (unreadNotices > 0) {
@@ -8812,7 +8852,7 @@ public class MainActivity extends Activity {
         TextView barBack = tv("‹", 30, TEXT, false);
         barBack.setGravity(Gravity.CENTER);
         barBack.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
-        barBack.setOnClickListener(v -> { if (momentsFilter != null) showProfile(); else showTab("discover"); });
+        barBack.setOnClickListener(v -> momentsBack());
         momentsBar.addView(barBack);
         TextView barTitle = tv("朋友圈", 17, TEXT, true);
         barTitle.setGravity(Gravity.CENTER);
@@ -8932,13 +8972,24 @@ public class MainActivity extends Activity {
             if (!likeNames.isEmpty())
                 likeBox.addView(tv("♡ " + String.join("、", likeNames), 14, Color.rgb(70, 80, 95), false));
             if (comments != null) {
-                for (int i = 0; i < comments.length(); i++)
-                    likeBox.addView(tv("怡宝：" + comments.optString(i), 14, TEXT, false));
+                for (int i = 0; i < comments.length(); i++) {
+                    // 新格式 {text,replyToName,imageUri}，旧格式纯字符串兼容
+                    JSONObject co = comments.optJSONObject(i);
+                    String ctext = co == null ? comments.optString(i) : co.optString("text");
+                    String rname = co == null ? "" : co.optString("replyToName", "");
+                    String cimg = co == null ? "" : co.optString("imageUri", "");
+                    String label = (rname.isEmpty() ? "怡宝：" : "怡宝 回复" + rname + "：") + ctext;
+                    likeBox.addView(commentRow(label, cimg, null));
+                }
             }
             for (String[] cc : catComments) {
                 String label = cc[2].isEmpty() ? cc[0] + "：" + cc[1]
                         : cc[0] + " 回复怡宝：" + cc[1];
-                likeBox.addView(tv(label, 14, TEXT, false));
+                final String ccid = cc.length > 3 ? cc[3] : "";
+                final String ccname = cc[0];
+                // 点小猫的评论直接回复它
+                likeBox.addView(commentRow(label, "", ccid.isEmpty() ? null
+                        : v -> commentDialog(id, authorId, text, ccid, ccname)));
             }
             body.addView(likeBox);
         }
@@ -8985,6 +9036,42 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 1));
         wrap.addView(line);
         return wrap;
+    }
+
+    /** 评论一行：文字（可带图缩略图，点开大图）；点评论回复对方，长按复制/取消。 */
+    private LinearLayout commentRow(String label, String imageUri, View.OnClickListener replyClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(2), 0, dp(2));
+        if (!label.trim().endsWith("：") || (imageUri == null || imageUri.isEmpty()))
+            row.addView(tv(label, 14, TEXT, false));
+        else
+            row.addView(tv(label.replaceAll("：$", ""), 14, TEXT, false));
+        if (imageUri != null && !imageUri.isEmpty()) {
+            ImageView thumb = new ImageView(this);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(dp(110), dp(110));
+            tp.topMargin = dp(4); tp.bottomMargin = dp(2);
+            thumb.setLayoutParams(tp);
+            thumb.setImageURI(Uri.parse(imageUri));
+            thumb.setOnClickListener(v -> showImageLightbox(0, imageUri));
+            row.addView(thumb);
+        }
+        if (replyClick != null) row.setOnClickListener(replyClick);
+        row.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(this)
+                    .setItems(new String[]{"复制", "取消"}, (d, which) -> {
+                        if (which == 0) {
+                            ClipboardManager cm = (ClipboardManager)
+                                    getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (cm != null) cm.setPrimaryClip(
+                                    ClipData.newPlainText("comment", label));
+                            toast("复制好啦");
+                        }
+                    }).show();
+            return true;
+        });
+        return row;
     }
 
     /**
@@ -9093,7 +9180,7 @@ public class MainActivity extends Activity {
             if (o.optString("replyTo", "").isEmpty()) doneIds.add(cid);
             Contact c = contactById(cid);
             out.add(new String[]{c == null ? cid : displayName(c),
-                    o.optString("text"), o.optString("replyTo", "")});
+                    o.optString("text"), o.optString("replyTo", ""), cid});
         }
         // 随机互评到期生成
         java.util.List<Contact> candidates = new ArrayList<>();
@@ -9114,11 +9201,11 @@ public class MainActivity extends Activity {
         if (pending != null) for (int i = 0; i < pending.length(); i++) {
             JSONObject o = pending.optJSONObject(i);
             if (o == null || now < o.optLong("due", Long.MAX_VALUE)) continue;
-            Contact author = contactById(authorId);
-            if (author == null) continue;
+            Contact replier = contactById(o.optString("cid", authorId));
+            if (replier == null) continue;
             String herComment = o.optString("comment", "");
             enqueueCatComment(postId + "|reply|" + o.optLong("due", 0), () ->
-                    generateCatComment(postId, authorId, postText, author, herComment));
+                    generateCatComment(postId, authorId, postText, replier, herComment));
         }
         return out;
     }
@@ -9404,6 +9491,7 @@ public class MainActivity extends Activity {
                     prefs.edit().putString("moments_notices", a2.toString()).apply();
                 } catch (Exception ignored) {}
                 momentsFocusPostId = postId;
+                momentsFromNotices = true;
                 showMoments();
             });
             box.addView(row);
@@ -9419,29 +9507,68 @@ public class MainActivity extends Activity {
     }
 
     private void commentDialog(String postId, String authorId, String postText) {
+        commentDialog(postId, authorId, postText, "", "");
+    }
+
+    /** 评论/回复评论：可带一张图片。replyToId 非空表示回复某只小猫的评论。 */
+    private void commentDialog(String postId, String authorId, String postText,
+                               String replyToId, String replyToName) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
         EditText edit = new EditText(this);
-        edit.setHint("评论");
-        new AlertDialog.Builder(this)
-                .setTitle("评论")
-                .setView(edit)
-                .setNegativeButton("取消", null)
+        edit.setHint(replyToName == null || replyToName.isEmpty()
+                ? "评论" : "回复 " + replyToName);
+        if (postId.equals(commentPickPostId) && !commentPickDraft.isEmpty())
+            edit.setText(commentPickDraft);
+        box.addView(edit);
+        final String[] pickedImage = {postId.equals(commentPickPostId)
+                ? commentPickImageUri : ""};
+        ImageView preview = new ImageView(this);
+        preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(110), dp(110));
+        pp.topMargin = dp(8);
+        preview.setLayoutParams(pp);
+        if (!pickedImage[0].isEmpty()) {
+            preview.setImageURI(Uri.parse(pickedImage[0]));
+            box.addView(preview);
+        }
+        TextView pickBtn = tv(pickedImage[0].isEmpty() ? "🖼 选图片" : "🖼 换图片", 15,
+                Color.rgb(70, 80, 95), false);
+        pickBtn.setPadding(0, dp(10), 0, dp(4));
+        box.addView(pickBtn);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(replyToName == null || replyToName.isEmpty()
+                        ? "评论" : "回复 " + replyToName)
+                .setView(box)
+                .setNegativeButton("取消", (d, w) -> clearCommentPick())
                 .setPositiveButton("发送", (d, w) -> {
                     String text = edit.getText().toString().trim();
-                    if (text.isEmpty()) return;
+                    if (text.isEmpty() && pickedImage[0].isEmpty()) return;
                     JSONObject st = momentsState();
                     JSONObject m = st.optJSONObject(postId);
                     if (m == null) m = new JSONObject();
                     JSONArray comments = m.optJSONArray("comments");
                     if (comments == null) comments = new JSONArray();
-                    comments.put(text);
                     try {
+                        JSONObject co = new JSONObject();
+                        co.put("text", text);
+                        co.put("replyToId", replyToId == null ? "" : replyToId);
+                        co.put("replyToName", replyToName == null ? "" : replyToName);
+                        co.put("imageUri", pickedImage[0]);
+                        co.put("ts", System.currentTimeMillis());
+                        comments.put(co);
                         m.put("comments", comments);
-                        // 作者小猫随机回复怡宝一句（约65%），1-6分钟后出现
-                        if (!"yibao".equals(authorId) && new Random().nextInt(100) < 65) {
+                        // 被回复的小猫（或作者小猫）随机回一句（约65%），1-6分钟后出现
+                        String replierId = replyToId != null && !replyToId.isEmpty()
+                                ? replyToId : authorId;
+                        if (!"yibao".equals(replierId) && contactById(replierId) != null
+                                && new Random().nextInt(100) < 65) {
                             JSONArray pending = m.optJSONArray("pendingAuthorReplies");
                             if (pending == null) pending = new JSONArray();
                             JSONObject po = new JSONObject();
-                            po.put("comment", text);
+                            po.put("comment", text.isEmpty() ? "[图片]" : text);
+                            po.put("cid", replierId);
                             po.put("due", System.currentTimeMillis()
                                     + (1 + new Random().nextInt(6)) * 60_000L);
                             pending.put(po);
@@ -9450,9 +9577,33 @@ public class MainActivity extends Activity {
                         st.put(postId, m);
                     } catch (Exception ignored) {}
                     saveMomentsState(st);
+                    clearCommentPick();
                     showMomentsPreservingScroll();
                 })
-                .show();
+                .create();
+        pickBtn.setOnClickListener(v -> {
+            commentPickPostId = postId;
+            commentPickAuthorId = authorId;
+            commentPickPostText = postText == null ? "" : postText;
+            commentPickReplyToId = replyToId == null ? "" : replyToId;
+            commentPickReplyToName = replyToName == null ? "" : replyToName;
+            commentPickDraft = edit.getText().toString();
+            dialog.dismiss();
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try { startActivityForResult(intent, 1014); }
+            catch (Exception e) { toast("相册打不开"); }
+        });
+        dialog.show();
+    }
+
+    private void clearCommentPick() {
+        commentPickPostId = null; commentPickAuthorId = null;
+        commentPickPostText = ""; commentPickReplyToId = "";
+        commentPickReplyToName = ""; commentPickDraft = ""; commentPickImageUri = "";
     }
 
     private void momentsCameraSheet() {
@@ -9508,6 +9659,20 @@ public class MainActivity extends Activity {
                 toast("没拍成，下次再拍嘛");
                 if (c != null) openChat(c); else showList();
             }
+            return;
+        }
+        if (requestCode == 1014) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                try {
+                    getContentResolver().takePersistableUriPermission(
+                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) {}
+                commentPickImageUri = uri.toString();
+            }
+            if (commentPickPostId != null)
+                commentDialog(commentPickPostId, commentPickAuthorId, commentPickPostText,
+                        commentPickReplyToId, commentPickReplyToName);
             return;
         }
         if (resultCode != RESULT_OK || data == null) {
@@ -10318,21 +10483,24 @@ public class MainActivity extends Activity {
         TextView mt = tv("朋友圈", 16, TEXT, false);
         mt.setLayoutParams(new LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT));
         momentsRow.addView(mt);
-        int[] thumbs = {R.drawable.post_cat1, R.drawable.post_cat2, R.drawable.post_cat3};
-        for (int res : thumbs) {
+        // 缩略图只用这只猫真实发过的朋友圈配图（网上真实图），没有就不放，不拿 AI 图凑
+        int thumbCount = 0;
+        for (String[] post : catPosts(c)) {
+            if (thumbCount >= 3 || post[4].isEmpty()) continue;
             ImageView thumb = new ImageView(this);
-            thumb.setImageResource(res);
+            thumb.setImageURI(Uri.parse(post[4]));
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(dp(56), dp(56));
             tp.rightMargin = dp(6);
             thumb.setLayoutParams(tp);
             momentsRow.addView(thumb);
+            thumbCount++;
         }
         TextView arrow = tv("›", 18, GREY, false);
         arrow.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         arrow.setGravity(Gravity.END);
         momentsRow.addView(arrow);
-        momentsRow.setOnClickListener(v -> showMomentsOf(c));
+        momentsRow.setOnClickListener(v -> { momentsFromNotices = false; showMomentsOf(c); });
         box.addView(momentsRow);
         box.addView(sectionGap());
 

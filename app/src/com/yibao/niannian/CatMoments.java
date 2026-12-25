@@ -298,10 +298,14 @@ final class CatMoments {
                                 String postText, String replyTo) {
         StringBuilder sb = new StringBuilder();
         if (replyTo != null) {
-            sb.append("你是").append(commenterName)
-              .append("，这是你自己发的朋友圈，原文：「").append(postText).append("」。");
-            sb.append("怡宝在你的朋友圈下评论了：「").append(replyTo).append("」。");
-            sb.append("以你自己的口吻回复怡宝一句，亲切自然。被回复的人是怡宝，可以称呼怡宝。");
+            sb.append("你是").append(commenterName).append("。");
+            if (commenterName != null && commenterName.equals(authorName))
+                sb.append("这是你自己发的朋友圈，原文：「").append(postText).append("」。");
+            else
+                sb.append("这条朋友圈的作者是").append(authorName)
+                  .append("，原文：「").append(postText).append("」。");
+            sb.append("怡宝在评论区回复了你：「").append(replyTo).append("」。");
+            sb.append("以你自己的口吻回复怡宝一句，亲切自然。被回复的人是怡宝，可以称呼怡宝，不要把作者认成怡宝。");
         } else {
             sb.append("你是").append(commenterName).append("。这条朋友圈的作者是")
               .append(authorName).append("，不是怡宝发的，怡宝只是围观者。");
