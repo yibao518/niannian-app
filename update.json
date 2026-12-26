@@ -1,1 +1,1 @@
-{"versionCode": 113, "versionName": "7.52", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.52：语音加感情。Qwen B版整段合成带情感指令，按台词选温柔带笑/撒娇软/认真实，语速音调随情绪变，不再像毫无感情的朗读。旧语音缓存自动失效。记录和进度不丢。"}
+{"versionCode": 114, "versionName": "7.53", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.53：修 Gemini 测试成功但聊天 404。测试连接改用所选模型真发一句验证；Gemini 地址自动补 /openai、模型名自动去 models/ 前缀；模型 404 时自动换可用模型兜底，错误不再甩原始 JSON。记录和进度不丢。"}
