@@ -1,1 +1,1 @@
-{"versionCode": 99, "versionName": "7.38", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.38：小猫能发语音啦。回复和主动报备偶尔会发语音气泡，点一下听、长按转文字；用手机系统语音，每只猫音调语速不一样。先去「我 → 实验室 → 给念念选音色」挑一个，默认往低沉男声方向选了，不喜欢可换，每只猫也能在聊天信息里单独选音色、调音调语速。记录和进度不丢。"}
+{"versionCode": 100, "versionName": "7.39", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.39：修音色页一直转圈。系统语音最多等 6 秒，超时或找不到中文音色就给内置预设音色（低沉男声方向、清爽少年、温柔女声等）能选能试听，还有去系统设置下载中文语音的按钮和重新找音色。记录和进度不丢。"}
