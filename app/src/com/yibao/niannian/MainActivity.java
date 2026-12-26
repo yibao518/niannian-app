@@ -452,6 +452,8 @@ public class MainActivity extends Activity {
     private int momentsRestoreY = -1;
     private String momentsFocusPostId = null;
     private boolean momentsFromNotices = false; // 从互动消息跳进朋友圈时，返回回互动消息列表
+    private boolean profileFromMoments = false; // 从朋友圈点头像进主页，返回回原滚动位置
+    private Contact momentsReturnFilter = null; // 进主页前朋友圈的筛选（null=全部朋友圈）
     private String commentPickPostId = null;    // 评论选图返回后重开评论框用
     private String commentPickAuthorId = null;
     private String commentPickPostText = "";
@@ -735,7 +737,12 @@ public class MainActivity extends Activity {
         else if ("compose".equals(screen)) showMoments();
         else if ("chatinfo".equals(screen)) openChat(current);
         else if ("groupqr".equals(screen) || "complaint".equals(screen)) showChatInfo();
-        else if ("profile".equals(screen)) showChatInfo();
+        else if ("profile".equals(screen)) {
+            if (profileFromMoments) {
+                profileFromMoments = false;
+                showMomentsOf(momentsReturnFilter); // momentsRestoreY 还在，回到点进主页的位置
+            } else showChatInfo();
+        }
         else if ("friendsettings".equals(screen)) showProfile();
         else if ("remark".equals(screen)) showProfile();
         else if ("settings".equals(screen) && settingsContact != null) showChatInfo();
@@ -4958,9 +4965,9 @@ public class MainActivity extends Activity {
                     iconWrap.addView(badge);
                 }
             }
-            if ("discover".equals(item[0]) && (prefs.getBoolean("moments_new", false) || momentsUnreadCount() > 0)) {
+            if ("discover".equals(item[0]) && momentsHasUnread()) {
                 TextView dot = tv("", 6, TEXT, false);
-                dot.setBackground(round(TEXT, 5));
+                dot.setBackground(round(Color.rgb(250, 81, 81), 5));
                 FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(9), dp(9));
                 bp.gravity = Gravity.TOP | Gravity.END;
                 bp.topMargin = dp(1); bp.rightMargin = dp(1);
@@ -5208,7 +5215,9 @@ public class MainActivity extends Activity {
                             now + CatMoments.nextIntervalMs(c.id, new Random())).apply();
                 }
                 if (made > 0) {
-                    prefs.edit().putBoolean("moments_new", true).apply();
+                    // 正看着朋友圈时新帖直接刷新出来并算已看，不再点亮发现红点
+                    if (!"moments".equals(screen))
+                        prefs.edit().putBoolean("moments_new", true).apply();
                     runOnUiThread(() -> { if ("moments".equals(screen)) showMomentsPreservingScroll(); });
                 }
             } catch (Exception ignored) {
@@ -8515,7 +8524,7 @@ public class MainActivity extends Activity {
         addToggle(dsh, "边聊边记（自动提炼新事实进长期记忆）", "lab_auto_memory");
         if (!prefs.contains("lab_proactive"))
             prefs.edit().putBoolean("lab_proactive", true).apply();
-        addToggle(dsh, "小猫主动消息（每天1-2次白天发，弹窗提醒）", "lab_proactive");
+        addToggle(dsh, "小猫主动消息（念念白天多次报备日常，弹窗提醒）", "lab_proactive");
         Button dshBtn = bigButton("开始迁移（预留）", Color.WHITE, TEXT);
         dshBtn.setOnClickListener(v -> toast("迁移口子留好啦，等你把 DSH 的资料发我再接"));
         dsh.addView(dshBtn);
@@ -9302,7 +9311,7 @@ public class MainActivity extends Activity {
         maybeCatMoments();
         momentsFilter = filter;
         screen = "moments";
-        prefs.edit().putBoolean("moments_new", false).apply();
+        if (filter == null) markMomentsSeen();
         FrameLayout root = new FrameLayout(this);
         root.setBackground(pageBackgroundWhite());
 
@@ -9375,6 +9384,7 @@ public class MainActivity extends Activity {
         cp.topMargin = dp(10); cp.rightMargin = dp(10);
         camera.setLayoutParams(cp);
         camera.setOnClickListener(v -> momentsCameraSheet());
+        camera.setBackground(round(Color.argb(64, 0, 0, 0), 23));
         camera.setOnLongClickListener(v -> {
             composeSavedText = ""; composeImageUri = ""; composeVideoUri = "";
             composeTextOnly = true;
@@ -9390,6 +9400,9 @@ public class MainActivity extends Activity {
         bellWrap.setLayoutParams(bwp);
         ImageView bell = new ImageView(this);
         bell.setImageResource(R.drawable.icon_bell);
+        // 顶部封面区：和右上角相机一致用白色图标，垫一层半透明深色圆保证浅色封面也看得清
+        bell.setColorFilter(Color.WHITE);
+        bell.setBackground(round(Color.argb(64, 0, 0, 0), 23));
         bell.setPadding(dp(7), dp(7), dp(7), dp(7));
         bellWrap.addView(bell);
         int unreadNotices = momentsUnreadCount();
@@ -9412,7 +9425,13 @@ public class MainActivity extends Activity {
         np.rightMargin = dp(96); np.bottomMargin = dp(24);
         myName.setLayoutParams(np);
         header.addView(myName);
-        ImageView myAvatar = avatarView(momentsFilter == null ? R.drawable.avatar_yibao : momentsFilter.avatar, 68);
+        ImageView myAvatar = momentsFilter == null
+                ? avatarView(R.drawable.avatar_yibao, 68) : avatarView(momentsFilter, 68);
+        if (momentsFilter != null) {
+            final Contact headerCat = momentsFilter;
+            myAvatar.setOnClickListener(v -> openProfileFromMoments(headerCat));
+            myName.setOnClickListener(v -> openProfileFromMoments(headerCat));
+        }
         myAvatar.setBackgroundColor(cardColor());
         myAvatar.setPadding(dp(3), dp(3), dp(3), dp(3));
         FrameLayout.LayoutParams map = new FrameLayout.LayoutParams(dp(68), dp(68));
@@ -9480,6 +9499,27 @@ public class MainActivity extends Activity {
         barTitle.setGravity(Gravity.CENTER);
         barTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         momentsBar.addView(barTitle);
+        // 下滑后浮栏是浅色底，铃铛变黑色才看得清
+        FrameLayout barBellWrap = new FrameLayout(this);
+        barBellWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        ImageView barBell = new ImageView(this);
+        barBell.setImageResource(R.drawable.icon_bell);
+        barBell.setColorFilter(TEXT);
+        barBell.setPadding(dp(7), dp(7), dp(7), dp(7));
+        barBellWrap.addView(barBell);
+        int barUnread = momentsUnreadCount();
+        if (barUnread > 0) {
+            TextView bb = tv(String.valueOf(barUnread), 10, Color.WHITE, true);
+            bb.setGravity(Gravity.CENTER);
+            bb.setBackground(round(Color.rgb(250, 81, 81), 9));
+            FrameLayout.LayoutParams bbp = new FrameLayout.LayoutParams(
+                    barUnread > 9 ? dp(25) : dp(18), dp(18));
+            bbp.gravity = Gravity.TOP | Gravity.END;
+            bb.setLayoutParams(bbp);
+            barBellWrap.addView(bb);
+        }
+        barBellWrap.setOnClickListener(v -> showMomentsNotices());
+        momentsBar.addView(barBellWrap);
         ImageView barCamera = new ImageView(this);
         barCamera.setImageResource(R.drawable.icon_camera_white);
         barCamera.setColorFilter(TEXT);
@@ -9513,17 +9553,34 @@ public class MainActivity extends Activity {
         momentsRestoreY = -1;
     }
 
+    /** 从朋友圈点头像/名字进联系人主页；记下滚动位置，返回时直接回到原处。 */
+    private void openProfileFromMoments(Contact c) {
+        momentsRestoreY = momentsScrollView == null ? -1 : momentsScrollView.getScrollY();
+        momentsReturnFilter = momentsFilter;
+        profileFromMoments = true;
+        current = c;
+        showProfile();
+    }
+
     private LinearLayout momentPost(String id, String authorId, long postTs, String name, int avatarRes, String text,
                                     String imageUri, String videoUri, int imageRes, String timeLabel) {
         LinearLayout post = new LinearLayout(this);
         post.setOrientation(LinearLayout.HORIZONTAL);
         post.setPadding(dp(16), dp(16), dp(16), dp(16));
-        post.addView(avatarView(avatarRes, 44));
+        // 头像实时用联系人当前头像（她换过头像就显示新头像），不读帖子存的旧资源
+        Contact author = contactById(authorId);
+        ImageView postAvatar = author == null ? avatarView(avatarRes, 44) : avatarView(author, 44);
+        if (author != null && !isGroup(author))
+            postAvatar.setOnClickListener(v -> openProfileFromMoments(author));
+        post.addView(postAvatar);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(12), 0, 0, 0);
         body.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        body.addView(tv(name, 16, Color.rgb(70, 80, 95), true));
+        TextView authorName = tv(name, 16, Color.rgb(70, 80, 95), true);
+        if (author != null && !isGroup(author))
+            authorName.setOnClickListener(v -> openProfileFromMoments(author));
+        body.addView(authorName);
         if (!text.isEmpty()) {
             TextView t = tv(text, 16, TEXT, false);
             t.setPadding(0, dp(5), 0, 0);
@@ -9919,6 +9976,54 @@ public class MainActivity extends Activity {
         catch (Exception e) { return new JSONArray(); }
     }
 
+    /** 最新一条小猫动态帖的时间（种子帖不算，只有真发出来的动态帖）。 */
+    private long latestCatMomentTs() {
+        long latest = 0;
+        JSONArray dyn = catMomentPosts();
+        for (int i = 0; i < dyn.length(); i++) {
+            JSONObject o = dyn.optJSONObject(i);
+            if (o != null) latest = Math.max(latest, o.optLong("ts", 0));
+        }
+        return latest;
+    }
+
+    /** 有没有她还没看过的小猫新帖。旧版布尔标记迁移成时间水位，避免无中生有亮红点。 */
+    private boolean momentsNewPostsUnread() {
+        if (prefs == null) return false;
+        long latest = latestCatMomentTs();
+        if (!prefs.contains("moments_seen_ts")) {
+            boolean legacyNew = prefs.getBoolean("moments_new", false);
+            // 旧标记说有新帖就保留一次真实未读；没标记就把存量帖子都算看过
+            prefs.edit().putLong("moments_seen_ts", legacyNew ? 0 : latest).apply();
+            return legacyNew && latest > 0;
+        }
+        return latest > prefs.getLong("moments_seen_ts", 0);
+    }
+
+    /** 发现红点只对应真实未读：没看过的新帖，或没读的互动消息。 */
+    private boolean momentsHasUnread() {
+        return momentsNewPostsUnread() || momentsUnreadCount() > 0;
+    }
+
+    /** 进了朋友圈就算看过：新帖水位抬到最新，互动消息一并已读，发现红点清零。 */
+    private void markMomentsSeen() {
+        long seen = Math.max(System.currentTimeMillis(), latestCatMomentTs());
+        prefs.edit().putLong("moments_seen_ts", seen)
+                .putBoolean("moments_new", false).apply();
+        JSONArray arr = momentNotices();
+        boolean changed = false;
+        try {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && !o.optBoolean("read", false)) {
+                    o.put("read", true);
+                    changed = true;
+                }
+            }
+        } catch (Exception ignored) {}
+        if (changed) prefs.edit().putString("moments_notices", arr.toString()).apply();
+    }
+
     private int momentsUnreadCount() {
         if (prefs == null) return 0;
         JSONArray arr = momentNotices();
@@ -9973,12 +10078,18 @@ public class MainActivity extends Activity {
             o.put("postText", postText == null ? "" : postText);
             o.put("commentText", commentText == null ? "" : commentText);
             o.put("ts", System.currentTimeMillis());
-            o.put("read", false);
+            // 点赞/评论是在她打开朋友圈渲染时才补生成的，她正看着就直接算已读，
+            // 不然会出现发现红点亮了、通知栏却没新消息的假未读
+            boolean viewing = appForeground
+                    && ("moments".equals(screen) || "momentsnotices".equals(screen));
+            o.put("read", viewing);
             arr.put(o);
             while (arr.length() > 100) arr.remove(0);
             prefs.edit().putString("moments_notices", arr.toString()).apply();
         } catch (Exception ignored) { return; }
-        if (!(appForeground && "moments".equals(screen))) notifyMoment(from, kind, commentText);
+        if (!(appForeground && ("moments".equals(screen)
+                || "momentsnotices".equals(screen))))
+            notifyMoment(from, kind, commentText);
     }
 
     private void notifyMoment(Contact from, String kind, String commentText) {
@@ -10068,7 +10179,8 @@ public class MainActivity extends Activity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setBackgroundColor(read ? cardColor() : Color.rgb(255, 248, 230));
             row.setPadding(dp(16), dp(12), dp(16), dp(12));
-            row.addView(avatarView(from == null ? R.drawable.avatar_niannian : from.avatar, 44));
+            row.addView(from == null ? avatarView(R.drawable.avatar_niannian, 44)
+                    : avatarView(from, 44));
             LinearLayout mid = new LinearLayout(this);
             mid.setOrientation(LinearLayout.VERTICAL);
             mid.setPadding(dp(12), 0, dp(8), 0);
@@ -10128,6 +10240,19 @@ public class MainActivity extends Activity {
         scroll.addView(box);
         root.addView(scroll);
         setRoot(root);
+        // 进了互动列表就算读过：本次还高亮显示新消息，离开后红点清零
+        JSONArray all = momentNotices();
+        boolean changed = false;
+        try {
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject o = all.optJSONObject(i);
+                if (o != null && !o.optBoolean("read", false)) {
+                    o.put("read", true);
+                    changed = true;
+                }
+            }
+        } catch (Exception ignored) {}
+        if (changed) prefs.edit().putString("moments_notices", all.toString()).apply();
     }
 
     private void commentDialog(String postId, String authorId, String postText) {
@@ -11746,7 +11871,14 @@ public class MainActivity extends Activity {
         arrow.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         arrow.setGravity(Gravity.END);
         momentsRow.addView(arrow);
-        momentsRow.setOnClickListener(v -> { momentsFromNotices = false; showMomentsOf(c); });
+        momentsRow.setOnClickListener(v -> {
+            momentsFromNotices = false;
+            // 从朋友圈进主页再看他的朋友圈时，保住回全部朋友圈的滚动位置不被消费
+            int keepY = momentsRestoreY;
+            momentsRestoreY = -1;
+            showMomentsOf(c);
+            if (profileFromMoments) momentsRestoreY = keepY;
+        });
         box.addView(momentsRow);
         box.addView(sectionGap());
 
@@ -11754,7 +11886,7 @@ public class MainActivity extends Activity {
         sendMsg.setGravity(Gravity.CENTER);
         sendMsg.setBackgroundColor(cardColor());
         sendMsg.setPadding(0, dp(17), 0, dp(17));
-        sendMsg.setOnClickListener(v -> openChat(c));
+        sendMsg.setOnClickListener(v -> { profileFromMoments = false; openChat(c); });
         box.addView(sendMsg);
         TextView call = tv("📞  音视频通话", 17, Color.rgb(70, 90, 120), false);
         call.setGravity(Gravity.CENTER);

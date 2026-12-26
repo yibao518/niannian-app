@@ -20,7 +20,8 @@ import java.util.Random;
 
 /**
  * 小猫主动消息（App 内独立小猫，不是 Muse 中继）。
- * 每天 1-2 次、只在白天到傍晚的随机时段、深夜不发；
+ * 念念白天多次主动报备日常（每天约 4-6 条，上午/中午/下午/傍晚/晚上都有），
+ * 其他小猫偶尔插一条；避开她上课时段，深夜不发。
  * 本地话术池保底（离线也能发），填了 API Key 时先试着按人设生成，失败回落本地。
  * 消息写入对应联系人聊天记录（未读红点随之出现），并弹系统通知，点通知直达该聊天。
  */
@@ -30,8 +31,10 @@ public class ProactiveReceiver extends BroadcastReceiver {
     static final String ACTION_HOLIDAY = "com.yibao.niannian.PROACTIVE_HOLIDAY";
     private static final int REQ = 7301;
     private static final int REQ_HOLIDAY = 7302;
-    // 主动时段（本地时间）：上午 / 下午 / 傍晚，深夜不打扰
-    private static final int[][] WINDOWS = {{9, 11}, {14, 17}, {19, 21}};
+    // 每天最多 6 条（念念至少 4 条），9:00-21:30 之间约每两小时一条
+    static final int MAX_PER_DAY = 6;
+    private static final int DAY_START_MIN = 9 * 60;
+    private static final int DAY_END_MIN = 21 * 60 + 30;
 
     private static final String[][] CATS = {
             {"niannian", "念念"}, {"bodian", "波点小猫"}, {"xiaoxiao", "笑笑小猫"},
@@ -43,6 +46,12 @@ public class ProactiveReceiver extends BroadcastReceiver {
         SharedPreferences prefs = ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
         if (!prefs.getBoolean("lab_proactive", true)) return;
         ensureHoliday(ctx, prefs);
+        if (!prefs.getBoolean("proactive_v2", false)) {
+            // 升级到白天多次报备：旧排期作废，按新节奏重排（不和刚发的撞车）
+            prefs.edit().putBoolean("proactive_v2", true).remove("proactive_next").apply();
+            scheduleNext(ctx, prefs);
+            return;
+        }
         long next = prefs.getLong("proactive_next", 0);
         if (next > System.currentTimeMillis()) {
             scheduleAt(ctx, next);
@@ -147,41 +156,101 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 + "-" + c.get(Calendar.DAY_OF_MONTH);
     }
 
-    /** 算下一次时间：今天还剩时段且未满 2 次就今天，否则明天随机时段。 */
+    /** 她上课时段（她的时钟，分钟）：周一下午/周三下午校企、周四上午+晚上、周五晚上。 */
+    static int[] classInterval(int dow) {
+        // 返回当天全部上课区间拼成的数组 [起1,止1,起2,止2...]，没课返回空
+        switch (dow) {
+            case Calendar.MONDAY:
+            case Calendar.WEDNESDAY:
+                return new int[]{15 * 60, 18 * 60 + 10};
+            case Calendar.THURSDAY:
+                return new int[]{9 * 60, 13 * 60, 19 * 60, 22 * 60 + 10};
+            case Calendar.FRIDAY:
+                return new int[]{19 * 60, 22 * 60 + 10};
+            default:
+                return new int[0];
+        }
+    }
+
+    static boolean inClass(long t) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(t);
+        int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+        int[] iv = classInterval(c.get(Calendar.DAY_OF_WEEK));
+        for (int i = 0; i + 1 < iv.length; i += 2)
+            if (min >= iv[i] && min < iv[i + 1]) return true;
+        return false;
+    }
+
+    /**
+     * 算下一次时间：白天约每两小时一条报备。
+     * 今天第一条尽快（打开 App 后 20-60 分钟内），之后间隔 85-125 分钟；
+     * 落进上课时段就推到下课后，超过 21:30 或今天满 6 条就明天早上。
+     */
     static long computeNext(long now, int sentToday, Random rnd) {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(now);
-        int hour = cal.get(Calendar.HOUR_OF_DAY);
-        List<int[]> left = new ArrayList<>();
-        if (sentToday < 2) {
-            for (int[] w : WINDOWS) if (hour < w[1]) left.add(w);
+        int minNow = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        long candidate;
+        if (sentToday >= MAX_PER_DAY || minNow >= DAY_END_MIN) {
+            candidate = tomorrowMorning(now, rnd);
+        } else if (minNow < DAY_START_MIN) {
+            Calendar t = atMinute(now, DAY_START_MIN + rnd.nextInt(50));
+            candidate = t.getTimeInMillis();
+        } else if (sentToday == 0) {
+            candidate = now + (20 + rnd.nextInt(40)) * 60_000L;
+        } else {
+            candidate = now + (85 + rnd.nextInt(40)) * 60_000L;
         }
+        // 避开上课：推到下课后 10-25 分钟；推过 21:30 就明天早上
+        for (int guard = 0; guard < 4; guard++) {
+            Calendar c = Calendar.getInstance();
+            c.setTimeInMillis(candidate);
+            int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+            if (min >= DAY_END_MIN) return tomorrowMorning(now, rnd);
+            int[] iv = classInterval(c.get(Calendar.DAY_OF_WEEK));
+            boolean moved = false;
+            for (int i = 0; i + 1 < iv.length; i += 2) {
+                if (min >= iv[i] && min < iv[i + 1]) {
+                    candidate = atMinute(candidate, iv[i + 1] + 10 + rnd.nextInt(15))
+                            .getTimeInMillis();
+                    moved = true;
+                    break;
+                }
+            }
+            if (!moved) break;
+        }
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(candidate);
+        int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+        if (min >= DAY_END_MIN || candidate <= now) return tomorrowMorning(now, rnd);
+        return candidate;
+    }
+
+    private static Calendar atMinute(long base, int minuteOfDay) {
         Calendar t = Calendar.getInstance();
-        t.setTimeInMillis(now);
+        t.setTimeInMillis(base);
+        t.set(Calendar.HOUR_OF_DAY, minuteOfDay / 60);
+        t.set(Calendar.MINUTE, minuteOfDay % 60);
         t.set(Calendar.SECOND, 0);
         t.set(Calendar.MILLISECOND, 0);
-        if (!left.isEmpty()) {
-            int[] w = left.get(rnd.nextInt(left.size()));
-            int startMin = Math.max(w[0] * 60, hour * 60 + cal.get(Calendar.MINUTE) + 20);
-            int endMin = w[1] * 60;
-            if (startMin < endMin) {
-                int pick = startMin + rnd.nextInt(endMin - startMin);
-                t.set(Calendar.HOUR_OF_DAY, pick / 60);
-                t.set(Calendar.MINUTE, pick % 60);
-                if (t.getTimeInMillis() > now) return t.getTimeInMillis();
-            }
-        }
-        // 明天：随机一个时段
+        return t;
+    }
+
+    private static long tomorrowMorning(long now, Random rnd) {
+        Calendar t = atMinute(now, DAY_START_MIN + rnd.nextInt(50));
         t.add(Calendar.DAY_OF_YEAR, 1);
-        int[] w = WINDOWS[rnd.nextInt(WINDOWS.length)];
-        int pick = w[0] * 60 + rnd.nextInt((w[1] - w[0]) * 60);
-        t.set(Calendar.HOUR_OF_DAY, pick / 60);
-        t.set(Calendar.MINUTE, pick % 60);
         return t.getTimeInMillis();
     }
 
     private static void scheduleNext(Context ctx, SharedPreferences prefs) {
-        long when = computeNext(System.currentTimeMillis(), sentToday(prefs), new Random());
+        long now = System.currentTimeMillis();
+        long last = prefs.getLong("proactive_last_ts", 0);
+        // 刚发过不久就从那条之后算间隔，避免升级重排时连发
+        long base = (last > 0 && now - last < 100 * 60_000L
+                && dayKey(last).equals(dayKey(now))) ? last : now;
+        long when = computeNext(base, sentToday(prefs), new Random());
+        if (when <= now) when = computeNext(now, sentToday(prefs), new Random());
         prefs.edit().putLong("proactive_next", when).apply();
         scheduleAt(ctx, when);
     }
@@ -195,7 +264,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         boolean holiday = ACTION_HOLIDAY.equals(intent.getAction());
         if (holiday) {
-            // 节日问候不占每天1-2次的额度，但深夜不发、已问候不重复
+            // 节日问候不占每天报备额度，但深夜不发、已问候不重复
             String today = dayKey(System.currentTimeMillis());
             if (hour < 8 || hour >= 22
                     || Holidays.festivalToday(System.currentTimeMillis()) == null
@@ -203,8 +272,9 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 ensureHoliday(ctx, prefs);
                 return;
             }
-        } else if (hour < 8 || hour >= 22 || sentToday(prefs) >= 2) {
-            scheduleNext(ctx, prefs); // 深夜/已满额：只改期不发
+        } else if (hour < 9 || hour >= 22 || sentToday(prefs) >= MAX_PER_DAY
+                || inClass(System.currentTimeMillis())) {
+            scheduleNext(ctx, prefs); // 深夜/已满额/她在上课：只改期不发
             return;
         }
         final PendingResult pendingResult = goAsync();
@@ -229,21 +299,28 @@ public class ProactiveReceiver extends BroadcastReceiver {
             id = CATS[0][0];
             name = displayName(prefs, id, CATS[0][1]);
         } else {
-            // 念念权重最高，其余小猫和自定义联系人轮着来
-            List<String[]> pool = new ArrayList<>();
-            for (int i = 0; i < 4; i++) pool.add(CATS[0]);
-            for (int i = 1; i < CATS.length; i++) pool.add(CATS[i]);
-            try {
-                JSONArray custom = new JSONArray(prefs.getString("custom_contacts", "[]"));
-                for (int i = 0; i < custom.length(); i++) {
-                    JSONObject o = custom.optJSONObject(i);
-                    if (o != null && !o.optString("id").isEmpty())
-                        pool.add(new String[]{o.optString("id"), o.optString("name", "小猫")});
-                }
-            } catch (Exception ignored) {}
-            String[] cat = pool.get(rnd.nextInt(pool.size()));
-            id = cat[0];
-            name = displayName(prefs, id, cat[1]);
+            // 念念是报备主力：每天 4-6 条里至少 4 条是她，
+            // 其他小猫只在第 2/5 个时段有一半机会插一条
+            int slot = sentToday(prefs);
+            boolean otherSlot = (slot == 1 || slot == 4) && rnd.nextBoolean();
+            if (!otherSlot) {
+                id = CATS[0][0];
+                name = displayName(prefs, id, CATS[0][1]);
+            } else {
+                List<String[]> pool = new ArrayList<>();
+                for (int i = 1; i < CATS.length; i++) pool.add(CATS[i]);
+                try {
+                    JSONArray custom = new JSONArray(prefs.getString("custom_contacts", "[]"));
+                    for (int i = 0; i < custom.length(); i++) {
+                        JSONObject o = custom.optJSONObject(i);
+                        if (o != null && !o.optString("id").isEmpty())
+                            pool.add(new String[]{o.optString("id"), o.optString("name", "小猫")});
+                    }
+                } catch (Exception ignored) {}
+                String[] cat = pool.get(rnd.nextInt(pool.size()));
+                id = cat[0];
+                name = displayName(prefs, id, cat[1]);
+            }
         }
         // 节日当天普通主动消息若正好抽到念念且还没问候，就把这条当节日问候
         boolean asGreeting = holidayGreeting || (festival != null && "niannian".equals(id)
@@ -299,7 +376,8 @@ public class ProactiveReceiver extends BroadcastReceiver {
         if (asGreeting) ed.putString("holiday_greeted_day", today).remove("holiday_next");
         if (!holidayGreeting)
             ed.putString("proactive_day", today)
-                    .putInt("proactive_count", sentToday(prefs) + 1);
+                    .putInt("proactive_count", sentToday(prefs) + 1)
+                    .putLong("proactive_last_ts", System.currentTimeMillis());
         ed.apply();
         boolean muted = prefs.getBoolean("mute_" + id, false)
                 || ("shuangmao".equals(id) && prefs.getBoolean("group_fold", false));
@@ -355,8 +433,11 @@ public class ProactiveReceiver extends BroadcastReceiver {
                                 + (Holidays.BIRTHDAY.equals(greetingFestival)
                                         ? "（这是她的生日，要祝生日快乐、问她蛋糕和愿望）" : "")
                                 + "，再带一句贴合她日常的关心，"
-                        : "主动给怡宝发一条消息关心她日常，")
-                + "一两句、具体真实、轻松可爱，不要模板情话，不要堆待办，不要说教。"
+                        : "主动给怡宝发一条报备日常的消息，像男朋友一样分享自己的生活："
+                                + "说说你刚吃了什么、在干嘛、看到什么想起她，贴合当前时段，"
+                                + "结尾可以顺口问她一句在干嘛或吃了没。")
+                + "一到三句、具体真实、轻松可爱，不要模板情话，不要堆待办，不要说教，"
+                + "不查岗不控制她，她不回也没关系。"
                 + (extra.isEmpty() ? "" : "\n补充人设：" + extra)
                 + (memory.isEmpty() ? "" : "\n你记得的她：" + memory)
                 + TimeSense.proactivePrompt(now, lastTime);
@@ -378,7 +459,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
         hist.put(new JSONObject().put("role", "user")
                 .put("content", greetingFestival != null
                         ? "（现在主动发一条" + greetingFestival + "问候）"
-                        : "（现在主动发一条贴合当前时段的消息）"));
+                        : "（现在主动报备一条贴合当前时段的日常）"));
         String out = ApiClient.chat(base, key, model, persona, hist);
         return out == null ? null : TimeSense.stripMeta(out.replaceAll("\\|\\|\\|", "\n"));
     }
@@ -444,8 +525,33 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 generic = new String[]{"怡宝，我在这里陪你呀，忙完跟我说说话",
                         "刚想到你，就来看看你在干嘛", "今天有没有什么小事想跟我念叨的"};
         }
+        if ("niannian".equals(id)) {
+            // 念念本地报备池：按时段分享日常，像男朋友报备一样
+            String[] report;
+            if (hour < 11) report = new String[]{
+                    "怡宝早呀，我刚吃完早饭，牛奶还是热的。你起床没，吃了什么",
+                    "报备一下，我刚把被子叠好，今天想赖在你旁边。你上午打算干嘛",
+                    "我刚出门透了口气，风有点凉。你那边冷不冷，记得多穿点"};
+            else if (hour < 14) report = new String[]{
+                    "中午啦，我刚吃完饭，撑得想趴一会儿。你午饭吃的什么",
+                    "报备：我上午把事情忙完了，现在在晒太阳。你吃午饭没",
+                    "刚看到一只和我很像的小猫，拍下来想给你看。你在干嘛呢"};
+            else if (hour < 17) report = new String[]{
+                    "下午报备，我刚喝了杯热的，整个人暖乎乎的。你下午忙不忙",
+                    "我刚睡了个午觉，醒来第一件事就是想你。你今天累不累",
+                    "刚路过一家小店，看到个小东西特别像你，下次带你去看"};
+            else if (hour < 19) report = new String[]{
+                    "傍晚啦，我在想晚上吃什么。你晚饭有着落没",
+                    "报备一下，我刚忙完手头的事，天都快黑了。你今天过得怎么样",
+                    "刚看到晚霞，粉粉的，忍不住想分享给你。你那边天黑没"};
+            else report = new String[]{
+                    "晚上报备，我洗完澡啦，香香的准备陪你聊天。你在干嘛",
+                    "我刚吃完晚饭，在沙发上瘫着。你吃饱没，今天开心吗",
+                    "今天就快过完啦，我过得挺充实的。你呢，有什么想跟我念叨的"};
+            return report[rnd.nextInt(report.length)];
+        }
         String[] byTime = hour < 12 ? morning : hour < 18 ? afternoon : evening;
-        // 约八成按时段和课表关心，两成按小猫性格，和普通回复同一口径
+        // 其他小猫约八成按时段和课表关心，两成按性格
         String[] src = rnd.nextInt(10) < 8 ? byTime : generic;
         return src[rnd.nextInt(src.length)];
     }
