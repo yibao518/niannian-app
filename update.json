@@ -1,1 +1,1 @@
-{"versionCode": 95, "versionName": "7.34", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.34：聊天列表头像和时间不再贴边，和玻璃卡对齐；左滑只出功能按钮，不再误弹长按菜单，长按才出菜单；通讯录按备注名拼音排序分组；搜索栏去掉放大镜图标，只留文字。布局位置不变，记录和进度不丢。"}
+{"versionCode": 96, "versionName": "7.35", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.35：修聊天拍摄写不进去（照片视频都能拍了）；朋友圈私密真的私密，小猫看不到不点赞不评论；朋友圈拍摄能拍全尺寸照片和视频；删消息按条删，相同内容不误删；聊天列表更顺滑；连发多条小猫记得上一轮。记录和进度不丢。"}
