@@ -15,6 +15,17 @@ final class CatVoice {
     static final String PREF_FREQ = "voice_freq"; // 百分比：15 少一点 / 30 刚刚好 / 50 多一点
     static final int FREQ_DEFAULT = 30;
 
+    /** 内置预设音色：枚举不到中文音色时，用音调/语速组合区分，系统默认引擎合成。
+     *  每行 {id, 名字, 音调, 语速}。 */
+    static final String[][] PRESETS = {
+            {"deep", "低沉男声方向", "0.82", "0.92"},
+            {"calm", "沉稳温柔", "0.90", "0.90"},
+            {"clear-boy", "清爽少年", "1.05", "1.02"},
+            {"warm-girl", "温柔女声", "1.18", "0.96"},
+            {"soft", "软乎乎", "1.28", "0.98"},
+            {"bright", "活泼明亮", "1.35", "1.08"},
+    };
+
     static boolean enabled(SharedPreferences prefs) {
         return prefs.getBoolean(PREF_ENABLED, true);
     }
