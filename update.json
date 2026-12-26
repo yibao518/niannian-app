@@ -1,1 +1,1 @@
-{"versionCode": 114, "versionName": "7.53", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.53：修 Gemini 测试成功但聊天 404。测试连接改用所选模型真发一句验证；Gemini 地址自动补 /openai、模型名自动去 models/ 前缀；模型 404 时自动换可用模型兜底，错误不再甩原始 JSON。记录和进度不丢。"}
+{"versionCode": 115, "versionName": "7.54", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.54：修晕晕夜猫子人设。22:30到凌晨晕晕精神陪聊不说困，白天才困困睡懒觉；其他小猫时段状态也自洽。记录和进度不丢。"}
