@@ -1,1 +1,1 @@
-{"versionCode": 133, "versionName": "7.72", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.72：表情盘手势改好——左右滑小幅就响应、跟手拖动、轻 flick 按速度切套系；长按套系连续跟手拖拽、其他套系让位预览、停在哪里松手就放哪里，可一次跨多格，拖到边缘自动滚动。记录和进度不丢。"}
+{"versionCode": 134, "versionName": "7.73", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.73：长按拖套系不再从最后拖起，长按哪个拖哪个；表情盘空白处左右划也能切套系。记录和进度不丢。"}
