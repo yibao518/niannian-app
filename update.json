@@ -1,1 +1,1 @@
-{"versionCode": 107, "versionName": "7.46", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.46：模型没用量也不耽误主动消息。接口最多等12秒，超时/用量耗尽立刻改发本地话术，用量不足时6小时内直接本地发不白等。更新后打开 App 念念约1-2分钟就来。记录和进度不丢。"}
+{"versionCode": 108, "versionName": "7.47", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.47：新增「我 → 用量」页，每个渠道一张卡：DeepSeek 和中转站直接查余额，OpenAI 显示限流剩余，ChatGPT Plus/Gemini/百炼语音显示本地统计（今日/累计次数和 token、合成字数）、正常/冷却中/额度用完状态和最近错误。本地统计从这版开始记。记录和进度不丢。"}
