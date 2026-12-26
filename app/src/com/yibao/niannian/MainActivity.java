@@ -475,6 +475,7 @@ public class MainActivity extends Activity {
     private String currentTab = "wechat";
     private String searchOriginTab = "wechat";
     private View openSwipeContent; // 聊天列表当前左滑展开的行
+    private View openSwipeActions; // 该行底下的三按钮（平时 INVISIBLE，防玻璃卡透色）
     private boolean lightboxFromMoments = false;
     private boolean lightboxFromHistory = false;
     private boolean videoFromHistory = false;
@@ -991,6 +992,10 @@ public class MainActivity extends Activity {
             ScrollView scroll = new ScrollView(this);
             scroll.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            openSwipeContent = null; openSwipeActions = null; // 重建列表，旧行引用作废
+            scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> {
+                if (y != oy) closeOpenSwipe(); // 滚动列表自动收起左滑按钮
+            });
             LinearLayout list = new LinearLayout(this);
             list.setOrientation(LinearLayout.VERTICAL);
             if (!glassTheme()) list.setBackgroundColor(cardColor());
@@ -5003,32 +5008,60 @@ public class MainActivity extends Activity {
         return swipeWrap(c, row);
     }
 
-    /** 微信聊天列表左滑：标为已读/未读、不显示、删除。 */
+    /** 收起当前左滑展开的行，动画结束后把三按钮藏回去（玻璃卡半透明，不藏会透色）。 */
+    private void closeOpenSwipe() {
+        if (openSwipeContent == null) return;
+        final View content = openSwipeContent, actions = openSwipeActions;
+        openSwipeContent = null; openSwipeActions = null;
+        content.animate().translationX(0).setDuration(160)
+                .withEndAction(() -> { if (actions != null) actions.setVisibility(View.INVISIBLE); })
+                .start();
+    }
+
+    /** 微信聊天列表左滑：标为已读/未读、不显示、删除。
+     *  三按钮平时 INVISIBLE，只在左滑拖动/展开时可见——v7.32 玻璃卡半透明，
+     *  按钮常驻底下会透出蓝黄红色块（怡宝截图）。颜色按主题派生，不用蓝黄红。 */
     private LinearLayout swipeWrap(Contact c, LinearLayout content) {
         FrameLayout wrap = new FrameLayout(this);
         wrap.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setVisibility(View.INVISIBLE);
         FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(dp(216),
                 ViewGroup.LayoutParams.MATCH_PARENT);
         ap.gravity = Gravity.END;
+        // 与玻璃卡内缩对齐（右12/上下3），滑开后按钮正好落在卡片区域内
+        if (glassTheme()) ap.setMargins(0, dp(3), dp(12), dp(3));
         actions.setLayoutParams(ap);
         boolean unread = unreadOf(c) > 0;
-        String[][] btns = {{unread ? "标为已读" : "标为未读", "#5B8DEF"},
-                {"不显示", "#F5A623"}, {"删除", "#FA5151"}};
-        for (String[] b : btns) {
-            TextView btn = tv(b[0], 14, Color.WHITE, false);
+        int markColor, hideColor, deleteColor;
+        if (glassTheme()) {
+            markColor = mix(GLASS_ACCENT, GLASS_DEEP, 0.55f);
+            hideColor = mix(mix(GLASS_ACCENT, GREY, 0.5f), TEXT, 0.2f);
+            deleteColor = mix(Color.rgb(205, 105, 105), GLASS_DEEP, 0.2f);
+        } else {
+            markColor = Color.rgb(118, 128, 138);
+            hideColor = Color.rgb(158, 158, 158);
+            deleteColor = Color.rgb(205, 105, 105);
+        }
+        String[] labels = {unread ? "标为已读" : "标为未读", "不显示", "删除"};
+        int[] colors = {markColor, hideColor, deleteColor};
+        for (int i = 0; i < labels.length; i++) {
+            final String label = labels[i];
+            TextView btn = tv(label, 14, Color.WHITE, false);
             btn.setGravity(Gravity.CENTER);
-            btn.setBackgroundColor(Color.parseColor(b[1]));
-            btn.setLayoutParams(new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            btn.setBackground(round(colors[i], 12));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1);
+            if (i > 0) bp.leftMargin = dp(3);
+            btn.setLayoutParams(bp);
             btn.setOnClickListener(v -> {
-                if (b[0].startsWith("标为")) {
+                if (label.startsWith("标为")) {
                     if (unread) markChatRead(c);
                     else prefs.edit().putBoolean("manual_unread_" + c.id, true).apply();
                     showList();
-                } else if ("不显示".equals(b[0])) {
+                } else if ("不显示".equals(label)) {
                     prefs.edit().putLong("hidden_at_" + c.id, System.currentTimeMillis()).apply();
                     toast("已不显示，有新消息会回来");
                     showList();
@@ -5046,15 +5079,13 @@ public class MainActivity extends Activity {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     down[0] = e.getRawX(); down[1] = e.getRawY(); dragging[0] = false;
-                    if (openSwipeContent != null && openSwipeContent != content) {
-                        openSwipeContent.animate().translationX(0).setDuration(160).start();
-                        openSwipeContent = null;
-                    }
+                    if (openSwipeContent != null && openSwipeContent != content) closeOpenSwipe();
                     break;
                 case MotionEvent.ACTION_MOVE: {
                     float dx = e.getRawX() - down[0], dy = e.getRawY() - down[1];
                     if (!dragging[0] && Math.abs(dx) > dp(12) && Math.abs(dx) > Math.abs(dy) * 1.6f) {
                         dragging[0] = true;
+                        actions.setVisibility(View.VISIBLE); // 开始左滑才露按钮
                         if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
                     }
                     if (dragging[0]) {
@@ -5068,13 +5099,21 @@ public class MainActivity extends Activity {
                 case MotionEvent.ACTION_CANCEL:
                     if (dragging[0]) {
                         boolean open = content.getTranslationX() < -dp(70);
-                        content.animate().translationX(open ? -dp(216) : 0).setDuration(160).start();
-                        openSwipeContent = open ? content : null;
+                        if (open) {
+                            content.animate().translationX(-dp(216)).setDuration(160).start();
+                            openSwipeContent = content; openSwipeActions = actions;
+                        } else {
+                            content.animate().translationX(0).setDuration(160)
+                                    .withEndAction(() -> actions.setVisibility(View.INVISIBLE))
+                                    .start();
+                            if (openSwipeContent == content) {
+                                openSwipeContent = null; openSwipeActions = null;
+                            }
+                        }
                         return true;
                     }
                     if (openSwipeContent == content) {
-                        content.animate().translationX(0).setDuration(160).start();
-                        openSwipeContent = null;
+                        closeOpenSwipe(); // 已展开时点行本身收起，不进聊天
                         return true;
                     }
                     break;
