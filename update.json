@@ -1,1 +1,1 @@
-{"versionCode": 112, "versionName": "7.51", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.51：语音气泡下方加常驻「转文字」按钮，点开看文字、再点收起，不用长按。语音去AI味打磨：Qwen B版逐句合成拼停顿，台词短句断句、避儿化读错词、删书面连接词，旧语音缓存自动失效重合成。记录和进度不丢。"}
+{"versionCode": 113, "versionName": "7.52", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.52：语音加感情。Qwen B版整段合成带情感指令，按台词选温柔带笑/撒娇软/认真实，语速音调随情绪变，不再像毫无感情的朗读。旧语音缓存自动失效。记录和进度不丢。"}
