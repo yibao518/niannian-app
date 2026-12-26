@@ -1,1 +1,1 @@
-{"versionCode": 121, "versionName": "7.60", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.60：用量页修好了——每只小猫单独配置的 Gemini/DeepSeek 等渠道也算已配置，并显示哪只猫在用，不再误报未配置。含 v7.59：塔罗计划到点没打开 App 也发消息弹通知，内容结合上下文和牌面基调。记录和进度不丢。"}
+{"versionCode": 122, "versionName": "7.61", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.61：修没打开 App 收不到塔罗消息。塔罗改闹钟级排期不被省电攒批，到点拉起后台陪伴服务发消息弹通知，服务每分钟自检兜底，开机/更新自动恢复。实验室新增后台权限引导（通知/精确闹钟/电池无限制/自启动），请按提示都打开。记录和进度不丢。"}
