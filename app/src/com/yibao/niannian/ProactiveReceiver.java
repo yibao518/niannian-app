@@ -328,12 +328,26 @@ public class ProactiveReceiver extends BroadcastReceiver {
                         .equals(prefs.getString("holiday_greeted_day", "")));
 
         String text = null;
-        try { text = apiText(prefs, id, name, asGreeting ? festival : null); }
-        catch (Exception ignored) {}
+        // 偶尔分享链接（每天至多一条）：刷到她喜欢的话题想起她；搜不到走正常报备
+        if (!asGreeting && rnd.nextInt(100) < 30
+                && !dayKey(System.currentTimeMillis())
+                        .equals(prefs.getString("link_share_day", ""))) {
+            LinkShare.Share share = LinkShare.fetchShare(prefs, rnd);
+            if (share != null) {
+                text = share.message();
+                prefs.edit().putString("link_share_day",
+                        dayKey(System.currentTimeMillis())).apply();
+            }
+        }
+        if (text == null) {
+            try { text = apiText(prefs, id, name, asGreeting ? festival : null); }
+            catch (Exception ignored) {}
+        }
         if (text == null || text.trim().isEmpty())
             text = asGreeting ? Holidays.greeting(festival, rnd) : localText(id, rnd);
         text = text.trim();
-        if (text.length() > 120) text = text.substring(0, 120);
+        int cap = text.contains("http") ? 400 : 120;
+        if (text.length() > cap) text = text.substring(0, cap);
 
         JSONArray h;
         try { h = new JSONArray(prefs.getString("history_" + id, "[]")); }

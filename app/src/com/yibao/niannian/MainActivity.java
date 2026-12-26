@@ -5571,7 +5571,8 @@ public class MainActivity extends Activity {
             String file = o.optString("imageFile", "");
             String uri = file.isEmpty() ? "" : Uri.fromFile(new File(file)).toString();
             posts.add(new String[]{o.optString("id"), o.optString("text"), "0",
-                    CatMoments.timeLabel(ts, now), uri, String.valueOf(ts)});
+                    CatMoments.timeLabel(ts, now), uri, String.valueOf(ts),
+                    o.optString("linkUrl", ""), o.optString("linkTitle", "")});
         }
         switch (c.id) {
             case "niannian":
@@ -5673,6 +5674,33 @@ public class MainActivity extends Activity {
         String fest = Holidays.festivalToday(now);
         boolean holidayDone = fest == null || holidayPostedToday(c.id, fest, now);
         String theme = CatMoments.pickTheme(now, rnd, holidayDone);
+        // 偶尔分享链接：刷到她喜欢的话题，带一句为什么想起她；搜不到就正常发帖
+        if (!theme.startsWith("节日:") && rnd.nextInt(100) < 25) {
+            LinkShare.Share share = LinkShare.fetchShare(prefs, rnd);
+            if (share != null) {
+                try {
+                    JSONArray dyn = catMomentPosts();
+                    JSONObject o = new JSONObject();
+                    o.put("id", "cm_" + c.id + "_" + now);
+                    o.put("contactId", c.id);
+                    o.put("text", share.why);
+                    o.put("theme", "分享:" + share.topic);
+                    o.put("imageFile", "");
+                    o.put("linkUrl", share.url);
+                    o.put("linkTitle", share.title);
+                    o.put("ts", now);
+                    dyn.put(o);
+                    while (dyn.length() > 200) {
+                        JSONObject old = dyn.optJSONObject(0);
+                        if (old != null && !old.optString("imageFile", "").isEmpty())
+                            new File(old.optString("imageFile")).delete();
+                        dyn.remove(0);
+                    }
+                    prefs.edit().putString("cat_moments", dyn.toString()).apply();
+                    return true;
+                } catch (Exception ignored) {}
+            }
+        }
         // 先定配图计划（猫图约两三成，其余按主题非猫图），文案按配图主体写
         CatMoments.ImagePlan plan = CatMoments.wantsImage(theme, rnd)
                 ? CatMoments.planImage(theme, rnd) : null;
@@ -6336,14 +6364,8 @@ public class MainActivity extends Activity {
                 JSONArray ctx = contextUpTo(c.id, sentIndex, sentTime);
                 try { reply = hasApi() ? callApi(c, ctx) : localReply(c, "表情包", ctx); }
                 catch (Exception e) { reply = "这个表情好可爱，我先存下了。"; }
-                appendAssistant(c, reply);
+                deliverPaced(c, reply, typing, null);
             }
-            String finalReply = reply;
-            runOnUiThread(() -> {
-                if (msgBox != null && typing.getParent() != null)
-                    msgBox.removeView((View) typing.getParent());
-                renderReply(c, finalReply);
-            });
         }).start();
     }
 
@@ -6659,14 +6681,8 @@ public class MainActivity extends Activity {
                             ? "照片收到啦，就是我这边没接通看不清，你跟我讲讲拍的什么嘛。"
                             : "视频收到啦，我先看封面，你跟我讲讲里面发生了什么嘛。";
                 }
-                appendAssistant(c, reply);
+                deliverPaced(c, reply, typing, null);
             }
-            String finalReply = reply;
-            runOnUiThread(() -> {
-                if (msgBox != null && typing.getParent() != null)
-                    msgBox.removeView((View) typing.getParent());
-                renderReply(c, finalReply);
-            });
         }).start();
     }
 
@@ -6796,18 +6812,8 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     reply = "这个表情好可爱，我先存下了。";
                 }
-                appendAssistant(c, reply);
+                deliverPaced(c, reply, typing, null);
             }
-            String finalReply = reply;
-            runOnUiThread(() -> {
-                if (msgBox != null && typing.getParent() != null)
-                    msgBox.removeView((View) typing.getParent());
-                if ("chat".equals(screen) && current == c) {
-                    markChatRead(c);
-                    addBubble(false, finalReply, false);
-                    addReadLabel(true, false);
-                } else notifyMessage(c, finalReply);
-            });
         }).start();
     }
 
@@ -7486,6 +7492,7 @@ public class MainActivity extends Activity {
             return tv("", 1, TEXT, false);
         }
         TextView bubble = tv(text, 16, TEXT, false);
+        linkifyBubble(bubble, text);
         if (!typing) bubble.setOnLongClickListener(v -> {
             showMessageMenu(text, mine, msgIndex, msgTime); return true;
         });
@@ -7530,6 +7537,31 @@ public class MainActivity extends Activity {
         msgBox.addView(row);
         scrollBottom();
         return bubble;
+    }
+
+    /** 气泡里的链接可点开（下划线+主题色），长按菜单不受影响。 */
+    private void linkifyBubble(TextView bubble, String text) {
+        java.util.List<String> urls = LinkShare.extractUrls(text);
+        if (urls.isEmpty()) return;
+        android.text.SpannableString span = new android.text.SpannableString(text);
+        for (String url : urls) {
+            int start = text.indexOf(url);
+            if (start < 0) continue;
+            final String u = url;
+            span.setSpan(new android.text.style.ClickableSpan() {
+                @Override public void onClick(View v) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); }
+                    catch (Exception e) { toast("这个链接打不开"); }
+                }
+                @Override public void updateDrawState(android.text.TextPaint ds) {
+                    ds.setColor(glassTheme() ? GLASS_DEEP : Color.rgb(70, 90, 120));
+                    ds.setUnderlineText(true);
+                }
+            }, start, start + url.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        bubble.setText(span);
+        bubble.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        bubble.setHighlightColor(Color.TRANSPARENT);
     }
 
     private android.speech.tts.TextToSpeech tts;
@@ -8038,6 +8070,7 @@ public class MainActivity extends Activity {
         }
         // @到的先回，其余错开，像群里陆续冒泡
         new Thread(() -> {
+            String linkNote = LinkShare.linkNote(userText);
             for (int i = 0; i < responders.size(); i++) {
                 Contact member = responders.get(i);
                 try { Thread.sleep(i == 0 ? 500 + rnd.nextInt(700)
@@ -8051,31 +8084,17 @@ public class MainActivity extends Activity {
                 String reply;
                 try {
                     reply = hasApi(member)
-                            ? callGroupApi(member, history(group.id))
-                            : localGroupReply(member, userText);
+                            ? callGroupApi(member, history(group.id), linkNote)
+                            : localGroupReply(member, userText, linkNote);
                 } catch (Exception e) {
-                    reply = localGroupReply(member, userText);
+                    reply = localGroupReply(member, userText, linkNote);
                 }
                 reply = cleanGroupReply(member, reply);
-                if (reply.isEmpty()) reply = localGroupReply(member, userText);
-                final String finalReply = reply;
-                runOnUiThread(() -> {
-                    if (typing[0] != null && typing[0].getParent() != null)
-                        msgBox.removeView((View) typing[0].getParent());
-                    JSONArray h2 = history(group.id);
-                    try {
-                        JSONObject o = new JSONObject();
-                        o.put("role", "assistant"); o.put("content", finalReply);
-                        o.put("sender", member.id);
-                        o.put("senderName", displayName(member));
-                        o.put("time", System.currentTimeMillis());
-                        h2.put(o);
-                    } catch (Exception ignored) {}
-                    saveHistory(group.id, h2);
-                    renderReply(group, finalReply, member);
-                });
-                // 等 UI 落盘再让下一只看上下文，避免几只同时抢话说重
-                try { Thread.sleep(350); } catch (InterruptedException ignored) {}
+                if (reply.isEmpty()) reply = localGroupReply(member, userText, linkNote);
+                // 逐条有节奏发，多只小猫不扎堆：这只发完下一只才冒泡
+                deliverPaced(group, reply, typing[0], member);
+                try { Thread.sleep(600 + rnd.nextInt(900)); }
+                catch (InterruptedException ignored) {}
             }
         }).start();
     }
@@ -8092,6 +8111,11 @@ public class MainActivity extends Activity {
     }
 
     private String callGroupApi(Contact member, JSONArray history) throws Exception {
+        return callGroupApi(member, history, "");
+    }
+
+    private String callGroupApi(Contact member, JSONArray history, String linkNote)
+            throws Exception {
         StringBuilder names = new StringBuilder();
         for (Contact m : groupMembers()) {
             if (names.length() > 0) names.append("、");
@@ -8111,6 +8135,7 @@ public class MainActivity extends Activity {
                 + "可以接怡宝的话，也可以顺着前面小猫的话接一句、附和或轻轻抬杠，别复述别人说过的话。"
                 + "\n怡宝 @你时要正面回应她 @你的内容。";
         persona += stickerInstruction();
+        persona += LinkShare.personaNote(linkNote);
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
                 previousMessageTime(history));
         // 历史里标清每句话是谁说的：自己的放 assistant，其他人放 user 并带名字标记
@@ -8152,6 +8177,10 @@ public class MainActivity extends Activity {
     }
 
     private String localGroupReply(Contact member, String userText) {
+        return localGroupReply(member, userText, "");
+    }
+
+    private String localGroupReply(Contact member, String userText, String linkNote) {
         String t = userText == null ? "" : userText;
         Random rnd = new Random();
         if (t.contains("@" + displayName(member)) || t.contains("@" + member.name))
@@ -8169,6 +8198,15 @@ public class MainActivity extends Activity {
         if (t.contains("晚安") || t.contains("睡"))
             return pick(rnd, new String[]{"晚安呀怡宝", "被子盖好，明天见",
                     "我也趴下啦，晚安"});
+        if (linkNote != null && !linkNote.isEmpty()) {
+            if ("FAIL".equals(linkNote))
+                return "链接我打不开，怡宝截图发群里嘛";
+            String title = "";
+            for (String line : linkNote.split("\n"))
+                if (line.startsWith("标题：")) title = line.substring(3);
+            return title.isEmpty() ? "打开看啦，有点意思"
+                    : "《" + title + "》我看啦，怡宝品味不错";
+        }
         if (t.equals("表情包"))
             return pick(rnd, new String[]{"哈哈哈这个表情", "存了存了",
                     "好可爱，我也要发一个"});
@@ -8230,25 +8268,80 @@ public class MainActivity extends Activity {
         TextView typing = addBubble(false, "正在输入…", true);
 
         new Thread(() -> {
-            String reply;
             synchronized (replyLock(c.id)) {
                 JSONArray ctx = contextUpTo(c.id, sentIndex, sentTime);
+                String reply;
                 try {
-                    reply = hasApi() ? callApi(c, ctx) : localReply(c, sentText, ctx);
+                    // 她发了链接就先抓公开标题/简介，抓不到老实说，不假装看过
+                    String linkNote = LinkShare.linkNote(sentText);
+                    reply = hasApi() ? callApi(c, ctx, linkNote)
+                            : localReply(c, sentText, ctx, linkNote);
                 } catch (Exception e) {
                     reply = "唔，API 那边没接通（" + shortError(e) + "）。去「我 → API 设置」检查一下地址、Key 和模型，或者先关掉 Key 用本地小猫陪你聊。";
                 }
-                appendAssistant(c, reply);
+                deliverPaced(c, reply, typing, null);
             }
-            String finalReply = reply;
+        }).start();
+    }
+
+    /** 每条间隔：短句约1秒，按字数微调，封顶约2秒。 */
+    static long paceMs(String part) {
+        int len = part == null ? 0 : part.length();
+        return Math.min(2000, 850 + len * 28L);
+    }
+
+    /**
+     * 逐条有节奏地发回复（怡宝：不要一次刷新出来三条）：
+     * 每条先落盘再显示，条与条之间留间隔并显示「正在输入…」。
+     * 在回复线程里调用（持有 replyLock，保证连发不乱序）；群聊 sender 非空。
+     */
+    private void deliverPaced(Contact c, String reply, TextView typing, Contact sender) {
+        java.util.List<String> parts = splitReply(
+                reply == null ? "" : reply.replaceAll("\\[画图:[\\s\\S]*?\\]", ""));
+        java.util.regex.Matcher dm = java.util.regex.Pattern
+                .compile("\\[画图:([\\s\\S]*?)\\]").matcher(reply == null ? "" : reply);
+        final String drawPrompt = dm.find() ? dm.group(1).trim() : null;
+        if (parts.isEmpty()) parts.add("嗯嗯，我在听呢。");
+        final TextView[] typingRef = {typing};
+        for (int i = 0; i < parts.size(); i++) {
+            String part = parts.get(i);
+            if (i > 0) {
+                try { Thread.sleep(paceMs(part)); } catch (InterruptedException ignored) {}
+            }
+            // 逐条落盘：发一条存一条，中途切走也不丢已发的
+            if (sender != null) appendGroupAssistant(c, sender, part);
+            else appendAssistant(c, part);
+            final boolean last = i == parts.size() - 1;
             runOnUiThread(() -> {
-                if (msgBox != null && typing.getParent() != null)
-                    msgBox.removeView((View) typing.getParent());
-                if ("chat".equals(screen) && current == c) {
-                    renderReply(c, finalReply);
+                if (typingRef[0] != null && msgBox != null
+                        && typingRef[0].getParent() != null)
+                    msgBox.removeView((View) typingRef[0].getParent());
+                typingRef[0] = null;
+                if ("chat".equals(screen) && current == c && msgBox != null) {
+                    renderReply(c, part, sender);
+                    if (!last) typingRef[0] = addBubble(false, "正在输入…", true, sender);
+                } else if (last) {
+                    notifyMessage(c, part, sender == null ? null : displayName(sender));
                 }
             });
-        }).start();
+            // 等 UI 把这一条和输入提示画出来，再算下一条的间隔
+            try { Thread.sleep(60); } catch (InterruptedException ignored) {}
+        }
+        if (drawPrompt != null && !drawPrompt.isEmpty())
+            runOnUiThread(() -> generateAndSendImage(c, drawPrompt, sender));
+    }
+
+    private void appendGroupAssistant(Contact group, Contact member, String part) {
+        JSONArray h = history(group.id);
+        try {
+            JSONObject o = new JSONObject();
+            o.put("role", "assistant"); o.put("content", part);
+            o.put("sender", member.id);
+            o.put("senderName", displayName(member));
+            o.put("time", System.currentTimeMillis());
+            h.put(o);
+        } catch (Exception ignored) {}
+        saveHistory(group.id, h);
     }
 
     private void renderReply(Contact c, String reply) { renderReply(c, reply, null); }
@@ -8272,13 +8365,29 @@ public class MainActivity extends Activity {
                 rIndex = i; rTime = o.optLong("time", 0); break;
             }
         }
-        for (String part : splitReply(reply.replaceAll("\\[画图:[\\s\\S]*?\\]", ""))) {
-            bubbleMsgIndex = rIndex; bubbleMsgTime = rTime;
-            addBubble(false, part, false, sender);
-        }
-        addReadLabel(true, false);
+        java.util.List<String> parts =
+                splitReply(reply.replaceAll("\\[画图:[\\s\\S]*?\\]", ""));
+        renderPartsPaced(parts, 0, rIndex, rTime, sender);
         if (drawPrompt != null && !drawPrompt.isEmpty())
             generateAndSendImage(c, drawPrompt, sender);
+    }
+
+    /** 显示层逐条节奏（中继回复等整段到达时用）：一条一条冒，中间带正在输入。 */
+    private void renderPartsPaced(java.util.List<String> parts, int idx,
+                                  int rIndex, long rTime, Contact sender) {
+        if (msgBox == null || idx >= parts.size()) {
+            if (idx >= parts.size() && msgBox != null) addReadLabel(true, false);
+            return;
+        }
+        bubbleMsgIndex = rIndex; bubbleMsgTime = rTime;
+        addBubble(false, parts.get(idx), false, sender);
+        if (idx == parts.size() - 1) { addReadLabel(true, false); return; }
+        final TextView typing = addBubble(false, "正在输入…", true, sender);
+        msgBox.postDelayed(() -> {
+            if (typing.getParent() != null)
+                msgBox.removeView((View) typing.getParent());
+            renderPartsPaced(parts, idx + 1, rIndex, rTime, sender);
+        }, paceMs(parts.get(idx + 1)));
     }
 
     // 回复分气泡：||| 或换行分隔，每段一个气泡（和 DSH 一样）
@@ -8321,6 +8430,10 @@ public class MainActivity extends Activity {
     }
 
     private String localReply(Contact c, String text, JSONArray history) {
+        return localReply(c, text, history, "");
+    }
+
+    private String localReply(Contact c, String text, JSONArray history, String linkNote) {
         try { Thread.sleep(700 + new Random().nextInt(700)); } catch (InterruptedException ignored) {}
         long now = System.currentTimeMillis();
         long previous = previousMessageTime(history);
@@ -8360,6 +8473,18 @@ public class MainActivity extends Activity {
         if (festival != null && (dayGap >= 1 || minuteGap >= 4 * 60))
             opening += Holidays.catLine(festival, new Random()) + "\n";
 
+        if (linkNote != null && !linkNote.isEmpty()) {
+            if ("FAIL".equals(linkNote))
+                return opening + "你发的链接我这边打不开，看不到里面是什么。"
+                        + "\n截图给我看看嘛，或者讲讲里面讲了什么，我想听。";
+            String title = "";
+            for (String line : linkNote.split("\n"))
+                if (line.startsWith("标题：")) title = line.substring(3);
+            return opening + (title.isEmpty()
+                    ? "链接我打开看啦，有点意思。"
+                    : "我打开看啦，《" + title + "》，有点意思。")
+                    + "\n你怎么刷到这个的呀，里面哪段最戳你，讲给我听听。";
+        }
         if (t.equals("照片"))
             return opening + "哇，拍得真好看！我盯着看了好一会儿呢。";
         if (t.equals("视频"))
@@ -9505,6 +9630,10 @@ public class MainActivity extends Activity {
     }
 
     private String callApi(Contact c, JSONArray history) throws Exception {
+        return callApi(c, history, "");
+    }
+
+    private String callApi(Contact c, JSONArray history, String linkNote) throws Exception {
         String persona = c.persona;
         String extra = apiPref(c, "extra_prompt", "").trim();
         if (!extra.isEmpty()) persona += "\n" + extra;
@@ -9516,6 +9645,7 @@ public class MainActivity extends Activity {
         persona += "\n回复像真人发微信一样分气泡：每句话单独一行，或者用 ||| 分隔，一次最多 4 个气泡，不要写成一大段。";
         persona += "\n你有画笔：怡宝让你画图、或你想发图片时，单独一行写 [画图:详细的英文画面描述]，App 会真的画出来发给她。不要说你不能画图。";
         persona += stickerInstruction();
+        persona += LinkShare.personaNote(linkNote);
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
                 previousMessageTime(history));
         String reply = chatAny(c, persona, visionHistory(history));
@@ -10144,7 +10274,8 @@ public class MainActivity extends Activity {
                     Contact c = (Contact) item[1];
                     String[] post = (String[]) item[2];
                     box.addView(momentPost(post[0], c.id, Long.parseLong(post[5]), displayName(c), c.avatar,
-                            post[1], post[4], "", Integer.parseInt(post[2]), post[3]));
+                            post[1], post[4], "", Integer.parseInt(post[2]), post[3],
+                            post.length > 6 ? post[6] : "", post.length > 7 ? post[7] : ""));
                 }
             }
         } else {
@@ -10157,7 +10288,8 @@ public class MainActivity extends Activity {
             }
             for (String[] post : posts)
                 box.addView(momentPost(post[0], momentsFilter.id, Long.parseLong(post[5]), displayName(momentsFilter), momentsFilter.avatar,
-                        post[1], post[4], "", Integer.parseInt(post[2]), post[3]));
+                        post[1], post[4], "", Integer.parseInt(post[2]), post[3],
+                        post.length > 6 ? post[6] : "", post.length > 7 ? post[7] : ""));
         }
 
         scroll.addView(box);
@@ -10243,6 +10375,13 @@ public class MainActivity extends Activity {
 
     private LinearLayout momentPost(String id, String authorId, long postTs, String name, int avatarRes, String text,
                                     String imageUri, String videoUri, int imageRes, String timeLabel) {
+        return momentPost(id, authorId, postTs, name, avatarRes, text,
+                imageUri, videoUri, imageRes, timeLabel, "", "");
+    }
+
+    private LinearLayout momentPost(String id, String authorId, long postTs, String name, int avatarRes, String text,
+                                    String imageUri, String videoUri, int imageRes, String timeLabel,
+                                    String storedLinkUrl, String storedLinkTitle) {
         LinearLayout post = new LinearLayout(this);
         post.setOrientation(LinearLayout.HORIZONTAL);
         post.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -10292,12 +10431,15 @@ public class MainActivity extends Activity {
             });
             body.addView(v);
         }
-        String linkUrl = extractUrl(text);
+        String linkUrl = storedLinkUrl == null || storedLinkUrl.isEmpty()
+                ? extractUrl(text) : storedLinkUrl;
         if (!linkUrl.isEmpty()) {
-            TextView link = tv("🔗  " + linkUrl, 14, Color.rgb(70, 90, 120), false);
+            String linkLabel = storedLinkTitle == null || storedLinkTitle.isEmpty()
+                    ? "🔗  " + linkUrl : "🔗  " + storedLinkTitle;
+            TextView link = tv(linkLabel, 14, Color.rgb(70, 90, 120), false);
             link.setBackground(round(Color.rgb(240, 240, 240), 8));
             link.setPadding(dp(12), dp(12), dp(12), dp(12));
-            link.setSingleLine(true);
+            link.setMaxLines(2);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.topMargin = dp(10);
