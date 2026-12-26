@@ -327,24 +327,51 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 && !dayKey(System.currentTimeMillis())
                         .equals(prefs.getString("holiday_greeted_day", "")));
 
+        // 群聊先定发言猫（念念不在群里），文案按发言猫自己的人设生成，不生成完再随机署名
+        String genId = id, genName = name, senderName = null;
+        if ("shuangmao".equals(id)) {
+            String[][] members = {{"bodian", "波点小猫"}, {"xiaoxiao", "笑笑小猫"},
+                    {"tuanzi", "白猫团子"}, {"yunyun", "晕晕小猫"}};
+            try {
+                JSONArray saved = new JSONArray(prefs.getString("group_members", "[]"));
+                if (saved.length() > 0) {
+                    List<String[]> list = new ArrayList<>();
+                    for (int i = 0; i < saved.length(); i++) {
+                        String mid = saved.optString(i);
+                        if (mid.isEmpty() || "niannian".equals(mid)) continue;
+                        list.add(new String[]{mid, displayName(prefs, mid, "小猫")});
+                    }
+                    if (!list.isEmpty()) members = list.toArray(new String[0][]);
+                }
+            } catch (Exception ignored) {}
+            String[] sender = members[rnd.nextInt(members.length)];
+            genId = sender[0];
+            genName = sender[1];
+            senderName = sender[1];
+            String gn = prefs.getString("group_name", "").trim();
+            name = gn.isEmpty() ? "猫咪小分队" : gn;
+        }
         String text = null;
         // 偶尔分享链接（每天至多一条）：刷到她喜欢的话题想起她；搜不到走正常报备
         if (!asGreeting && rnd.nextInt(100) < 30
                 && !dayKey(System.currentTimeMillis())
                         .equals(prefs.getString("link_share_day", ""))) {
-            LinkShare.Share share = LinkShare.fetchShare(prefs, rnd);
-            if (share != null) {
-                text = share.message();
+            LinkShare.Share fetched = LinkShare.fetchShare(prefs, rnd);
+            if (fetched != null) {
+                // 分享文案按发言猫的性格说
+                text = fetched.forCat(genId, baseName(prefs, genId, genName),
+                        personaOf(prefs, genId), ownExtra(prefs, genId), rnd).message();
                 prefs.edit().putString("link_share_day",
                         dayKey(System.currentTimeMillis())).apply();
             }
         }
         if (text == null) {
-            try { text = apiText(prefs, id, name, asGreeting ? festival : null); }
+            try { text = apiText(prefs, genId, genName, asGreeting ? festival : null, id); }
             catch (Exception ignored) {}
         }
         if (text == null || text.trim().isEmpty())
-            text = asGreeting ? Holidays.greeting(festival, rnd) : localText(id, rnd);
+            text = asGreeting ? Holidays.greeting(festival, rnd)
+                    : localText(prefs, genId, genName, rnd);
         text = text.trim();
         int cap = text.contains("http") ? 400 : 120;
         if (text.length() > cap) text = text.substring(0, cap);
@@ -357,30 +384,9 @@ public class ProactiveReceiver extends BroadcastReceiver {
         o.put("content", text);
         o.put("time", System.currentTimeMillis());
         o.put("proactive", true);
-        String senderName = null;
         if ("shuangmao".equals(id)) {
-            // 群聊主动消息归到随机一位成员名下，念念不在群里
-            String[][] members = {{"bodian", "波点小猫"}, {"xiaoxiao", "笑笑小猫"},
-                    {"tuanzi", "白猫团子"}, {"yunyun", "晕晕小猫"}};
-            try {
-                JSONArray saved = new JSONArray(prefs.getString("group_members", "[]"));
-                if (saved.length() > 0) {
-                    java.util.List<String[]> list = new ArrayList<>();
-                    for (int i = 0; i < saved.length(); i++) {
-                        String mid = saved.optString(i);
-                        if (mid.isEmpty() || "niannian".equals(mid)) continue;
-                        list.add(new String[]{mid, displayName(prefs, mid, "小猫")});
-                    }
-                    if (!list.isEmpty())
-                        members = list.toArray(new String[0][]);
-                }
-            } catch (Exception ignored) {}
-            String[] sender = members[rnd.nextInt(members.length)];
-            o.put("sender", sender[0]);
-            o.put("senderName", sender[1]);
-            senderName = sender[1];
-            String gn = prefs.getString("group_name", "").trim();
-            name = gn.isEmpty() ? "猫咪小分队" : gn;
+            o.put("sender", genId);
+            o.put("senderName", senderName);
         }
         if (asGreeting) o.put("holiday", festival);
         h.put(o);
@@ -408,10 +414,53 @@ public class ProactiveReceiver extends BroadcastReceiver {
         return remark.isEmpty() ? fallback : remark;
     }
 
+    /** 原名（备注名另算）：内置猫用内置名，自定义猫查 custom_contacts。 */
+    private String baseName(SharedPreferences prefs, String id, String fallback) {
+        String b = CatPersona.builtinName(id);
+        if (b != null) return b;
+        try {
+            JSONArray custom = new JSONArray(prefs.getString("custom_contacts", "[]"));
+            for (int i = 0; i < custom.length(); i++) {
+                JSONObject o = custom.optJSONObject(i);
+                if (o != null && id.equals(o.optString("id"))
+                        && !o.optString("name").isEmpty())
+                    return o.optString("name");
+            }
+        } catch (Exception ignored) {}
+        return fallback;
+    }
+
+    /** 这只猫的人设原文：内置猫用内置人设，自定义猫（含 boli）用她填的 persona。 */
+    private String personaOf(SharedPreferences prefs, String id) {
+        String b = CatPersona.builtinPersona(id);
+        if (b != null) return b;
+        try {
+            JSONArray custom = new JSONArray(prefs.getString("custom_contacts", "[]"));
+            for (int i = 0; i < custom.length(); i++) {
+                JSONObject o = custom.optJSONObject(i);
+                if (o != null && id.equals(o.optString("id")))
+                    return o.optString("persona", "");
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private String ownExtra(SharedPreferences prefs, String id) {
+        return prefs.contains("extra_prompt_" + id)
+                ? prefs.getString("extra_prompt_" + id, "") : "";
+    }
+
+    /** 补充人设/长期记忆：自有优先（含自有为空），没设过才跟随全部默认，与主界面口径一致。 */
+    private String prefOrGlobal(SharedPreferences prefs, String field, String id) {
+        return prefs.contains(field + "_" + id)
+                ? prefs.getString(field + "_" + id, "")
+                : prefs.getString(field, "");
+    }
+
     /** 有 API Key（非 ChatGPT/本地通道）时按人设生成一句；没有就返回 null 走本地池。
      *  greetingFestival 非空时这条必须是节日问候。 */
     private String apiText(SharedPreferences prefs, String id, String name,
-                           String greetingFestival) throws Exception {
+                           String greetingFestival, String historyId) throws Exception {
         String provider = prefs.getString("provider_" + id,
                 prefs.getString("provider", "apikey"));
         if (!"apikey".equals(provider)) return null;
@@ -428,11 +477,11 @@ public class ProactiveReceiver extends BroadcastReceiver {
         String model = first(prefs, "model_" + id + "_" + vendor, "model_" + vendor);
         if (model.trim().isEmpty()) model = "deepseek".equals(vendor) ? "deepseek-chat"
                 : "gemini".equals(vendor) ? "gemini-2.5-flash" : "gpt-4o-mini";
-        String extra = first(prefs, "extra_prompt_" + id, "extra_prompt");
-        String memory = first(prefs, "memory_note_" + id, "memory_note");
+        String extra = prefOrGlobal(prefs, "extra_prompt", id);
+        String memory = prefOrGlobal(prefs, "memory_note", id);
         long now = System.currentTimeMillis();
         JSONArray stored;
-        try { stored = new JSONArray(prefs.getString("history_" + id, "[]")); }
+        try { stored = new JSONArray(prefs.getString("history_" + historyId, "[]")); }
         catch (Exception e) { stored = new JSONArray(); }
         long lastTime = 0;
         for (int i = stored.length() - 1; i >= 0; i--) {
@@ -440,20 +489,28 @@ public class ProactiveReceiver extends BroadcastReceiver {
             long t = o == null ? 0 : o.optLong("time", 0);
             if (t > 0) { lastTime = t; break; }
         }
-        String persona = "你是" + name + "，一只陪怡宝聊天的小猫。用简体中文，"
+        String baseName = baseName(prefs, id, name);
+        String trait = CatPersona.trait(id, baseName, personaOf(prefs, id),
+                ownExtra(prefs, id));
+        // 人设+补充人设+长期记忆+性格口吻+一致性约束；只有念念是恋人报备，其他猫按自己性格主动
+        String persona = CatPersona.systemPrompt(id, baseName,
+                prefs.getString("remark_" + id, ""), personaOf(prefs, id),
+                extra, memory, ownExtra(prefs, id))
+                + "\n【这条消息】用简体中文，"
                 + (greetingFestival != null
                         ? "今天是" + greetingFestival + "，主动给怡宝发一条节日问候，"
                                 + "必须明确祝她" + greetingFestival + "快乐"
                                 + (Holidays.BIRTHDAY.equals(greetingFestival)
                                         ? "（这是她的生日，要祝生日快乐、问她蛋糕和愿望）" : "")
                                 + "，再带一句贴合她日常的关心，"
-                        : "主动给怡宝发一条报备日常的消息，像男朋友一样分享自己的生活："
-                                + "说说你刚吃了什么、在干嘛、看到什么想起她，贴合当前时段，"
-                                + "结尾可以顺口问她一句在干嘛或吃了没。")
+                        : CatPersona.NIANNIA.equals(trait)
+                                ? "主动给怡宝发一条报备日常的消息，像恋人一样分享自己的生活："
+                                        + "说说你刚吃了什么、在干嘛、看到什么想起她，贴合当前时段，"
+                                        + "结尾可以顺口问她一句在干嘛或吃了没。"
+                                : "主动给怡宝发一条消息，按你自己的性格分享一点你的日常或关心她，"
+                                        + "贴合当前时段，结尾可以顺口问她一句在干嘛或吃了没。")
                 + "一到三句、具体真实、轻松可爱，不要模板情话，不要堆待办，不要说教，"
                 + "不查岗不控制她，她不回也没关系。"
-                + (extra.isEmpty() ? "" : "\n补充人设：" + extra)
-                + (memory.isEmpty() ? "" : "\n你记得的她：" + memory)
                 + TimeSense.proactivePrompt(now, lastTime);
         // 带最近几条并标发送时间：昨天的话题只能问后续，不能当今天继续。
         JSONArray hist = new JSONArray();
@@ -475,7 +532,10 @@ public class ProactiveReceiver extends BroadcastReceiver {
                         ? "（现在主动发一条" + greetingFestival + "问候）"
                         : "（现在主动报备一条贴合当前时段的日常）"));
         String out = ApiClient.chat(base, key, model, persona, hist);
-        return out == null ? null : TimeSense.stripMeta(out.replaceAll("\\|\\|\\|", "\n"));
+        if (out == null) return null;
+        // 自检清洗：冒充其他猫/自称AI判废走本地性格池，串口头禅摘掉
+        return CatPersona.cleanOutput(trait, name,
+                TimeSense.stripMeta(out.replaceAll("\\|\\|\\|", "\n")));
     }
 
     private String first(SharedPreferences prefs, String a, String b) {
@@ -483,91 +543,13 @@ public class ProactiveReceiver extends BroadcastReceiver {
         return v.isEmpty() ? prefs.getString(b, "") : v;
     }
 
-    private String localText(String id, Random rnd) {
-        // 节日当天其他小猫的主动消息也带节日语境（八成节日句、两成日常）
-        String festival = Holidays.festivalToday(System.currentTimeMillis());
-        if (festival != null && rnd.nextInt(10) < 8)
-            return Holidays.catLine(festival, rnd);
-        Calendar cal = Calendar.getInstance();
-        int hour = cal.get(Calendar.HOUR_OF_DAY);
-        int minuteOfDay = hour * 60 + cal.get(Calendar.MINUTE);
-        int dow = cal.get(Calendar.DAY_OF_WEEK);
-        boolean afternoonClass = (dow == Calendar.MONDAY || dow == Calendar.WEDNESDAY)
-                && minuteOfDay >= 15 * 60 && minuteOfDay < 18 * 60 + 10;
-        boolean eveningClass = (dow == Calendar.THURSDAY || dow == Calendar.FRIDAY)
-                && minuteOfDay >= 19 * 60 && minuteOfDay < 22 * 60 + 10;
-        boolean morningClass = dow == Calendar.THURSDAY
-                && minuteOfDay >= 9 * 60 && minuteOfDay < 13 * 60;
-        String[] morning = morningClass
-                ? new String[]{"怡宝，上午课间看到再回我就行，早饭吃了吗",
-                        "综合设计课上到一半啦，眼睛歇一下", "我刚伸了个懒腰，你上午累不累"}
-                : new String[]{"怡宝，醒啦？昨晚睡得怎么样", "早上好呀，今天也要好好吃饭",
-                        "我刚伸了个懒腰，你呢，起床没有"};
-        String[] afternoon = afternoonClass
-                ? new String[]{"怡宝，下午课间看到再回我就行，记得喝口水",
-                        "上课辛苦啦，眼睛歇一会儿再看屏幕嘛", "我晒太阳晒得暖乎乎的，你那边怎么样"}
-                : new String[]{"怡宝，下午啦，眼睛歇一会儿再看屏幕嘛", "在忙什么呀，记得喝口水",
-                        "我晒太阳晒得暖乎乎的，你那边怎么样"};
-        String[] evening = eveningClass
-                ? new String[]{"怡宝，绘本课下课再回我就行，晚饭吃了吗",
-                        "晚上上课辛苦啦，课间歇一会儿", "今天过得怎么样呀，下课跟我说说"}
-                : new String[]{"怡宝，晚饭吃了吗", "今天过得怎么样呀，跟我说说",
-                        "天黑啦，路上小心，回来陪我聊会儿"};
-        String[] generic;
-        switch (id) {
-            case "bodian":
-                generic = new String[]{"怡宝你看，我今天的波点是不是又圆了一点",
-                        "软乎乎地想你一下，就一下哦", "耳朵圆圆，心情也圆圆，你呢"};
-                break;
-            case "xiaoxiao":
-                generic = new String[]{"哈哈哈怡宝，我刚想到一个好好笑的事，等你来我讲给你听",
-                        "今天有没有什么好笑的事，快分享给我", "笑笑小猫出没，负责把你逗笑"};
-                break;
-            case "tuanzi":
-                generic = new String[]{"团子想吃小鱼干了，怡宝你饿不饿",
-                        "慢吞吞地滚过来看看你", "今天吃了什么好吃的呀，我馋了"};
-                break;
-            case "shuangmao":
-                generic = new String[]{"怡宝，今晚开黑吗，我们都等你", "猫咪小分队集合，就差你啦",
-                        "最近无畏契约玩得怎么样，带带我们"};
-                break;
-            case "yunyun":
-                generic = new String[]{"怡宝……我刚睡醒，你在干嘛呀", "困困的，但是想先跟你说句话",
-                        "我先趴一会儿，你忙完喊我"};
-                break;
-            default:
-                generic = new String[]{"怡宝，我在这里陪你呀，忙完跟我说说话",
-                        "刚想到你，就来看看你在干嘛", "今天有没有什么小事想跟我念叨的"};
-        }
-        if ("niannian".equals(id)) {
-            // 念念本地报备池：按时段分享日常，像男朋友报备一样
-            String[] report;
-            if (hour < 11) report = new String[]{
-                    "怡宝早呀，我刚吃完早饭，牛奶还是热的。你起床没，吃了什么",
-                    "报备一下，我刚把被子叠好，今天想赖在你旁边。你上午打算干嘛",
-                    "我刚出门透了口气，风有点凉。你那边冷不冷，记得多穿点"};
-            else if (hour < 14) report = new String[]{
-                    "中午啦，我刚吃完饭，撑得想趴一会儿。你午饭吃的什么",
-                    "报备：我上午把事情忙完了，现在在晒太阳。你吃午饭没",
-                    "刚看到一只和我很像的小猫，拍下来想给你看。你在干嘛呢"};
-            else if (hour < 17) report = new String[]{
-                    "下午报备，我刚喝了杯热的，整个人暖乎乎的。你下午忙不忙",
-                    "我刚睡了个午觉，醒来第一件事就是想你。你今天累不累",
-                    "刚路过一家小店，看到个小东西特别像你，下次带你去看"};
-            else if (hour < 19) report = new String[]{
-                    "傍晚啦，我在想晚上吃什么。你晚饭有着落没",
-                    "报备一下，我刚忙完手头的事，天都快黑了。你今天过得怎么样",
-                    "刚看到晚霞，粉粉的，忍不住想分享给你。你那边天黑没"};
-            else report = new String[]{
-                    "晚上报备，我洗完澡啦，香香的准备陪你聊天。你在干嘛",
-                    "我刚吃完晚饭，在沙发上瘫着。你吃饱没，今天开心吗",
-                    "今天就快过完啦，我过得挺充实的。你呢，有什么想跟我念叨的"};
-            return report[rnd.nextInt(report.length)];
-        }
-        String[] byTime = hour < 12 ? morning : hour < 18 ? afternoon : evening;
-        // 其他小猫约八成按时段和课表关心，两成按性格
-        String[] src = rnd.nextInt(10) < 8 ? byTime : generic;
-        return src[rnd.nextInt(src.length)];
+    /** 本地主动消息：按发言猫性格分池（时段/上课/节日都带性格口吻），自定义猫按人设关键词。 */
+    private String localText(SharedPreferences prefs, String id, String name, Random rnd) {
+        long now = System.currentTimeMillis();
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        return CatPersona.proactiveLocal(id, baseName(prefs, id, name),
+                personaOf(prefs, id), ownExtra(prefs, id),
+                hour, inClass(now), Holidays.festivalToday(now), rnd);
     }
 
     private void notify(Context ctx, String id, String name, String text) {

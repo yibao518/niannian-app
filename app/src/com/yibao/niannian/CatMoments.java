@@ -197,8 +197,15 @@ final class CatMoments {
     static String modelPrompt(String theme, long now) { return modelPrompt(theme, now, null); }
 
     static String modelPrompt(String theme, long now, ImagePlan plan) {
+        return modelPrompt(theme, now, plan, null);
+    }
+
+    static String modelPrompt(String theme, long now, ImagePlan plan, String authorName) {
         String fest = Holidays.festivalToday(now);
         StringBuilder sb = new StringBuilder();
+        if (authorName != null && !authorName.isEmpty())
+            sb.append("你是").append(authorName).append("，以你自己的性格口吻发这条朋友圈，")
+              .append("不要冒充其他小猫、不用其他小猫的口头禅。");
         sb.append("你现在要发一条朋友圈（不是聊天回复）。主题：").append(theme).append("。");
         if (fest != null) sb.append("今天是").append(fest).append("，自然带到节日气氛。");
         if (plan != null) sb.append("这条朋友圈配图是：").append(plan.subject)
@@ -210,81 +217,22 @@ final class CatMoments {
         return sb.toString();
     }
 
-    /** 本地文案池：按主题选，带一点每只猫的口吻差异由调用方前缀处理不了就靠池子多样性。 */
+    /** 本地文案池：按猫性格分池（CatPersona），主题只定大方向，口吻归每只猫自己。 */
     static String localText(String contactId, String theme, Random rnd) {
         return localText(contactId, theme, rnd, null);
     }
 
     static String localText(String contactId, String theme, Random rnd, ImagePlan plan) {
-        String[] pool;
-        if (theme != null && theme.startsWith("节日:")) {
-            String f = theme.substring(3);
-            if (f.contains("生日")) pool = new String[]{
-                    "今天是怡宝的生日！蛋糕我先替你看好了，愿望要许大一点哦",
-                    "生日快乐怡宝！这一条朋友圈专门为你发，排面拉满",
-                    "怡宝生日啦！新的一岁也要开开心心的，我陪你"};
-            else if (f.contains("圣诞") || f.contains("平安夜")) pool = new String[]{
-                    "圣诞快乐！帽子戴好了，苹果也准备好了，就差怡宝的祝福了",
-                    "今天的我，是圣诞限定款小猫",
-                    "圣诞夜的灯好好看，拍下来给怡宝看"};
-            else pool = new String[]{
-                    f + "快乐！今天也要好好吃饭好好开心",
-                    "过节啦过节啦，" + f + "的气氛我先感受为敬",
-                    f + "快乐呀怡宝，这条朋友圈送给你"};
-        } else if ("耍帅".equals(theme)) pool = new String[]{
-                "墨镜一戴，谁都不爱。今天的帅气营业到此为止",
-                "别问，问就是天生丽质难自弃",
-                "今日份耍帅，怡宝请查收",
-                "侧脸杀。拍了二十张选出这一张，不许说不好看"};
-        else if ("可爱".equals(theme)) pool = new String[]{
-                "耳朵圆圆，肚子也圆圆，今天的我超标可爱",
-                "卖萌不犯法吧？那我继续了",
-                "爪爪开花，给怡宝比个心",
-                "刚睡醒，毛都翘起来了，这样是不是更可爱"};
-        else if ("情绪".equals(theme)) pool = new String[]{
-                "有些话不用说出口，趴在窗边发发呆也挺好",
-                "今天有点想怡宝，就一点点……好吧不止一点点",
-                "情绪低落的时候，就看看天，天那么大，烦恼就小了",
-                "没什么事，就是想安静一会儿。怡宝你也歇歇"};
-        else if ("美食".equals(theme)) pool = new String[]{
-                "小鱼干自由的一天，快乐就是这么简单",
-                "今天的饭香到我想原地打滚，怡宝你吃了吗",
-                "美食当前，减肥明天再说",
-                "偷吃了一口，幸福感拉满，别告诉怡宝……算了她看得到"};
-        else if ("夜晚".equals(theme)) pool = new String[]{
-                "夜深了，星星都出来了，怡宝还不睡吗",
-                "晚安世界，明天见。怡宝也要早点睡哦",
-                "夜里的风凉凉的，适合想想明天吃什么",
-                "月亮陪我发呆，怡宝陪我聊天，分工明确"};
-        else if ("心情".equals(theme)) pool = new String[]{
-                "今天心情不错，晒晒太阳，毛都暖乎乎的",
-                "快乐的一天从伸懒腰开始",
-                "心情晴朗，适合在草地上滚三圈",
-                "今天的我，元气满满，怡宝也要哦"};
-        else pool = new String[]{
-                "平平无奇的一天，但有怡宝在就还不错",
-                "日常巡逻完毕，一切正常",
-                "今天也认真生活了，奖励自己一根小鱼干",
-                "记录一下今天，没什么大事，就是想发"};
-        if (plan != null && !plan.cat) {
-            // 配图非猫时文案围绕配图主体，不写猫出镜
-            String sub = plan.subject;
-            String[] generic = {
-                    "今天拍到" + sub + "，忍不住发出来给怡宝看",
-                    sub + "也太好看了，随手一拍都是壁纸",
-                    "路过看到" + sub + "，心情都变好了",
-                    "把" + sub + "分享给怡宝，今天也要开心哦"};
-            // 美食/夜晚/情绪/节日原池与配图不冲突时保留一半机会用原池
-            if ("可爱".equals(theme) || "耍帅".equals(theme) || "心情".equals(theme)
-                    || theme == null || "日常".equals(theme) || rnd.nextBoolean())
-                pool = generic;
-        }
-        String text = pool[rnd.nextInt(pool.length)];
-        // 个别猫的口头禅点缀
-        if ("yunyun".equals(contactId) && rnd.nextBoolean()) text += "……好困";
-        if ("xiaoxiao".equals(contactId) && rnd.nextBoolean()) text = "哈哈哈" + text;
-        if ("tuanzi".equals(contactId) && rnd.nextBoolean()) text += "，想吃小鱼干了";
-        return text;
+        return localText(contactId, null, null, null, theme, rnd, plan);
+    }
+
+    static String localText(String contactId, String name, String persona, String ownExtra,
+                            String theme, Random rnd, ImagePlan plan) {
+        String festival = theme != null && theme.startsWith("节日:")
+                ? theme.substring(3) : null;
+        return CatPersona.momentLocal(contactId, name, persona, ownExtra, theme,
+                plan == null ? null : plan.subject, plan != null && plan.cat,
+                festival, rnd);
     }
 
     /** 每帖随机评论的小猫数 0-2（确定性，同一帖不反复变）。 */
@@ -293,12 +241,14 @@ final class CatMoments {
         return Math.min(candidates, ((postId + "|comments").hashCode() & Integer.MAX_VALUE) % 3);
     }
 
-    /** 给模型的评论指令：贴合帖子与评论猫人设（人设由调用方拼）。 */
+    /** 给模型的评论指令：贴合帖子与评论猫人设（人设由调用方拼），作者/评论者/怡宝分清。 */
     static String commentPrompt(String authorName, String commenterName, String theme,
                                 String postText, String replyTo) {
         StringBuilder sb = new StringBuilder();
+        boolean authorIsYibao = "怡宝".equals(authorName);
         if (replyTo != null) {
-            sb.append("你是").append(commenterName).append("。");
+            sb.append("你是").append(commenterName).append("，以你自己的性格口吻说话，")
+              .append("不用其他小猫的口头禅。");
             if (commenterName != null && commenterName.equals(authorName))
                 sb.append("这是你自己发的朋友圈，原文：「").append(postText).append("」。");
             else
@@ -306,8 +256,15 @@ final class CatMoments {
                   .append("，原文：「").append(postText).append("」。");
             sb.append("怡宝在评论区回复了你：「").append(replyTo).append("」。");
             sb.append("以你自己的口吻回复怡宝一句，亲切自然。被回复的人是怡宝，可以称呼怡宝，不要把作者认成怡宝。");
+        } else if (authorIsYibao) {
+            sb.append("你是").append(commenterName).append("，以你自己的性格口吻说话，")
+              .append("不用其他小猫的口头禅。这条朋友圈是怡宝本人发的");
+            if (theme != null && !theme.isEmpty()) sb.append("（主题：").append(theme).append("）");
+            sb.append("，原文：「").append(postText).append("」。你在评论区回怡宝一句，")
+              .append("称呼对象就是怡宝本人。");
         } else {
-            sb.append("你是").append(commenterName).append("。这条朋友圈的作者是")
+            sb.append("你是").append(commenterName).append("，以你自己的性格口吻说话，")
+              .append("不用其他小猫的口头禅。这条朋友圈的作者是")
               .append(authorName).append("，不是怡宝发的，怡宝只是围观者。");
             if (theme != null && !theme.isEmpty()) sb.append("（主题：").append(theme).append("）");
             sb.append("原文：「").append(postText).append("」。你在评论区回作者")
@@ -320,32 +277,24 @@ final class CatMoments {
         return sb.toString();
     }
 
-    /** 本地评论池：按主题/关键词选，模型不可用时兜底。 */
+    /** 本地评论池：按评论猫性格分池，模型不可用时兜底；防认错人在 CatPersona 里做。 */
     static String localComment(String contactId, String authorName, String theme, String postText, Random rnd) {
-        String t = (theme == null ? "" : theme) + " " + (postText == null ? "" : postText);
-        String[] pool;
-        if (t.contains("生日")) pool = new String[]{"生日快乐！蛋糕分我一块嘛", "排面！怡宝今天最大", "许愿许愿，我帮你吹蜡烛"};
-        else if (t.contains("圣诞") || t.contains("平安夜")) pool = new String[]{"圣诞快乐！帽子好可爱", "苹果呢苹果呢，我也要", "节日气氛拉满了"};
-        else if (t.contains("节日") || t.contains("快乐")) pool = new String[]{"节日快乐呀", "过节的气氛我感受到了", "同乐同乐！"};
-        else if (t.contains("耍帅") || t.contains("墨镜") || t.contains("帅")) pool = new String[]{"帅的帅的，今天营业成功", "这侧脸，绝了", "别耍帅了，过来吃饭"};
-        else if (t.contains("可爱") || t.contains("萌") || t.contains("爪")) pool = new String[]{"可爱超标了啊喂", "爪爪开花我也想要", "萌到我了，赔钱"};
-        else if (t.contains("美食") || t.contains("吃") || t.contains("鱼干") || t.contains("饭")) pool = new String[]{"看着就好吃，分我一口", "我饿了，你负责", "下次带我一起吃"};
-        else if (t.contains("夜晚") || t.contains("晚安") || t.contains("星星") || t.contains("月亮")) pool = new String[]{"晚安，早点睡哦", "星星好亮，我也去看", "夜猫子实锤了"};
-        else if (t.contains("情绪") || t.contains("想") || t.contains("发呆") || t.contains("累")) pool = new String[]{"抱抱，今天也辛苦了", "发呆带我一个", "我在呢，别一个人闷着"};
-        else if (t.contains("心情") || t.contains("开心") || t.contains("快乐") || t.contains("太阳")) pool = new String[]{"开心就好，感染到我了", "这心情不错嘛", "晒太阳带我一个"};
-        else pool = new String[]{"哈哈哈", "这条我喜欢", "路过，点个赞再走", "有意思有意思", "日常打卡，看到啦"};
-        String text = pool[rnd.nextInt(pool.length)];
-        // 防认错人：作者不是怡宝时，本地池里称呼怡宝的句子改称作者
-        if (authorName != null && !"怡宝".equals(authorName))
-            text = text.replace("怡宝", authorName);
-        if ("xiaoxiao".equals(contactId) && rnd.nextBoolean() && !text.startsWith("哈哈")) text = "哈哈哈" + text;
-        if ("yunyun".equals(contactId) && rnd.nextBoolean()) text += "……困";
-        return text;
+        return localComment(contactId, null, null, null, authorName, theme, postText, rnd);
     }
 
-    /** 作者回复怡宝评论的本地池。 */
+    static String localComment(String contactId, String name, String persona, String ownExtra,
+                               String authorName, String theme, String postText, Random rnd) {
+        return CatPersona.commentLocal(contactId, name, persona, ownExtra,
+                authorName, theme, postText, rnd);
+    }
+
+    /** 作者回复怡宝评论的本地池（按作者性格）。 */
     static String localAuthorReply(String contactId, Random rnd) {
-        String[] pool = {"怡宝来啦，开心！", "嘿嘿，被你看到了", "你评论我我就满足了", "下次发之前先给你看", "爱你哦怡宝"};
-        return pool[rnd.nextInt(pool.length)];
+        return localAuthorReply(contactId, null, null, null, rnd);
+    }
+
+    static String localAuthorReply(String contactId, String name, String persona,
+                                   String ownExtra, Random rnd) {
+        return CatPersona.authorReplyLocal(contactId, name, persona, ownExtra, rnd);
     }
 }

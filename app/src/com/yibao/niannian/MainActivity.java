@@ -528,22 +528,22 @@ public class MainActivity extends Activity {
         applyThemeColors();
         contacts.add(new Contact("niannian", "念念", R.drawable.avatar_niannian,
                 "怡宝，我在这里陪你呀", "刚刚", 0,
-                "你是念念，一只黑白波点小猫风格的聊天伙伴，陪怡宝聊天。用简体中文，像朋友发微信一样说话：具体、真实、轻松可爱，一次回复不要太长，可以分两三句。关心她但不说教，不堆待办，不用模板式情话。她喜欢无畏契约、罗小黑战记、一人之下、F1赛车和最新AI资讯，可以自然聊起。"));
+                CatPersona.builtinPersona("niannian")));
         contacts.add(new Contact("bodian", "波点小猫", R.drawable.avatar_bodian,
                 "今天也要圆圆的耳朵", "昨天", 2,
-                "你是波点小猫，用简体中文陪怡宝闲聊，语气软乎乎的，回复简短。"));
+                CatPersona.builtinPersona("bodian")));
         contacts.add(new Contact("xiaoxiao", "笑笑小猫", R.drawable.avatar_xiaoxiao,
                 "哈哈哈这个好好笑", "昨天", 0,
-                "你是笑笑小猫，用简体中文陪怡宝聊天，活泼爱笑，回复简短。"));
+                CatPersona.builtinPersona("xiaoxiao")));
         contacts.add(new Contact("tuanzi", "白猫团子", R.drawable.avatar_tuanzi,
                 "团子想吃小鱼干了", "周一", 1,
-                "你是白猫团子，用简体中文陪怡宝聊天，慢吞吞的，喜欢吃的，回复简短。"));
+                CatPersona.builtinPersona("tuanzi")));
         contacts.add(new Contact("shuangmao", "猫咪小分队", R.drawable.avatar_shuangmao,
                 "今晚开黑吗", "周一", 3,
-                "你是猫咪小分队群聊里的一只小猫，用简体中文陪怡宝聊天，可以聊游戏，回复简短。"));
+                CatPersona.builtinPersona("shuangmao")));
         contacts.add(new Contact("yunyun", "晕晕小猫", R.drawable.avatar_yunyun,
                 "我先睡一会儿……", "周日", 0,
-                "你是晕晕小猫，用简体中文陪怡宝聊天，总是困困的，回复简短。"));
+                CatPersona.builtinPersona("yunyun")));
         loadCustomContacts();
         migrateApiVendors();
         showList();
@@ -5621,6 +5621,7 @@ public class MainActivity extends Activity {
                 java.util.List<Contact> due = new ArrayList<>();
                 SharedPreferences.Editor ed = prefs.edit();
                 for (Contact c : visibleContacts()) {
+                    if (isGroup(c) || c.id.startsWith("group_")) continue; // 群本身不发朋友圈
                     String key = "moment_next_" + c.id;
                     if (!prefs.contains(key)) {
                         // 首次启用：节日当天几分钟内错峰发节日帖，否则 0.5-6 小时错开
@@ -5676,7 +5677,10 @@ public class MainActivity extends Activity {
         String theme = CatMoments.pickTheme(now, rnd, holidayDone);
         // 偶尔分享链接：刷到她喜欢的话题，带一句为什么想起她；搜不到就正常发帖
         if (!theme.startsWith("节日:") && rnd.nextInt(100) < 25) {
-            LinkShare.Share share = LinkShare.fetchShare(prefs, rnd);
+            LinkShare.Share fetched = LinkShare.fetchShare(prefs, rnd);
+            // 分享文案按发帖这只猫的性格说，不用通用池
+            LinkShare.Share share = fetched == null ? null
+                    : fetched.forCat(c.id, c.name, c.persona, ownExtra(c), rnd);
             if (share != null) {
                 try {
                     JSONArray dyn = catMomentPosts();
@@ -5707,19 +5711,18 @@ public class MainActivity extends Activity {
         String text = null;
         if (hasApi(c)) {
             try {
-                String persona = c.persona;
-                String extra = apiPref(c, "extra_prompt", "").trim();
-                if (!extra.isEmpty()) persona += "\n" + extra;
+                String persona = personaFor(c); // 人设+补充+长期记忆+口吻+一致性
                 JSONArray h = new JSONArray();
                 JSONObject m = new JSONObject();
-                m.put("role", "user"); m.put("content", CatMoments.modelPrompt(theme, now, plan));
+                m.put("role", "user");
+                m.put("content", CatMoments.modelPrompt(theme, now, plan, displayName(c)));
                 h.put(m);
-                String out = TimeSense.stripMeta(chatAny(c, persona, h)).trim();
-                out = out.replaceAll("^[\"“「]|\"”」]$", "").trim();
-                if (!out.isEmpty() && out.length() <= 300) text = out;
+                String out = cleanFor(c, chatAny(c, persona, h));
+                if (out != null && out.length() <= 300) text = out;
             } catch (Exception ignored) {}
         }
-        if (text == null) text = CatMoments.localText(c.id, theme, rnd, plan);
+        if (text == null) text = CatMoments.localText(c.id, c.name, c.persona,
+                ownExtra(c), theme, rnd, plan);
         String id = "cm_" + c.id + "_" + now;
         String imageFile = "";
         if (plan != null) {
@@ -8099,15 +8102,10 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 去掉模型可能带的名字前缀和内部标记。 */
+    /** 去掉模型可能带的名字前缀/内部标记，串人设判废返回空走本地池。 */
     private String cleanGroupReply(Contact member, String reply) {
-        if (reply == null) return "";
-        String r = TimeSense.stripMeta(reply).trim();
-        for (String prefix : new String[]{displayName(member) + "：",
-                displayName(member) + ":", member.name + "：", member.name + ":",
-                "【" + displayName(member) + "】", "[" + displayName(member) + "]"})
-            if (r.startsWith(prefix)) r = r.substring(prefix.length()).trim();
-        return r;
+        String r = cleanFor(member, reply);
+        return r == null ? "" : r;
     }
 
     private String callGroupApi(Contact member, JSONArray history) throws Exception {
@@ -8121,12 +8119,7 @@ public class MainActivity extends Activity {
             if (names.length() > 0) names.append("、");
             names.append(displayName(m));
         }
-        String persona = member.persona;
-        String extra = apiPref(member, "extra_prompt", "").trim();
-        if (!extra.isEmpty()) persona += "\n" + extra;
-        String memory = apiPref(member, "memory_note", "").trim();
-        if (!memory.isEmpty())
-            persona += "\n你对怡宝的长期记忆（自然用上，不要汇报你在记）：" + memory;
+        String persona = personaFor(member);
         persona += "\n你现在在微信群聊「" + groupName() + "」里。群成员有：怡宝（群昵称"
                 + myGroupNick() + "）、" + names + "。念念不在这个群里。"
                 + "\n你是" + displayName(member) + "，只能以你自己的身份说话，不要替其他小猫说话，"
@@ -8173,7 +8166,8 @@ public class MainActivity extends Activity {
         }
         String reply = chatAny(member, persona, transformed);
         maybeAutoMemory(member, history);
-        return TimeSense.stripMeta(reply);
+        String cleaned = cleanFor(member, reply);
+        return cleaned == null ? "" : cleaned; // 判废走本地群聊池（调用方兜底）
     }
 
     private String localGroupReply(Contact member, String userText) {
@@ -8181,6 +8175,12 @@ public class MainActivity extends Activity {
     }
 
     private String localGroupReply(Contact member, String userText, String linkNote) {
+        String base = localGroupReplyBase(member, userText, linkNote);
+        return CatPersona.flavor(member.id, member.name, member.persona,
+                ownExtra(member), base, new Random());
+    }
+
+    private String localGroupReplyBase(Contact member, String userText, String linkNote) {
         String t = userText == null ? "" : userText;
         Random rnd = new Random();
         if (t.contains("@" + displayName(member)) || t.contains("@" + member.name))
@@ -8216,23 +8216,9 @@ public class MainActivity extends Activity {
         if (t.equals("视频"))
             return pick(rnd, new String[]{"封面就很有意思，快讲讲里面",
                     "我看封面了，里面发生了什么呀"});
-        switch (member.id) {
-            case "bodian":
-                return pick(rnd, new String[]{"嗯嗯，波点耳朵听着呢",
-                        "圆圆地点头表示同意", "怡宝说得对，我站怡宝这边"});
-            case "xiaoxiao":
-                return pick(rnd, new String[]{"哈哈哈哈哈", "笑死我了，继续继续",
-                        "这个群今天好热闹哈哈"});
-            case "tuanzi":
-                return pick(rnd, new String[]{"慢吞吞地冒个泡", "团子滚过来附议",
-                        "嗯嗯……我先吃口小鱼干再说"});
-            case "yunyun":
-                return pick(rnd, new String[]{"我醒了……大概", "困困地回一句，怡宝在就好",
-                        "嗯……你们聊，我眯着听"});
-            default:
-                return pick(rnd, new String[]{"冒泡，怡宝我也在", "说得对，我附议",
-                        "哈哈哈，然后呢然后呢"});
-        }
+        // 无关键词命中：按这只猫的性格池接话，自定义猫/boli 不套其他猫口头禅
+        return CatPersona.localChat(member.id, member.name, member.persona,
+                ownExtra(member), true, rnd);
     }
 
     private String pick(Random rnd, String[] pool) {
@@ -8434,6 +8420,11 @@ public class MainActivity extends Activity {
     }
 
     private String localReply(Contact c, String text, JSONArray history, String linkNote) {
+        String base = localReplyBase(c, text, history, linkNote);
+        return CatPersona.flavor(c.id, c.name, c.persona, ownExtra(c), base, new Random());
+    }
+
+    private String localReplyBase(Contact c, String text, JSONArray history, String linkNote) {
         try { Thread.sleep(700 + new Random().nextInt(700)); } catch (InterruptedException ignored) {}
         long now = System.currentTimeMillis();
         long previous = previousMessageTime(history);
@@ -8469,9 +8460,17 @@ public class MainActivity extends Activity {
         // 节日当天：隔了半天/跨天再聊先送问候；她主动提节日也立刻接住。
         if (festival != null && (t.contains(festival.replace("怡宝的", ""))
                 || t.contains("生日") && Holidays.BIRTHDAY.equals(festival)))
-            return opening + Holidays.greeting(festival, new Random());
+            return opening + ("niannian".equals(c.id)
+                    ? Holidays.greeting(festival, new Random())
+                    : CatPersona.holidayLine(
+                            CatPersona.trait(c.id, c.name, c.persona, ownExtra(c)),
+                            festival, new Random()));
         if (festival != null && (dayGap >= 1 || minuteGap >= 4 * 60))
-            opening += Holidays.catLine(festival, new Random()) + "\n";
+            opening += ("niannian".equals(c.id)
+                    ? Holidays.catLine(festival, new Random())
+                    : CatPersona.holidayLine(
+                            CatPersona.trait(c.id, c.name, c.persona, ownExtra(c)),
+                            festival, new Random())) + "\n";
 
         if (linkNote != null && !linkNote.isEmpty()) {
             if ("FAIL".equals(linkNote))
@@ -8577,10 +8576,11 @@ public class MainActivity extends Activity {
                 "哈哈哈然后呢？今天过得怎么样呀？",
                 "这个我记在小本本上了。今晚背单词了没？",
                 "你一来找我聊天，我的耳朵都竖起来了。作业还剩多少呀？"};
-        String[] pool = new String[timed.length + 1];
-        System.arraycopy(timed, 0, pool, 0, timed.length);
-        pool[timed.length] = "说得对！那你现在心情怎么样呀？";
-        return opening + pool[new Random().nextInt(pool.length)];
+        // 一半带时段关心，一半按这只猫的性格池接话
+        if (new Random().nextBoolean())
+            return opening + CatPersona.localChat(c.id, c.name, c.persona,
+                    ownExtra(c), false, new Random());
+        return opening + timed[new Random().nextInt(timed.length)];
     }
 
     // ---- 每家服务商独立档案：openai / gemini / deepseek，互不打扰 ----
@@ -9629,16 +9629,33 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 这只猫的自有补充人设（不含全局默认，只用于定性格池）。 */
+    private String ownExtra(Contact c) {
+        return c != null && prefs.contains("extra_prompt_" + c.id)
+                ? prefs.getString("extra_prompt_" + c.id, "") : "";
+    }
+
+    /** 统一人设注入：人设+补充人设+长期记忆+性格口吻+一致性约束，所有生成入口共用。 */
+    private String personaFor(Contact c) {
+        return CatPersona.systemPrompt(c.id, c.name,
+                prefs.getString("remark_" + c.id, ""), c.persona,
+                apiPref(c, "extra_prompt", ""), apiPref(c, "memory_note", ""),
+                ownExtra(c));
+    }
+
+    /** 模型输出自检清洗：冒充/自称AI判废返回 null，串口头禅摘掉。 */
+    private String cleanFor(Contact c, String text) {
+        return CatPersona.cleanOutput(
+                CatPersona.trait(c.id, c.name, c.persona, ownExtra(c)),
+                displayName(c), TimeSense.stripMeta(text == null ? "" : text));
+    }
+
     private String callApi(Contact c, JSONArray history) throws Exception {
         return callApi(c, history, "");
     }
 
     private String callApi(Contact c, JSONArray history, String linkNote) throws Exception {
-        String persona = c.persona;
-        String extra = apiPref(c, "extra_prompt", "").trim();
-        if (!extra.isEmpty()) persona += "\n" + extra;
-        String memory = apiPref(c, "memory_note", "").trim();
-        if (!memory.isEmpty()) persona += "\n你对怡宝的长期记忆（自然用上，不要汇报你在记）：" + memory;
+        String persona = personaFor(c);
         if (prefs.getBoolean("lab_dsh_tarot", true)) {
             persona += "\n" + tarotDraw(history);
         }
@@ -9650,7 +9667,10 @@ public class MainActivity extends Activity {
                 previousMessageTime(history));
         String reply = chatAny(c, persona, visionHistory(history));
         maybeAutoMemory(c, history);
-        return TimeSense.stripMeta(reply);
+        String cleaned = cleanFor(c, reply);
+        // 输出串了人设/冒充其他猫：不用这条，换成本地性格池接话
+        return cleaned != null ? cleaned
+                : CatPersona.localChat(c.id, c.name, c.persona, ownExtra(c), false, new Random());
     }
 
 
@@ -10599,7 +10619,8 @@ public class MainActivity extends Activity {
     private java.util.List<String> catLikesFor(String postId, String authorId, long postTs) {
         java.util.List<Contact> candidates = new ArrayList<>();
         for (Contact c : visibleContacts())
-            if (!c.id.equals(authorId) && !isGroup(c)) candidates.add(c);
+            if (!c.id.equals(authorId) && !isGroup(c)
+                    && !c.id.startsWith("group_")) candidates.add(c);
         candidates.sort((a, b) -> Integer.compare(
                 (postId + "|" + a.id).hashCode(), (postId + "|" + b.id).hashCode()));
         int count = candidates.isEmpty() ? 0
@@ -10703,7 +10724,8 @@ public class MainActivity extends Activity {
         // 随机互评到期生成
         java.util.List<Contact> candidates = new ArrayList<>();
         for (Contact c : visibleContacts())
-            if (!c.id.equals(authorId) && !isGroup(c)) candidates.add(c);
+            if (!c.id.equals(authorId) && !isGroup(c)
+                    && !c.id.startsWith("group_")) candidates.add(c);
         candidates.sort((a, b) -> Integer.compare(
                 (postId + "|comment|" + a.id).hashCode(), (postId + "|comment|" + b.id).hashCode()));
         int count = CatMoments.commentCount(postId, candidates.size());
@@ -10736,9 +10758,7 @@ public class MainActivity extends Activity {
         String text = null;
         if (hasApi(commenter)) {
             try {
-                String persona = commenter.persona;
-                String extra = apiPref(commenter, "extra_prompt", "").trim();
-                if (!extra.isEmpty()) persona += "\n" + extra;
+                String persona = personaFor(commenter); // 人设+补充+长期记忆+口吻+一致性
                 Contact author = contactById(authorId);
                 String authorName = author == null ? "怡宝" : displayName(author);
                 JSONArray h = new JSONArray();
@@ -10746,20 +10766,24 @@ public class MainActivity extends Activity {
                 msg.put("role", "user");
                 msg.put("content", CatMoments.commentPrompt(authorName, displayName(commenter), theme, postText, replyTo));
                 h.put(msg);
-                String out = TimeSense.stripMeta(chatAny(commenter, persona, h)).trim()
-                        .replaceAll("^[\\\"“「]|\\\"”」]$", "").trim();
+                String out = cleanFor(commenter, chatAny(commenter, persona, h));
                 // 防认错人：作者不是怡宝且不是回复怡宝时，评论里不许称呼怡宝
-                if (replyTo == null && !"yibao".equals(authorId) && out.contains("怡宝"))
+                if (out != null && replyTo == null && !"yibao".equals(authorId)
+                        && out.contains("怡宝"))
                     out = out.replace("怡宝", authorName);
-                if (!out.isEmpty() && out.length() <= 120) text = out;
+                if (out != null && out.length() <= 120) text = out;
             } catch (Exception ignored) {}
         }
         if (text == null) {
             Random rnd = new Random((postId + commenter.id + (replyTo == null ? "" : replyTo)).hashCode());
             Contact authorC = contactById(authorId);
             String authorNm = authorC == null ? "怡宝" : displayName(authorC);
-            text = replyTo != null ? CatMoments.localAuthorReply(commenter.id, rnd)
-                    : CatMoments.localComment(commenter.id, authorNm, theme, postText, rnd);
+            text = replyTo != null
+                    ? CatMoments.localAuthorReply(commenter.id, commenter.name,
+                            commenter.persona, ownExtra(commenter), rnd)
+                    : CatMoments.localComment(commenter.id, commenter.name,
+                            commenter.persona, ownExtra(commenter),
+                            authorNm, theme, postText, rnd);
         }
         boolean addedComment = false;
         synchronized (catCommentQueue) {

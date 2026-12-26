@@ -36,8 +36,14 @@ final class LinkShare {
         Share(String topic, String title, String url, String why) {
             this.topic = topic; this.title = title; this.url = url; this.why = why;
         }
-        /** 主动消息正文：为什么想起她 + 标题 + 链接。 */
+        /** 主动消息正文：为什么想起她 + 标题 + 链接（why 已按分享猫性格说）。 */
         String message() { return why + "\n《" + title + "》\n" + url; }
+
+        /** 按分享这只猫的性格重说「为什么想起她」，标题/链接不变。 */
+        Share forCat(String id, String name, String persona, String ownExtra, Random rnd) {
+            return new Share(topic, title, url,
+                    CatPersona.linkWhy(id, name, persona, ownExtra, topic, why, rnd));
+        }
     }
 
     static final class Meta {
@@ -47,20 +53,20 @@ final class LinkShare {
         }
     }
 
-    // 她喜欢的话题：{话题名, 搜索词, 想起她的理由池（|分隔）}
+    // 她喜欢的话题：{话题名, 搜索词, 想起她的理由芯（|分隔，口吻由分享猫的性格池补）}
     private static final String[][] TOPICS = {
             {"AI新玩法", "AI 新玩法 最新",
-                    "刚刷到个AI新玩法，第一反应就是想起你，感觉你会喜欢|这个AI玩法有点意思，分享给你看看，说不定作业能用上"},
+                    "刚刷到个AI新玩法|这个AI玩法有点意思，说不定作业能用上"},
             {"罗小黑战记", "罗小黑战记 最新",
-                    "看到罗小黑就想起你，小黑圆圆的耳朵谁看了不迷糊|刷到罗小黑的，立刻想到你，必须分享"},
+                    "看到罗小黑了，小黑圆圆的耳朵谁看了不迷糊|刷到罗小黑的了"},
             {"一人之下", "一人之下 最新",
-                    "刷到一人之下了，宝儿姐一出场我就想起你|这个一人之下的分享给你，不许剧透我哦"},
+                    "刷到一人之下了，宝儿姐一出场我就安心|这个一人之下的有点东西，不许剧透哦"},
             {"无畏契约", "无畏契约 最新",
-                    "看到无畏契约的，想起你打游戏的样子，分享给你|这个无畏契约的有点东西，你看看"},
+                    "看到无畏契约的了，想起你打游戏的样子|这个无畏契约的有点东西"},
             {"F1赛车", "F1 赛车 最新",
-                    "刷到F1了，红色马戏团又有新节目，分享给你|F1的消息，想起你就发过来了"},
+                    "刷到F1了，红色马戏团又有新节目|F1有新消息了"},
             {"可爱小猫", "可爱小猫 视频",
-                    "刷到一只超可爱的小猫，第一时间想分享给你|这只小猫也太萌了，不分享给你我睡不着"},
+                    "刷到一只超可爱的小猫|这只小猫也太萌了"},
     };
 
     private static final String UA =
