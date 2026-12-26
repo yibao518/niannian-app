@@ -1,1 +1,1 @@
-{"versionCode": 102, "versionName": "7.41", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.41：念念语音只留 Qwen B 版。音色页填百炼 API Key 后用 B 版念，Key 只存在手机里不上传。记录和进度不丢。"}
+{"versionCode": 103, "versionName": "7.42", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.42：你明确说发语音、想听声音时，念念必发一条 B 版语音条，不再说发不了。记录和进度不丢。"}
