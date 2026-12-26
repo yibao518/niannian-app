@@ -464,6 +464,17 @@ public class MainActivity extends Activity {
     private boolean emojiPanelOpen = false;
     private View emojiPanelView;
     private View emojiButtonView;
+    private boolean plusPanelOpen = false;
+    private View plusPanelView;
+    private View plusButtonView;
+    private LinearLayout chatRoot;
+    private String quoteText = "";
+    private View quoteBarView;
+    private String profileOrigin = "contacts"; // contacts/chat/chatinfo/moments
+    private Contact chatReturnContact;
+    private String currentTab = "wechat";
+    private String searchOriginTab = "wechat";
+    private View openSwipeContent; // 聊天列表当前左滑展开的行
     private boolean lightboxFromMoments = false;
     private boolean lightboxFromHistory = false;
     private boolean videoFromHistory = false;
@@ -635,26 +646,23 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
-        // 表情盘打开时：点面板以外任何地方收起；点输入框则收起并弹键盘。
-        // 表情按钮本身放行，交给它自己的开关逻辑。
-        if ("chat".equals(screen) && emojiPanelOpen
+        // 微信逻辑：表情/加号面板打开时点面板外收起（原地收，不重建整页、不跳滚动位置）；
+        // 点输入框切回键盘；点消息区只收面板。面板按钮本身放行走开关逻辑。
+        if ("chat".equals(screen) && (emojiPanelOpen || plusPanelOpen)
                 && e.getAction() == MotionEvent.ACTION_DOWN
                 && !insideView(emojiPanelView, e.getRawX(), e.getRawY())
-                && !insideView(emojiButtonView, e.getRawX(), e.getRawY())) {
-            final boolean tapInput = insideView(input, e.getRawX(), e.getRawY());
-            emojiPanelOpen = false;
-            if (rootView != null) rootView.post(() -> {
-                if (!"chat".equals(screen) || current == null) return;
-                openChatKeepPanel(current);
-                if (tapInput && input != null) {
-                    input.requestFocus();
-                    InputMethodManager imm = (InputMethodManager)
-                            getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-                }
-            });
+                && !insideView(plusPanelView, e.getRawX(), e.getRawY())
+                && !insideView(emojiButtonView, e.getRawX(), e.getRawY())
+                && !insideView(plusButtonView, e.getRawX(), e.getRawY())) {
+            boolean tapInput = insideView(input, e.getRawX(), e.getRawY());
+            closeChatPanels();
+            if (tapInput) { showKeyboard(); return false; }
             return true;
         }
+        // 微信逻辑：点消息区收键盘（不吞事件，滚动照常）
+        if ("chat".equals(screen) && e.getAction() == MotionEvent.ACTION_DOWN
+                && msgScroll != null && insideView(msgScroll, e.getRawX(), e.getRawY()))
+            hideKeyboard();
         if (("chat".equals(screen) || "settings".equals(screen)
                 || "moments".equals(screen) || "compose".equals(screen)
                 || "chatinfo".equals(screen) || "profile".equals(screen)
@@ -663,13 +671,12 @@ public class MainActivity extends Activity {
             switch (e.getAction()) {
                 case MotionEvent.ACTION_DOWN:
                     touchDownX = e.getRawX();
-                    edgeTracking = touchDownX < dp(36) || touchDownX > w - dp(36);
+                    edgeTracking = touchDownX < dp(28); // 微信只有左边缘返回，右边缘不触发
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (edgeTracking) {
                         float dx = e.getRawX() - touchDownX;
-                        if (touchDownX < dp(36)) rootView.setTranslationX(Math.max(0, dx));
-                        else rootView.setTranslationX(Math.min(0, dx));
+                        rootView.setTranslationX(Math.max(0, dx));
                     }
                     break;
                 case MotionEvent.ACTION_UP:
@@ -727,7 +734,10 @@ public class MainActivity extends Activity {
     }
 
     private void goBack() {
-        if ("game".equals(screen)) showGames();
+        hideKeyboard();
+        if ("chat".equals(screen) && (emojiPanelOpen || plusPanelOpen)) { closeChatPanels(); return; }
+        if ("search".equals(screen)) showTab(searchOriginTab);
+        else if ("game".equals(screen)) showGames();
         else if ("games".equals(screen)) showTab("discover");
         else if ("momentsnotices".equals(screen)) showMoments();
         else if ("moments".equals(screen)) {
@@ -741,15 +751,19 @@ public class MainActivity extends Activity {
             if (profileFromMoments) {
                 profileFromMoments = false;
                 showMomentsOf(momentsReturnFilter); // momentsRestoreY 还在，回到点进主页的位置
-            } else showChatInfo();
+            } else if ("chat".equals(profileOrigin)) openChat(chatReturnContact != null ? chatReturnContact : current);
+            else if ("chatinfo".equals(profileOrigin)) showChatInfo();
+            else showTab("contacts"); // 通讯录进资料页，返回回通讯录（微信逻辑）
         }
         else if ("friendsettings".equals(screen)) showProfile();
         else if ("remark".equals(screen)) showProfile();
-        else if ("settings".equals(screen) && settingsContact != null) showChatInfo();
+        else if ("settings".equals(screen)) {
+            if (settingsContact != null) showChatInfo(); else showTab("me");
+        }
         else if ("lab".equals(screen) || "favorites".equals(screen) || "about".equals(screen)) showTab("me");
         else if ("todo".equals(screen) && "diary-detail".equals(tdView)) { tdView = "my-diary"; showTodo(); }
         else if ("todo".equals(screen)) { tdMusicStop(); showList(); }
-        else if ("groupcreate".equals(screen) || "addfriend".equals(screen)) showList();
+        else if ("groupcreate".equals(screen) || "addfriend".equals(screen)) showTab(currentTab);
         else if ("historysearch".equals(screen)) showChatInfo();
         else if ("lightbox".equals(screen)) { if (lightboxFromHistory) { lightboxFromHistory = false; showHistorySearch(current); } else if (momentsFilter != null || lightboxFromMoments) showMomentsOf(momentsFilter); else openChat(current); }
         else if ("capturepreview".equals(screen)) cancelCapture();
@@ -888,7 +902,27 @@ public class MainActivity extends Activity {
         return senderPrefix + (parts.isEmpty() ? "[图片]" : parts.get(parts.size() - 1));
     }
 
+    private int totalUnread() {
+        int total = 0;
+        for (Contact c : contacts)
+            if (!prefs.getBoolean("mute_" + c.id, false)
+                    && !prefs.getBoolean("deleted_" + c.id, false)) total += unreadOf(c);
+        return total;
+    }
+    private long lastMsgTime(Contact c) {
+        JSONArray h = history(c.id);
+        long t = 0;
+        for (int i = 0; i < h.length(); i++) {
+            JSONObject o = h.optJSONObject(i);
+            if (o != null) t = Math.max(t, o.optLong("time", 0));
+        }
+        return t;
+    }
     private int unreadOf(Contact c) {
+        if (prefs.getBoolean("manual_unread_" + c.id, false)) return Math.max(1, unreadCountRaw(c));
+        return unreadCountRaw(c);
+    }
+    private int unreadCountRaw(Contact c) {
         JSONArray h = history(c.id);
         if (h.length() == 0)
             return prefs.getBoolean("read_" + c.id, false) ? 0 : c.unread;
@@ -924,6 +958,8 @@ public class MainActivity extends Activity {
             if (o != null) latest = Math.max(latest, o.optLong("time", 0));
         }
         prefs.edit().putBoolean("read_" + c.id, true)
+                .putBoolean("manual_unread_" + c.id, false)
+                .remove("hidden_at_" + c.id)
                 .putLong("last_read_" + c.id, latest).apply();
     }
 
@@ -931,13 +967,14 @@ public class MainActivity extends Activity {
 
     private void showTab(String tab) {
         screen = "list";
+        currentTab = tab;
+        emojiPanelOpen = false; plusPanelOpen = false;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(pageBackground());
 
         if ("wechat".equals(tab)) {
-            int total = 0;
-            for (Contact c : contacts) total += unreadOf(c);
+            int total = totalUnread();
             root.addView(topBar(total > 0 ? "微信(" + total + ")" : "微信", false,
                     v -> showPlusMenu(v), "＋"));
 
@@ -948,7 +985,7 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
             sp.setMargins(dp(14), dp(2), dp(14), dp(8));
             search.setLayoutParams(sp);
-            search.setOnClickListener(v -> toast("小猫们都在下面啦，点一个就能聊"));
+            search.setOnClickListener(v -> showSearch("wechat"));
             root.addView(search);
 
             ScrollView scroll = new ScrollView(this);
@@ -962,6 +999,15 @@ public class MainActivity extends Activity {
             root.addView(scroll);
         } else if ("contacts".equals(tab)) {
             root.addView(topBar("通讯录", false, v -> showPlusMenu(v), "＋"));
+            TextView csearch = tv("🔍  搜索", 14, GREY, false);
+            csearch.setGravity(Gravity.CENTER);
+            csearch.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 6));
+            LinearLayout.LayoutParams csp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+            csp.setMargins(dp(14), dp(2), dp(14), dp(8));
+            csearch.setLayoutParams(csp);
+            csearch.setOnClickListener(v -> showSearch("contacts"));
+            root.addView(csearch);
             FrameLayout frame = new FrameLayout(this);
             frame.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
@@ -983,6 +1029,7 @@ public class MainActivity extends Activity {
                 return cmp != 0 ? cmp : displayName(a).compareTo(displayName(b));
             });
             String lastLetter = "";
+            final java.util.Map<String, View> letterHeads = new java.util.HashMap<>();
             for (Contact c : sorted) {
                 String letter = contactLetter(c);
                 if (!letter.equals(lastLetter)) {
@@ -991,6 +1038,7 @@ public class MainActivity extends Activity {
                     if (!glassTheme()) head.setBackgroundColor(BG);
                     head.setPadding(dp(16), dp(6), dp(16), dp(6));
                     list.addView(head);
+                    letterHeads.put(letter, head);
                 }
                 list.addView(contactRowSimple(c));
             }
@@ -1008,8 +1056,28 @@ public class MainActivity extends Activity {
             for (String letter : letters) {
                 TextView lt = tv(letter, 11, GREY, false);
                 lt.setGravity(Gravity.CENTER);
+                lt.setPadding(0, dp(1), 0, dp(1));
+                // 微信：点/滑字母索引跳到对应分组
+                lt.setOnClickListener(v -> {
+                    View head = letterHeads.get(letter);
+                    if (head != null) scroll.post(() -> scroll.smoothScrollTo(0, head.getTop()));
+                    else if ("↑".equals(letter)) scroll.post(() -> scroll.smoothScrollTo(0, 0));
+                });
                 index.addView(lt);
             }
+            index.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_MOVE
+                        || e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    int idx = (int) (e.getY() / Math.max(1, v.getHeight()) * letters.length);
+                    if (idx >= 0 && idx < letters.length) {
+                        View head = letterHeads.get(letters[idx]);
+                        if (head != null) scroll.scrollTo(0, head.getTop());
+                        else if (idx == 0) scroll.scrollTo(0, 0);
+                    }
+                    return true;
+                }
+                return false;
+            });
             frame.addView(index);
             root.addView(frame);
         } else if ("discover".equals(tab)) {
@@ -4885,8 +4953,16 @@ public class MainActivity extends Activity {
         avatarWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(56)));
         avatarWrap.addView(avatarView(c, 52));
         int unread = unreadOf(c);
-        if (unread > 0) {
-            TextView badge = tv(String.valueOf(unread), 11, Color.WHITE, true);
+        boolean muted = prefs.getBoolean("mute_" + c.id, false);
+        if (unread > 0 && muted) {
+            // 微信：免打扰未读是灰色小圆点，不显示数字
+            TextView badge = tv("", 6, Color.WHITE, true);
+            badge.setBackground(round(Color.rgb(180, 180, 180), 6));
+            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(11), dp(11));
+            bp.gravity = Gravity.TOP | Gravity.END;
+            avatarWrap.addView(badge, bp);
+        } else if (unread > 0) {
+            TextView badge = tv(unread > 99 ? "99+" : String.valueOf(unread), 11, Color.WHITE, true);
             badge.setGravity(Gravity.CENTER);
             badge.setBackground(round(Color.rgb(250, 81, 81), 10));
             FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
@@ -4905,16 +4981,250 @@ public class MainActivity extends Activity {
         String rowName = displayName(c);
         if (isGroup(c) && prefs.getBoolean("group_fold", false))
             rowName += "  [已折叠]";
-        else if (prefs.getBoolean("mute_" + c.id, false)) rowName += "  🔕";
         mid.addView(tv(rowName, 17, TEXT, false));
         TextView last = tv(lastMessage(c), 14, GREY, false);
         last.setSingleLine(true);
         last.setPadding(0, dp(3), 0, 0);
         mid.addView(last);
         row.addView(mid);
-        row.addView(tv(lastTimeOf(c), 12, GREY, false));
+        LinearLayout rightCol = new LinearLayout(this);
+        rightCol.setOrientation(LinearLayout.VERTICAL);
+        rightCol.setGravity(Gravity.END);
+        rightCol.addView(tv(lastTimeOf(c), 12, GREY, false));
+        if (muted) {
+            TextView bell = tv("🔕", 11, GREY, false);
+            bell.setGravity(Gravity.END);
+            bell.setPadding(0, dp(4), 0, 0);
+            rightCol.addView(bell);
+        }
+        row.addView(rightCol);
         row.setOnClickListener(v -> openChat(c));
-        return row;
+        row.setOnLongClickListener(v -> { showChatListMenu(c); return true; });
+        return swipeWrap(c, row);
+    }
+
+    /** 微信聊天列表左滑：标为已读/未读、不显示、删除。 */
+    private LinearLayout swipeWrap(Contact c, LinearLayout content) {
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(dp(216),
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        ap.gravity = Gravity.END;
+        actions.setLayoutParams(ap);
+        boolean unread = unreadOf(c) > 0;
+        String[][] btns = {{unread ? "标为已读" : "标为未读", "#5B8DEF"},
+                {"不显示", "#F5A623"}, {"删除", "#FA5151"}};
+        for (String[] b : btns) {
+            TextView btn = tv(b[0], 14, Color.WHITE, false);
+            btn.setGravity(Gravity.CENTER);
+            btn.setBackgroundColor(Color.parseColor(b[1]));
+            btn.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            btn.setOnClickListener(v -> {
+                if (b[0].startsWith("标为")) {
+                    if (unread) markChatRead(c);
+                    else prefs.edit().putBoolean("manual_unread_" + c.id, true).apply();
+                    showList();
+                } else if ("不显示".equals(b[0])) {
+                    prefs.edit().putLong("hidden_at_" + c.id, System.currentTimeMillis()).apply();
+                    toast("已不显示，有新消息会回来");
+                    showList();
+                } else deleteChatConfirm(c);
+            });
+            actions.addView(btn);
+        }
+        wrap.addView(actions);
+        if (glassTheme()) content.setBackground(glassInset(16, isPinned(c) ? 245 : 235, 12, 3));
+        else if (content.getBackground() == null) content.setBackgroundColor(cardColor());
+        wrap.addView(content);
+        final float[] down = new float[2];
+        final boolean[] dragging = new boolean[1];
+        content.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    down[0] = e.getRawX(); down[1] = e.getRawY(); dragging[0] = false;
+                    if (openSwipeContent != null && openSwipeContent != content) {
+                        openSwipeContent.animate().translationX(0).setDuration(160).start();
+                        openSwipeContent = null;
+                    }
+                    break;
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = e.getRawX() - down[0], dy = e.getRawY() - down[1];
+                    if (!dragging[0] && Math.abs(dx) > dp(12) && Math.abs(dx) > Math.abs(dy) * 1.6f) {
+                        dragging[0] = true;
+                        if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    if (dragging[0]) {
+                        float base = openSwipeContent == content ? -dp(216) : 0;
+                        content.setTranslationX(Math.max(-dp(216), Math.min(0, base + dx)));
+                        return true;
+                    }
+                    break;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (dragging[0]) {
+                        boolean open = content.getTranslationX() < -dp(70);
+                        content.animate().translationX(open ? -dp(216) : 0).setDuration(160).start();
+                        openSwipeContent = open ? content : null;
+                        return true;
+                    }
+                    if (openSwipeContent == content) {
+                        content.animate().translationX(0).setDuration(160).start();
+                        openSwipeContent = null;
+                        return true;
+                    }
+                    break;
+            }
+            return false;
+        });
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.addView(wrap);
+        return outer;
+    }
+
+    /** 微信聊天列表长按菜单。 */
+    private void showChatListMenu(Contact c) {
+        boolean pinned = isPinned(c);
+        boolean muted = prefs.getBoolean("mute_" + c.id, false);
+        boolean unread = unreadOf(c) > 0;
+        String[] items = {pinned ? "取消置顶" : "置顶聊天",
+                unread ? "标为已读" : "标为未读",
+                muted ? "取消消息免打扰" : "消息免打扰",
+                "删除该聊天"};
+        new AlertDialog.Builder(this).setItems(items, (d, which) -> {
+            if (which == 0) prefs.edit().putBoolean("pinned_" + c.id, !pinned).apply();
+            else if (which == 1) {
+                if (unread) markChatRead(c);
+                else prefs.edit().putBoolean("manual_unread_" + c.id, true).apply();
+            } else if (which == 2) prefs.edit().putBoolean("mute_" + c.id, !muted).apply();
+            else { deleteChatConfirm(c); return; }
+            showList();
+        }).show();
+    }
+    private void deleteChatConfirm(Contact c) {
+        new AlertDialog.Builder(this)
+                .setMessage("删除和" + displayName(c) + "的聊天？聊天记录会一起删掉，联系人还在通讯录里。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", (d, w) -> {
+                    saveHistory(c.id, new JSONArray());
+                    prefs.edit().putLong("hidden_at_" + c.id, System.currentTimeMillis())
+                            .putBoolean("manual_unread_" + c.id, false).apply();
+                    toast("删掉啦");
+                    showList();
+                }).show();
+    }
+
+
+    /** 微信搜索：搜联系人 + 聊天记录关键词，点结果直达。 */
+    private void showSearch(String originTab) {
+        screen = "search";
+        searchOriginTab = originTab;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(topBackground());
+        bar.setPadding(dp(14), dp(8), dp(6), dp(8));
+        EditText kw = new EditText(this);
+        kw.setHint("搜索");
+        kw.setTextSize(16);
+        kw.setSingleLine(true);
+        kw.setBackground(glassTheme() ? glassDrawable(18, 215) : round(Color.WHITE, 6));
+        kw.setPadding(dp(14), dp(8), dp(14), dp(8));
+        kw.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        bar.addView(kw);
+        TextView cancel = tv("取消", 16, TEXT, false);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(40)));
+        cancel.setOnClickListener(v -> { hideKeyboard(); showTab(searchOriginTab); });
+        bar.addView(cancel);
+        root.addView(bar);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        if (!glassTheme()) box.setBackgroundColor(cardColor());
+        scroll.addView(box);
+        root.addView(scroll);
+        Runnable render = () -> {
+            box.removeAllViews();
+            String q = kw.getText().toString().trim();
+            if (q.isEmpty()) {
+                TextView hint = tv("搜小猫名字，或者聊天里说过的话", 14, GREY, false);
+                hint.setGravity(Gravity.CENTER);
+                hint.setPadding(dp(20), dp(36), dp(20), dp(20));
+                box.addView(hint);
+                return;
+            }
+            boolean any = false;
+            for (Contact c : visibleContacts()) {
+                if (displayName(c).contains(q) || c.name.contains(q)) {
+                    any = true;
+                    box.addView(contactRowSimple(c));
+                }
+            }
+            for (Contact c : visibleContacts()) {
+                JSONArray h = history(c.id);
+                int hit = 0; String lastHit = ""; long lastHitTime = 0;
+                for (int i = 0; i < h.length(); i++) {
+                    JSONObject o = h.optJSONObject(i);
+                    if (o == null) continue;
+                    String content = o.optString("content");
+                    if (content.contains(q) && !content.startsWith("[")) {
+                        hit++; lastHit = content; lastHitTime = o.optLong("time", 0);
+                    }
+                }
+                if (hit > 0) {
+                    any = true;
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    if (glassTheme()) { row.setBackground(glassInset(16, 200, 12, 3)); row.setElevation(dp(2)); }
+                    row.setPadding(dp(glassTheme() ? 26 : 14), dp(9), dp(glassTheme() ? 26 : 14), dp(9));
+                    row.addView(avatarView(c, 44));
+                    LinearLayout mid = new LinearLayout(this);
+                    mid.setOrientation(LinearLayout.VERTICAL);
+                    mid.setPadding(dp(12), 0, 0, 0);
+                    mid.addView(tv(displayName(c), 16, TEXT, false));
+                    TextView sub = tv(hit + "条相关聊天记录 · " + lastHit, 13, GREY, false);
+                    sub.setSingleLine(true);
+                    sub.setPadding(0, dp(3), 0, 0);
+                    mid.addView(sub);
+                    row.addView(mid);
+                    final String hitContent = lastHit; final long hitTime = lastHitTime;
+                    row.setOnClickListener(v -> {
+                        locateMsgTime = hitTime; locateMsgContent = hitContent;
+                        hideKeyboard(); openChat(c);
+                    });
+                    box.addView(row);
+                }
+            }
+            if (!any) {
+                TextView none = tv("没搜到，换个词试试", 14, GREY, false);
+                none.setGravity(Gravity.CENTER);
+                none.setPadding(dp(20), dp(36), dp(20), dp(20));
+                box.addView(none);
+            }
+        };
+        kw.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence cs, int a, int b, int c) {}
+            public void onTextChanged(CharSequence cs, int a, int b, int c) { render.run(); }
+            public void afterTextChanged(Editable e) {}
+        });
+        render.run();
+        setRoot(root);
+        kw.requestFocus();
+        kw.postDelayed(() -> {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(kw, InputMethodManager.SHOW_IMPLICIT);
+        }, 120);
     }
 
     private LinearLayout bottomTabs(String active) {
@@ -4952,8 +5262,7 @@ public class MainActivity extends Activity {
             iconWrap.setLayoutParams(wp);
             iconWrap.addView(icon);
             if ("wechat".equals(item[0])) {
-                int total = 0;
-                for (Contact c : contacts) total += unreadOf(c);
+                int total = totalUnread();
                 if (total > 0) {
                     TextView badge = tv(String.valueOf(total), 10, Color.WHITE, true);
                     badge.setGravity(Gravity.CENTER);
@@ -5106,11 +5415,48 @@ public class MainActivity extends Activity {
                         && !prefs.getBoolean("deleted_" + GROUP_ID, false)) openChat(g);
                 else showGroupCreate();
             }
-            else toast("这里还没小猫，先去聊天嘛");
+            else if ("标签".equals(title)) showTagList();
+            else if ("仅聊天的朋友".equals(title)) showChatOnlyList();
         });
         return row;
     }
 
+    private void showTagList() {
+        screen = "search"; searchOriginTab = "contacts";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar("标签", true, null, ""));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        if (!glassTheme()) box.setBackgroundColor(cardColor());
+        java.util.Map<String, Integer> tags = new java.util.TreeMap<>();
+        for (Contact c : visibleContacts()) {
+            String tag = prefs.getString("tag_" + c.id, "");
+            if (tag.isEmpty()) tag = "小猫朋友";
+            tags.put(tag, tags.containsKey(tag) ? tags.get(tag) + 1 : 1);
+        }
+        for (java.util.Map.Entry<String, Integer> e : tags.entrySet())
+            box.addView(menuRow(e.getKey(), e.getValue() + "只小猫", v -> showTab("contacts")));
+        root.addView(box);
+        setRoot(root);
+    }
+    private void showChatOnlyList() {
+        screen = "search"; searchOriginTab = "contacts";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar("仅聊天的朋友", true, null, ""));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        if (!glassTheme()) box.setBackgroundColor(cardColor());
+        TextView hint = tv("小猫们都对你公开朋友圈，这里先空着", 14, GREY, false);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(dp(20), dp(36), dp(20), dp(20));
+        box.addView(hint);
+        root.addView(box);
+        setRoot(root);
+    }
     private LinearLayout contactRowSimple(Contact c) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -5123,7 +5469,7 @@ public class MainActivity extends Activity {
         row.addView(t);
         row.setOnClickListener(v -> {
             if (isGroup(c)) openChat(c);
-            else { current = c; showProfile(); }
+            else { current = c; profileOrigin = "contacts"; showProfile(); }
         });
         return row;
     }
@@ -5519,6 +5865,136 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && getCurrentFocus() != null)
+                imm.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(), 0);
+        } catch (Exception ignored) {}
+    }
+    private void showKeyboard() {
+        if (input == null) return;
+        input.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+    }
+    /** 微信逻辑：面板原地开合，不重建聊天页，滚动位置和草稿都不动。 */
+    private void closeChatPanels() {
+        emojiPanelOpen = false; plusPanelOpen = false;
+        if (emojiPanelView != null && emojiPanelView.getParent() != null)
+            ((ViewGroup) emojiPanelView.getParent()).removeView(emojiPanelView);
+        if (plusPanelView != null && plusPanelView.getParent() != null)
+            ((ViewGroup) plusPanelView.getParent()).removeView(plusPanelView);
+        emojiPanelView = null; plusPanelView = null;
+    }
+    private void toggleEmojiPanel(Contact c) {
+        if (emojiPanelOpen) { closeChatPanels(); showKeyboard(); return; }
+        closeChatPanels();
+        hideKeyboard();
+        emojiPanelOpen = true;
+        emojiPanelView = emojiPanel(c);
+        if (chatRoot != null) chatRoot.addView(emojiPanelView);
+        scrollBottom();
+    }
+    private void togglePlusPanel(Contact c) {
+        if (plusPanelOpen) { closeChatPanels(); return; }
+        closeChatPanels();
+        hideKeyboard();
+        plusPanelOpen = true;
+        plusPanelView = plusPanel(c);
+        if (chatRoot != null) chatRoot.addView(plusPanelView);
+        scrollBottom();
+    }
+    /** 微信加号面板：网格入口，和表情盘等高切换不跳动。 */
+    private LinearLayout plusPanel(Contact c) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        if (glassTheme()) panel.setBackground(glassBar()); else panel.setBackgroundColor(Color.rgb(247,247,247));
+        panel.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
+        panel.setPadding(dp(18), dp(20), dp(18), dp(10));
+        String[][] items = {{"◎","拍摄"},{"▦","相册"},{"✎","让他画一张"}};
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (String[] it : items) {
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            cell.setLayoutParams(new LinearLayout.LayoutParams(dp(84), ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView icon = tv(it[0], 26, TEXT, false);
+            icon.setGravity(Gravity.CENTER);
+            icon.setBackground(glassTheme() ? glassState(16, 200) : round(Color.WHITE, 14));
+            icon.setLayoutParams(new LinearLayout.LayoutParams(dp(60), dp(60)));
+            cell.addView(icon);
+            TextView label = tv(it[1], 13, GREY, false);
+            label.setGravity(Gravity.CENTER);
+            label.setPadding(0, dp(7), 0, 0);
+            cell.addView(label);
+            cell.setOnClickListener(v -> {
+                closeChatPanels();
+                if ("拍摄".equals(it[1])) showCaptureSheet(c);
+                else if ("相册".equals(it[1])) {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("image/*");
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    try { startActivityForResult(intent, 1007); }
+                    catch (Exception e) { toast("相册打不开"); }
+                } else {
+                    EditText promptInput = new EditText(this);
+                    promptInput.setHint("想让他画什么？");
+                    new AlertDialog.Builder(this).setTitle("让他画一张")
+                            .setView(promptInput)
+                            .setPositiveButton("画", (d2, w2) -> {
+                                String prompt = promptInput.getText().toString().trim();
+                                if (!prompt.isEmpty()) generateAndSendImage(c, prompt);
+                            }).setNegativeButton("取消", null).show();
+                }
+            });
+            row.addView(cell);
+        }
+        panel.addView(row);
+        return panel;
+    }
+    /** 微信引用：输入框上方引用条，可取消，发送时带上引用。 */
+    private void showQuoteBar(String text) {
+        quoteText = text;
+        if (quoteBarView != null && quoteBarView.getParent() != null)
+            ((ViewGroup) quoteBarView.getParent()).removeView(quoteBarView);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(glassTheme() ? Color.argb(200, 248, 251, 253) : Color.rgb(240,240,240));
+        bar.setPadding(dp(14), dp(7), dp(8), dp(7));
+        String q = text.replaceAll("\\[表情包:[^\\]]+\\]", "[表情]")
+                .replaceAll("\\[图片[^\\]]*\\][^ ]*", "[图片]")
+                .replaceAll("\\[视频\\]\\S*", "[视频]");
+        if (q.length() > 42) q = q.substring(0, 42) + "…";
+        TextView t = tv("引用：" + q, 13, GREY, false);
+        t.setSingleLine(true);
+        t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        bar.addView(t);
+        TextView x = tv("✕", 15, GREY, false);
+        x.setGravity(Gravity.CENTER);
+        x.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(30)));
+        x.setOnClickListener(v -> clearQuote());
+        bar.addView(x);
+        quoteBarView = bar;
+        if (chatRoot != null) {
+            int idx = chatRoot.getChildCount();
+            // 插在输入栏上方（面板若开着在最后，引用条在面板之上、输入栏之下也可）
+            chatRoot.addView(bar, Math.max(0, idx - ((emojiPanelOpen || plusPanelOpen) ? 2 : 1)));
+        }
+        showKeyboard();
+    }
+    private void clearQuote() {
+        quoteText = "";
+        if (quoteBarView != null && quoteBarView.getParent() != null)
+            ((ViewGroup) quoteBarView.getParent()).removeView(quoteBarView);
+        quoteBarView = null;
+    }
+
     private void openChatKeepPanel(Contact c) {
         String draft = input == null ? "" : input.getText().toString();
         openChat(c);
@@ -5549,9 +6025,11 @@ public class MainActivity extends Activity {
         tabScroll.addView(tabRow);
         panel.addView(tabScroll);
 
+        panel.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
         ScrollView scroll = new ScrollView(this);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(250)));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(box);
@@ -6533,11 +7011,14 @@ public class MainActivity extends Activity {
     private void openChat(Contact c) {
         current = c;
         screen = "chat";
+        emojiPanelOpen = false; plusPanelOpen = false;
+        emojiPanelView = null; plusPanelView = null; quoteText = ""; quoteBarView = null;
         startRelayPolling(c);
         final long prevRead = prefs.getLong("last_read_" + c.id, 0);
         markChatRead(c);
 
         LinearLayout root = new LinearLayout(this);
+        chatRoot = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(pageBackground());
         String bgUri = prefs.getString("chat_bg_" + c.id, "");
@@ -6628,12 +7109,14 @@ public class MainActivity extends Activity {
         input.setPadding(dp(14), dp(9), dp(14), dp(9));
         input.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         inputBar.addView(input);
+        input.setOnClickListener(v -> { if (emojiPanelOpen || plusPanelOpen) closeChatPanels(); });
+
 
         ImageView emoji = new ImageView(this);
         emoji.setImageResource(R.drawable.icon_emoji);
         emoji.setPadding(dp(4), dp(4), dp(4), dp(4));
         emoji.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-        emoji.setOnClickListener(v -> { emojiPanelOpen = !emojiPanelOpen; openChatKeepPanel(c); });
+        emoji.setOnClickListener(v -> toggleEmojiPanel(c));
         emojiButtonView = emoji;
         if (glassTheme()) { emoji.setBackground(glassState(19, 140)); emoji.setColorFilter(GLASS_DEEP); }
         inputBar.addView(emoji);
@@ -6642,31 +7125,8 @@ public class MainActivity extends Activity {
         plus.setImageResource(R.drawable.icon_plus);
         plus.setPadding(dp(4), dp(4), dp(4), dp(4));
         plus.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-        plus.setOnClickListener(v -> {
-            String[] options = {"拍摄", "发送图片", "让他画一张"};
-            new AlertDialog.Builder(this).setItems(options, (d, which) -> {
-                if (which == 0) {
-                    showCaptureSheet(c);
-                } else if (which == 1) {
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("image/*");
-                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                    try { startActivityForResult(intent, 1007); }
-                    catch (Exception e) { toast("相册打不开"); }
-                } else {
-                    EditText promptInput = new EditText(this);
-                    promptInput.setHint("想让他画什么？");
-                    new AlertDialog.Builder(this).setTitle("让他画一张")
-                            .setView(promptInput)
-                            .setPositiveButton("画", (d2, w2) -> {
-                                String prompt = promptInput.getText().toString().trim();
-                                if (!prompt.isEmpty()) generateAndSendImage(c, prompt);
-                            }).setNegativeButton("取消", null).show();
-                }
-            }).show();
-        });
+        plus.setOnClickListener(v -> togglePlusPanel(c));
+        plusButtonView = plus;
         if (glassTheme()) { plus.setBackground(glassState(19, 140)); plus.setColorFilter(GLASS_DEEP); }
         inputBar.addView(plus);
 
@@ -6700,11 +7160,6 @@ public class MainActivity extends Activity {
             public void afterTextChanged(Editable e) {}
         });
         root.addView(inputBar);
-        emojiPanelView = null;
-        if (emojiPanelOpen) {
-            emojiPanelView = emojiPanel(c);
-            root.addView(emojiPanelView);
-        }
 
         setRoot(root);
         if (locateMsgTime > 0 && locateChild >= 0 && locateChild < msgBox.getChildCount()) {
@@ -6938,9 +7393,11 @@ public class MainActivity extends Activity {
             ap.rightMargin = dp(8);
             av.setLayoutParams(ap);
             av.setOnClickListener(v -> {
-                if (isGroup(current) && sender != null)
-                    toast("这是" + displayName(sender) + "，点右上角看群成员");
-                else showChatInfo();
+                // 微信：点头像进资料页
+                profileOrigin = "chat";
+                chatReturnContact = current;
+                if (isGroup(current) && sender != null) current = sender;
+                showProfile();
             });
             row.addView(av);
             row.addView(wrapGroupNick(bubble, sender));
@@ -7051,11 +7508,13 @@ public class MainActivity extends Activity {
             actionList.add("添加到表情");
         if (text.startsWith("[视频]"))
             actionList.add("保存视频");
+        if (mine && recallable(text)) actionList.add(0, "撤回");
         String[] actions = actionList.toArray(new String[0]);
         new AlertDialog.Builder(this)
                 .setTitle("消息")
                 .setItems(actions, (d, which) -> {
                     switch (actions[which]) {
+                        case "撤回": recallMessage(text); break;
                         case "复制": {
                             android.content.ClipboardManager cm =
                                     (android.content.ClipboardManager)
@@ -7081,15 +7540,7 @@ public class MainActivity extends Activity {
                         }
                         case "删除": deleteMessages(new String[]{text}); break;
                         case "多选": multiSelect(); break;
-                        case "引用":
-                            if (input != null) {
-                                String q = text.length() > 30
-                                        ? text.substring(0, 30) + "…" : text;
-                                input.setText("「" + q + "」\n");
-                                input.setSelection(input.getText().length());
-                                input.requestFocus();
-                            }
-                            break;
+                        case "引用": showQuoteBar(text); break;
                         case "提醒": remindMessage(text); break;
                         case "朗读":
                             if (tts == null) tts = new android.speech.tts.TextToSpeech(this,
@@ -7180,6 +7631,42 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
+    /** 微信撤回：自己发的、2 分钟内。 */
+    private boolean recallable(String text) {
+        JSONArray h = history(current.id);
+        for (int i = h.length() - 1; i >= 0; i--) {
+            JSONObject o = h.optJSONObject(i);
+            if (o != null && "user".equals(o.optString("role"))
+                    && text.equals(o.optString("content")))
+                return System.currentTimeMillis() - o.optLong("time", 0) <= 2 * 60 * 1000L;
+        }
+        return false;
+    }
+    private void recallMessage(String text) {
+        JSONArray h = history(current.id);
+        for (int i = h.length() - 1; i >= 0; i--) {
+            JSONObject o = h.optJSONObject(i);
+            if (o != null && "user".equals(o.optString("role"))
+                    && text.equals(o.optString("content"))) {
+                if (System.currentTimeMillis() - o.optLong("time", 0) > 2 * 60 * 1000L) {
+                    toast("超过 2 分钟啦，撤不回了"); return;
+                }
+                try {
+                    o.put("role", "system");
+                    o.put("content", "你撤回了一条消息");
+                } catch (Exception ignored) {}
+                saveHistory(current.id, h);
+                openChat(current);
+                if (!text.startsWith("[")) {
+                    // 微信：撤回后可重新编辑（2 分钟内），把原文放回输入框
+                    input.setText(text);
+                    input.setSelection(text.length());
+                    toast("已撤回，原文放回输入框啦");
+                } else toast("已撤回");
+                return;
+            }
+        }
+    }
     private void forwardMessages(String[] texts) {
         java.util.List<Contact> targets = visibleContacts();
         String[] names = new String[targets.size()];
@@ -7551,6 +8038,11 @@ public class MainActivity extends Activity {
     private void sendMessage() {
         String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
+        if (!quoteText.isEmpty()) {
+            String q = quoteText.length() > 42 ? quoteText.substring(0, 42) + "…" : quoteText;
+            text = "「" + q + "」\n" + text;
+            clearQuote();
+        }
         input.setText("");
         Contact c = current;
         JSONArray h = history(c.id);
@@ -7563,14 +8055,15 @@ public class MainActivity extends Activity {
         saveHistory(c.id, h);
         addBubble(true, text, false);
         addReadLabel(false, true);
-        if (isGroup(c)) { groupReply(c, text); return; }
+        final String sentText = text;
+        if (isGroup(c)) { groupReply(c, sentText); return; }
         if (relayEnabled(c)) { sendViaRelay(c, text); return; }
         TextView typing = addBubble(false, "正在输入…", true);
 
         new Thread(() -> {
             String reply;
             try {
-                reply = hasApi() ? callApi(c, h) : localReply(c, text, h);
+                reply = hasApi() ? callApi(c, h) : localReply(c, sentText, h);
             } catch (Exception e) {
                 reply = "唔，API 那边没接通（" + shortError(e) + "）。去「我 → API 设置」检查一下地址、Key 和模型，或者先关掉 Key 用本地小猫陪你聊。";
             }
@@ -10759,9 +11252,16 @@ public class MainActivity extends Activity {
 
     private List<Contact> visibleContacts() {
         List<Contact> out = new ArrayList<>();
-        for (Contact c : contacts)
-            if (!prefs.getBoolean("deleted_" + c.id, false)) out.add(c);
-        out.sort((a, b) -> Boolean.compare(isPinned(b), isPinned(a)));
+        for (Contact c : contacts) {
+            if (prefs.getBoolean("deleted_" + c.id, false)) continue;
+            long hiddenAt = prefs.getLong("hidden_at_" + c.id, 0);
+            if (hiddenAt > 0 && lastMsgTime(c) <= hiddenAt) continue; // 不显示/删除后有新消息才回来
+            out.add(c);
+        }
+        out.sort((a, b) -> {
+            int cmp = Boolean.compare(isPinned(b), isPinned(a));
+            return cmp != 0 ? cmp : Long.compare(lastMsgTime(b), lastMsgTime(a));
+        });
         return out;
     }
 
@@ -11400,7 +11900,7 @@ public class MainActivity extends Activity {
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(6), 0, 0);
         person.addView(name);
-        person.setOnClickListener(v -> showProfile());
+        person.setOnClickListener(v -> { profileOrigin = "chatinfo"; showProfile(); });
         head.addView(person);
         TextView add = tv("＋", 30, GREY, false);
         add.setGravity(Gravity.CENTER);
