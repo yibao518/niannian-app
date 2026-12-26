@@ -522,6 +522,15 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("niannian", MODE_PRIVATE);
         if (!prefs.getBoolean("theme_glass_migrated", false))
             prefs.edit().putInt("theme_id", 7).putBoolean("theme_glass_migrated", true).apply();
+        // v7.40：念念音色改少年感，旧的低沉预设/音调语速一次性重置为云希默认
+        if (!prefs.getBoolean("voice_boyish_migrated", false)) {
+            SharedPreferences.Editor ed = prefs.edit()
+                    .putBoolean("voice_boyish_migrated", true)
+                    .remove("voice_pitch_niannian").remove("voice_rate_niannian");
+            if ("preset:deep".equals(prefs.getString("voice_name_niannian", "")))
+                ed.remove("voice_name_niannian");
+            ed.apply();
+        }
         if (prefs.getString("update_url", "").trim().isEmpty())
             prefs.edit().putString("update_url",
                     "https://raw.githubusercontent.com/yibao518/niannian-app/main/update.json").apply();
@@ -7676,10 +7685,15 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------- 小猫语音消息（系统 TTS，不克隆真人/角色声音） ----------
+    // ---------- 小猫语音消息（在线音色/系统 TTS，不克隆真人/角色声音） ----------
     private boolean ttsReady = false;
     private String playingVoiceKey = null;
     private View playingVoiceIcon = null;
+    private android.media.MediaPlayer voicePlayer = null;
+    private String voicePlayerUtterance = null;
+    // 系统 TTS 念失败时按 utteranceId 退在线合成
+    private final java.util.Map<String, Runnable> voiceFallbacks =
+            new java.util.HashMap<>();
     private final android.os.Handler voiceHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable voiceAnim = null;
@@ -7719,10 +7733,15 @@ public class MainActivity extends Activity {
                             new android.speech.tts.UtteranceProgressListener() {
                         @Override public void onStart(String id) {}
                         @Override public void onDone(String id) {
+                            voiceFallbacks.remove(id);
                             runOnUiThread(() -> stopVoiceAnim(id));
                         }
                         @Override public void onError(String id) {
-                            runOnUiThread(() -> stopVoiceAnim(id));
+                            Runnable fb = voiceFallbacks.remove(id);
+                            runOnUiThread(() -> {
+                                if (fb != null) fb.run();
+                                else stopVoiceAnim(id);
+                            });
                         }
                     });
                     java.util.List<Runnable> cbs =
@@ -7832,7 +7851,8 @@ public class MainActivity extends Activity {
         java.util.List<android.speech.tts.Voice> voices = chineseVoices();
         if (voices.isEmpty()) return null;
         String want = voiceNameFor(catId);
-        if (want.startsWith("preset:")) return null; // 内置预设走系统默认引擎
+        if (want.startsWith("preset:") || want.startsWith("online:"))
+            return null; // 预设走系统默认引擎，在线音色不走系统
         if (!want.isEmpty())
             for (android.speech.tts.Voice v : voices)
                 if (want.equals(v.getName())) return v;
@@ -7867,14 +7887,33 @@ public class MainActivity extends Activity {
     private void speakWithCatVoice(String text, String catId, String utteranceId,
                                    Float pitchOverride, Float rateOverride,
                                    String voiceNameOverride) {
+        final float pitch = pitchOverride != null ? pitchOverride : voicePitchFor(catId);
+        final float rate = rateOverride != null ? rateOverride : voiceRateFor(catId);
+        String want = voiceNameOverride != null && !voiceNameOverride.isEmpty()
+                ? voiceNameOverride : voiceNameFor(catId);
+        // 选了在线音色：直接在线合成（云希少年感等），不依赖手机系统语音
+        if (want.startsWith("online:")) {
+            String vid = want.substring("online:".length());
+            if (OnlineVoice.isOnlineVoice(vid)) {
+                speakOnline(text, catId, utteranceId, vid, pitch, rate);
+                return;
+            }
+        }
+        final String wantFinal = want;
         ensureTts(() -> {
             try {
+                java.util.List<android.speech.tts.Voice> voices = chineseVoices();
+                // 手机没中文音色（试听没声的根因）：退在线音色，预设的音调语速照样生效
+                if (voices.isEmpty()) {
+                    speakOnline(text, catId, utteranceId,
+                            OnlineVoice.defaultFor(catId), pitch, rate);
+                    return;
+                }
                 android.speech.tts.Voice v = null;
-                boolean preset = voiceNameOverride != null
-                        && voiceNameOverride.startsWith("preset:");
-                if (!preset && voiceNameOverride != null && !voiceNameOverride.isEmpty()) {
-                    for (android.speech.tts.Voice cand : chineseVoices())
-                        if (voiceNameOverride.equals(cand.getName())) { v = cand; break; }
+                boolean preset = wantFinal.startsWith("preset:");
+                if (!preset && !wantFinal.isEmpty()) {
+                    for (android.speech.tts.Voice cand : voices)
+                        if (wantFinal.equals(cand.getName())) { v = cand; break; }
                 }
                 if (v == null && !preset) v = pickVoice(catId);
                 if (v != null) tts.setVoice(v);
@@ -7882,27 +7921,122 @@ public class MainActivity extends Activity {
                     int lang = tts.setLanguage(Locale.CHINA);
                     if (lang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA
                             || lang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
-                        toast("手机缺中文语音数据，去系统设置下载后再试");
-                        stopVoiceAnim(utteranceId);
+                        speakOnline(text, catId, utteranceId,
+                                OnlineVoice.defaultFor(catId), pitch, rate);
                         return;
                     }
                 }
-                tts.setPitch(pitchOverride != null ? pitchOverride : voicePitchFor(catId));
-                tts.setSpeechRate(rateOverride != null ? rateOverride : voiceRateFor(catId));
+                tts.setPitch(pitch);
+                tts.setSpeechRate(rate);
+                voiceFallbacks.put(utteranceId, () -> speakOnline(text, catId,
+                        utteranceId, OnlineVoice.defaultFor(catId), pitch, rate));
                 int r = tts.speak(CatVoice.speakable(text),
                         android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, utteranceId);
                 if (r == android.speech.tts.TextToSpeech.ERROR) {
-                    toast("这条语音没念出来，换个音色试试");
-                    stopVoiceAnim(utteranceId);
+                    voiceFallbacks.remove(utteranceId);
+                    speakOnline(text, catId, utteranceId,
+                            OnlineVoice.defaultFor(catId), pitch, rate);
                 }
             } catch (Exception e) {
-                toast("语音播放失败");
-                stopVoiceAnim(utteranceId);
+                speakOnline(text, catId, utteranceId,
+                        OnlineVoice.defaultFor(catId), pitch, rate);
             }
-        }, () -> {
-            toast("手机系统语音没准备好，先去系统设置下载中文语音");
+        }, () -> speakOnline(text, catId, utteranceId,
+                OnlineVoice.defaultFor(catId), pitch, rate));
+    }
+
+    /** 在线合成播放：Edge 音色优先，失败退百度语音，再失败明确报原因。 */
+    private void speakOnline(String text, String catId, String utteranceId,
+                             String voiceId, float pitch, float rate) {
+        stopVoicePlayer();
+        if (utteranceId != null && utteranceId.startsWith("preview"))
+            toast("正在合成语音，稍等一下");
+        final int pitchHz = Math.max(-50, Math.min(50, Math.round((pitch - 1f) * 100)));
+        final int ratePct = Math.max(-50, Math.min(50, Math.round((rate - 1f) * 100)));
+        new Thread(() -> {
+            try {
+                java.io.File cache = voiceCacheFile(text, voiceId, pitchHz, ratePct);
+                if (!cache.exists() || cache.length() < 1000) {
+                    byte[] audio;
+                    try {
+                        audio = OnlineVoice.synthesize(text, voiceId, pitchHz, ratePct);
+                    } catch (Exception edgeError) {
+                        // Edge 不通（网络/地区）退百度女声，至少有声
+                        audio = OnlineVoice.synthesizeBaidu(text, rate);
+                    }
+                    java.io.File tmp = new java.io.File(cache.getParent(),
+                            cache.getName() + ".tmp");
+                    try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+                        os.write(audio);
+                    }
+                    if (!tmp.renameTo(cache)) {
+                        try (java.io.FileOutputStream os =
+                                     new java.io.FileOutputStream(cache)) {
+                            os.write(audio);
+                        }
+                        tmp.delete();
+                    }
+                }
+                runOnUiThread(() -> playVoiceFile(cache, utteranceId));
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    toast("语音合成失败：" + shortError(e)
+                            + "，检查一下网络再试");
+                    stopVoiceAnim(utteranceId);
+                });
+            }
+        }).start();
+    }
+
+    private java.io.File voiceCacheFile(String text, String voiceId,
+                                        int pitchHz, int ratePct) throws Exception {
+        java.io.File dir = new java.io.File(getCacheDir(), "voice_cache");
+        if (!dir.exists()) dir.mkdirs();
+        String key = voiceId + "|" + pitchHz + "|" + ratePct + "|"
+                + CatVoice.colloquial(text);
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(key.getBytes("UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        for (byte b : digest) sb.append(String.format(Locale.US, "%02x", b));
+        return new java.io.File(dir, sb.toString() + ".mp3");
+    }
+
+    private void playVoiceFile(java.io.File file, String utteranceId) {
+        stopVoicePlayer();
+        try {
+            voicePlayer = new android.media.MediaPlayer();
+            voicePlayerUtterance = utteranceId;
+            voicePlayer.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            voicePlayer.setDataSource(file.getAbsolutePath());
+            voicePlayer.setOnCompletionListener(mp -> {
+                stopVoicePlayer();
+                stopVoiceAnim(utteranceId);
+            });
+            voicePlayer.setOnErrorListener((mp, what, extra) -> {
+                stopVoicePlayer();
+                toast("这条语音播不出来，删掉缓存再试");
+                stopVoiceAnim(utteranceId);
+                return true;
+            });
+            voicePlayer.prepare();
+            voicePlayer.start();
+        } catch (Exception e) {
+            stopVoicePlayer();
+            toast("语音播放失败：" + shortError(e));
             stopVoiceAnim(utteranceId);
-        });
+        }
+    }
+
+    private void stopVoicePlayer() {
+        if (voicePlayer != null) {
+            try { voicePlayer.stop(); } catch (Exception ignored) {}
+            try { voicePlayer.release(); } catch (Exception ignored) {}
+            voicePlayer = null;
+            voicePlayerUtterance = null;
+        }
     }
 
     private void stopVoiceAnim(String utteranceId) {
@@ -8020,6 +8154,7 @@ public class MainActivity extends Activity {
         bubble.setOnClickListener(v -> {
             if (voiceKey.equals(playingVoiceKey)) {
                 if (tts != null) tts.stop();
+                stopVoicePlayer();
                 stopVoiceAnim(voiceKey);
                 return;
             }
@@ -8077,7 +8212,7 @@ public class MainActivity extends Activity {
     }
 
     private String voicePreviewLine(String catId) {
-        if ("niannian".equals(catId)) return "怡宝，今天过得怎么样，我有点想你。";
+        if ("niannian".equals(catId)) return "怡宝，今天怎么样？吃饭了吗，我刚忙完。";
         if ("xiaoxiao".equals(catId)) return "哈哈哈怡宝你快看这个，笑死我了。";
         if ("tuanzi".equals(catId)) return "怡宝，团子想吃小鱼干了。";
         if ("yunyun".equals(catId)) return "困困的，但是想先跟你说句话。";
@@ -8085,7 +8220,8 @@ public class MainActivity extends Activity {
         return "怡宝，我在呢，今天也陪你聊天。";
     }
 
-    /** 音色选择页：cat 为 null 是默认音色，否则是这只猫单独的音色。 */
+    /** 音色选择页：cat 为 null 是默认音色，否则是这只猫单独的音色。
+     *  在线音色置顶立即可选可试听（不依赖手机系统语音），系统音色异步补在下面。 */
     private void showVoiceSettings(Contact cat, String origin) {
         screen = "voicesettings";
         voiceSettingsCat = cat;
@@ -8108,30 +8244,15 @@ public class MainActivity extends Activity {
         setRoot(root);
 
         TextView intro = tv(cat != null && "niannian".equals(cat.id)
-                ? "先给念念挑一个音色：下面是这台手机系统语音的中文音色，"
-                        + "点「试听」听一句，点一行就选定。默认已经往低沉男声方向挑了，"
-                        + "不喜欢就换一个，音调拉低一点会更沉。"
-                : "下面是这台手机系统语音的中文音色，点「试听」听一句，点一行就选定。"
+                ? "先给念念挑一个音色：在线音色不用手机系统语音，点「试听」就能听，"
+                        + "点一行选定。默认是云希，少年感清亮不油腻；"
+                        + "想要沉稳一点可以换云扬。"
+                : "在线音色不用手机系统语音，点「试听」就能听，点一行选定。"
                         + (cat != null ? "不单独选就跟随默认音色。" : ""),
                 13, GREY, false);
         intro.setLineSpacing(dp(2), 1f);
         box.addView(intro);
 
-        TextView loading = tv("正在找手机里的音色……", 14, GREY, false);
-        loading.setPadding(0, dp(16), 0, 0);
-        box.addView(loading);
-
-        ensureTts(
-                () -> renderVoiceSettings(box, cat, origin, catId, loading, true),
-                () -> renderVoiceSettings(box, cat, origin, catId, loading, false));
-    }
-
-    private void renderVoiceSettings(LinearLayout box, Contact cat, String origin,
-                                     String catId, TextView loading, boolean ttsOk) {
-        if (!"voicesettings".equals(screen)) return;
-        box.removeView(loading);
-        java.util.List<android.speech.tts.Voice> voices = ttsOk
-                ? chineseVoices() : new java.util.ArrayList<>();
         final String selected = prefs.getString("voice_name_" + catId, "");
         final float[] pitch = {voicePitchFor(cat != null ? cat.id : "niannian")};
         final float[] rate = {voiceRateFor(cat != null ? cat.id : "niannian")};
@@ -8146,26 +8267,10 @@ public class MainActivity extends Activity {
             float drv = prefs.getFloat("voice_rate_default", -1f);
             rate[0] = drv > 0 ? drv : 1.0f;
         }
-
-        if (!ttsOk) {
-            TextView warn = tv("手机系统语音没准备好（等了 6 秒没回应），先用下面的内置预设选，"
-                    + "试听可能没声。也可以去系统设置下载中文语音数据，回来点「重新找音色」。",
-                    14, GREY, false);
-            warn.setPadding(0, dp(16), 0, 0);
-            warn.setLineSpacing(dp(2), 1f);
-            box.addView(warn);
-        } else if (voices.isEmpty()) {
-            TextView none = tv("这台手机的系统语音没报出中文音色列表，"
-                    + "先用下面的内置预设选，小猫会用系统默认中文声音合成。",
-                    14, GREY, false);
-            none.setPadding(0, dp(16), 0, 0);
-            none.setLineSpacing(dp(2), 1f);
-            box.addView(none);
-        }
-        // 可选行登记，选中时原地更新圆点，不整页重刷（TTS 失败时重刷会再等一轮）
         final java.util.List<Object[]> selectableRows = new java.util.ArrayList<>();
         final LinearLayout[] sliderViews = new LinearLayout[2];
-        // 跟随默认（只对单独的猫）
+        final String speakCat = cat != null ? cat.id : "niannian";
+
         if (cat != null) {
             LinearLayout followRow = voiceRow("跟随默认音色", selected.isEmpty(),
                     v -> {
@@ -8178,60 +8283,45 @@ public class MainActivity extends Activity {
             selectableRows.add(new Object[]{"", "跟随默认音色", followRow});
             box.addView(followRow);
         }
-        // 内置预设：枚举不到中文音色（或 TTS 没准备好）时，用音调/语速组合区分
-        if (voices.isEmpty()) {
-            TextView presetTitle = tv("内置预设音色", 15, TEXT, true);
-            presetTitle.setPadding(0, dp(18), 0, 0);
-            box.addView(presetTitle);
-            for (String[] preset : CatVoice.PRESETS) {
-                final String presetId = preset[0];
-                final String presetLabel = preset[1];
-                final float presetPitch = Float.parseFloat(preset[2]);
-                final float presetRate = Float.parseFloat(preset[3]);
-                final String presetKey = "preset:" + presetId;
-                LinearLayout row = voiceRow(presetLabel, presetKey.equals(selected),
-                        click -> {
-                            SharedPreferences.Editor ed = prefs.edit()
-                                    .putString("voice_name_" + catId, presetKey)
-                                    .putFloat("voice_pitch_" + catId, presetPitch)
-                                    .putFloat("voice_rate_" + catId, presetRate);
-                            if (cat == null)
-                                ed.putBoolean("voice_default_for_niannian", true);
-                            ed.apply();
-                            pitch[0] = presetPitch;
-                            rate[0] = presetRate;
-                            markVoiceRowSelected(selectableRows, presetKey);
-                            syncVoiceSliders(sliderViews, pitch[0], rate[0]);
-                            toast("选好啦，" + presetLabel);
-                        },
-                        click -> speakWithCatVoice(
-                                voicePreviewLine(cat != null ? cat.id : "niannian"),
-                                cat != null ? cat.id : "niannian",
-                                "preview_" + presetKey, presetPitch, presetRate,
-                                presetKey));
-                selectableRows.add(new Object[]{presetKey, presetLabel, row});
-                box.addView(row);
-            }
-        }
-        for (android.speech.tts.Voice v : voices) {
-            final String name = v.getName();
-            String label = name
-                    + (looksMale(v) ? " · 男声" : looksFemale(v) ? " · 女声" : "");
-            box.addView(voiceRow(label, name.equals(selected),
+
+        // 在线音色：手机系统语音没中文数据时靠它出声
+        TextView onlineTitle = tv("在线音色（推荐，不用系统语音）", 15, TEXT, true);
+        onlineTitle.setPadding(0, dp(18), 0, 0);
+        box.addView(onlineTitle);
+        for (String[] voice : OnlineVoice.VOICES) {
+            final String vid = voice[0];
+            final String label = voice[1]
+                    + (vid.equals(OnlineVoice.defaultFor(speakCat)) && cat != null
+                            ? " · 默认" : "");
+            final String key = "online:" + vid;
+            LinearLayout row = voiceRow(label, key.equals(selected),
                     click -> {
                         SharedPreferences.Editor ed = prefs.edit()
-                                .putString("voice_name_" + catId, name);
+                                .putString("voice_name_" + catId, key);
                         if (cat == null)
                             ed.putBoolean("voice_default_for_niannian", true);
                         ed.apply();
-                        toast("选好啦，就是这个音色");
-                        showVoiceSettings(cat, origin);
+                        markVoiceRowSelected(selectableRows, key);
+                        toast("选好啦，" + voice[1]);
                     },
-                    click -> speakWithCatVoice(
-                            voicePreviewLine(cat != null ? cat.id : "niannian"),
-                            cat != null ? cat.id : "niannian",
-                            "preview_" + name, pitch[0], rate[0], name)));
+                    click -> speakWithCatVoice(voicePreviewLine(speakCat), speakCat,
+                            "preview_" + key, pitch[0], rate[0], key));
+            selectableRows.add(new Object[]{key, label, row});
+            box.addView(row);
         }
+
+        // 系统音色/内置预设：异步找，找到再补进来，不挡在线音色
+        LinearLayout sysBox = new LinearLayout(this);
+        sysBox.setOrientation(LinearLayout.VERTICAL);
+        TextView sysLoading = tv("正在找手机里的系统音色……", 13, GREY, false);
+        sysLoading.setPadding(0, dp(18), 0, 0);
+        sysBox.addView(sysLoading);
+        box.addView(sysBox);
+        ensureTts(
+                () -> fillSystemVoices(sysBox, cat, origin, catId, speakCat,
+                        selectableRows, sliderViews, pitch, rate, true),
+                () -> fillSystemVoices(sysBox, cat, origin, catId, speakCat,
+                        selectableRows, sliderViews, pitch, rate, false));
 
         // 音调 / 语速滑杆
         LinearLayout tune = labCard("音调和语速",
@@ -8248,26 +8338,97 @@ public class MainActivity extends Activity {
         tune.addView(sliderViews[1]);
         Button preview = bigButton("试听一句", GREEN, Color.WHITE);
         preview.setOnClickListener(v -> speakWithCatVoice(
-                voicePreviewLine(cat != null ? cat.id : "niannian"),
-                cat != null ? cat.id : "niannian",
+                voicePreviewLine(speakCat), speakCat,
                 "preview_tune", pitch[0], rate[0],
                 prefs.getString("voice_name_" + catId, "")));
         tune.addView(preview);
         box.addView(tune);
+
+        Button sysBtn = bigButton("去系统设置下载中文语音", Color.WHITE, TEXT);
+        sysBtn.setOnClickListener(v -> openTtsSettings());
+        box.addView(sysBtn);
+        Button retryBtn = bigButton("重新找系统音色", Color.WHITE, TEXT);
+        retryBtn.setOnClickListener(v -> {
+            if (tts != null) {
+                try { tts.stop(); tts.shutdown(); } catch (Exception ignored) {}
+                tts = null;
+            }
+            ttsReady = false;
+            showVoiceSettings(cat, origin);
+        });
+        box.addView(retryBtn);
+    }
+
+    /** 系统音色区：枚举到中文音色就列出来，枚举不到给内置预设（播放时自动退在线）。 */
+    private void fillSystemVoices(LinearLayout sysBox, Contact cat, String origin,
+                                  String catId, String speakCat,
+                                  java.util.List<Object[]> selectableRows,
+                                  LinearLayout[] sliderViews,
+                                  float[] pitch, float[] rate, boolean ttsOk) {
+        if (!"voicesettings".equals(screen)) return;
+        sysBox.removeAllViews();
+        java.util.List<android.speech.tts.Voice> voices = ttsOk
+                ? chineseVoices() : new java.util.ArrayList<>();
+        final String selected = prefs.getString("voice_name_" + catId, "");
+        TextView title = tv(voices.isEmpty()
+                ? "手机系统音色（没找到中文的）" : "手机系统音色", 15, TEXT, true);
+        title.setPadding(0, dp(18), 0, 0);
+        sysBox.addView(title);
         if (voices.isEmpty()) {
-            Button sysBtn = bigButton("去系统设置下载中文语音", GREEN, Color.WHITE);
-            sysBtn.setOnClickListener(v -> openTtsSettings());
-            box.addView(sysBtn);
-            Button retryBtn = bigButton("重新找音色", Color.WHITE, TEXT);
-            retryBtn.setOnClickListener(v -> {
-                if (tts != null) {
-                    try { tts.stop(); tts.shutdown(); } catch (Exception ignored) {}
-                    tts = null;
-                }
-                ttsReady = false;
-                showVoiceSettings(cat, origin);
-            });
-            box.addView(retryBtn);
+            TextView none = tv(ttsOk
+                    ? "这台手机的系统语音没报出中文音色，选上面的在线音色就能出声；"
+                            + "下面的预设选了也会自动用在线音色念。"
+                    : "手机系统语音没准备好（等了 6 秒没回应），选上面的在线音色就能出声。",
+                    13, GREY, false);
+            none.setPadding(0, dp(8), 0, 0);
+            none.setLineSpacing(dp(2), 1f);
+            sysBox.addView(none);
+            for (String[] preset : CatVoice.PRESETS) {
+                final String presetLabel = preset[1];
+                final float presetPitch = Float.parseFloat(preset[2]);
+                final float presetRate = Float.parseFloat(preset[3]);
+                final String presetKey = "preset:" + preset[0];
+                LinearLayout row = voiceRow(presetLabel, presetKey.equals(selected),
+                        click -> {
+                            SharedPreferences.Editor ed = prefs.edit()
+                                    .putString("voice_name_" + catId, presetKey)
+                                    .putFloat("voice_pitch_" + catId, presetPitch)
+                                    .putFloat("voice_rate_" + catId, presetRate);
+                            if (cat == null)
+                                ed.putBoolean("voice_default_for_niannian", true);
+                            ed.apply();
+                            pitch[0] = presetPitch;
+                            rate[0] = presetRate;
+                            markVoiceRowSelected(selectableRows, presetKey);
+                            syncVoiceSliders(sliderViews, pitch[0], rate[0]);
+                            toast("选好啦，" + presetLabel);
+                        },
+                        click -> speakWithCatVoice(voicePreviewLine(speakCat), speakCat,
+                                "preview_" + presetKey, presetPitch, presetRate,
+                                presetKey));
+                selectableRows.add(new Object[]{presetKey, presetLabel, row});
+                sysBox.addView(row);
+            }
+            return;
+        }
+        for (android.speech.tts.Voice v : voices) {
+            final String name = v.getName();
+            String label = name
+                    + (looksMale(v) ? " · 男声" : looksFemale(v) ? " · 女声" : "");
+            LinearLayout row = voiceRow(label, name.equals(selected),
+                    click -> {
+                        SharedPreferences.Editor ed = prefs.edit()
+                                .putString("voice_name_" + catId, name);
+                        if (cat == null)
+                            ed.putBoolean("voice_default_for_niannian", true);
+                        ed.apply();
+                        markVoiceRowSelected(selectableRows, name);
+                        toast("选好啦，就是这个音色");
+                    },
+                    click -> speakWithCatVoice(voicePreviewLine(speakCat), speakCat,
+                            "preview_" + name, pitch[0], rate[0], name));
+            selectableRows.add(new Object[]{name, label, row});
+            sysBox.addView(row);
         }
     }
 
@@ -10035,7 +10196,7 @@ public class MainActivity extends Activity {
 
         LinearLayout voice = labCard("小猫语音消息",
                 "小猫回复和主动报备偶尔会发语音气泡，点一下就能听，长按转文字。"
-                + "用的是手机系统语音，每只猫音调语速不一样。先给念念选个音色吧。");
+                + "在线音色不用手机系统语音，念念默认云希少年感。先给念念选个音色吧。");
         if (!prefs.contains(CatVoice.PREF_ENABLED))
             prefs.edit().putBoolean(CatVoice.PREF_ENABLED, true).apply();
         addToggle(voice, "小猫发语音消息", CatVoice.PREF_ENABLED);

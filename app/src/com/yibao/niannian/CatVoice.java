@@ -2,11 +2,14 @@ package com.yibao.niannian;
 
 import android.content.SharedPreferences;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
 /**
- * 小猫语音消息：只用安卓系统 TTS 合成，不克隆任何真人/角色声音。
- * 每只猫用不同的音调/语速区分，音色本身取决于她手机的系统语音引擎。
+ * 小猫语音消息：系统 TTS 或在线公开音色合成，不克隆任何真人/角色声音。
+ * 每只猫用不同的音调/语速区分；合成前先口语化改写、逐句切分，
+ * 免得念出来一股朗读腔。
  */
 final class CatVoice {
     private CatVoice() {}
@@ -72,7 +75,7 @@ final class CatVoice {
     static float pitch(String catId) {
         if (catId == null) return 1.0f;
         switch (catId) {
-            case "niannian": return 0.92f; // 念念低一点、稳一点
+            case "niannian": return 1.02f; // 念念真人青年音（在线约 +2Hz，清亮靠前）
             case "bodian": return 1.15f;   // 波点软乎乎偏高
             case "xiaoxiao": return 1.25f; // 笑笑活泼最高
             case "tuanzi": return 1.05f;   // 团子圆乎乎
@@ -87,7 +90,7 @@ final class CatVoice {
     static float rate(String catId) {
         if (catId == null) return 1.0f;
         switch (catId) {
-            case "niannian": return 0.95f;
+            case "niannian": return 1.03f; // 在线约 +3%，咬字利落尾音干净
             case "bodian": return 1.00f;
             case "xiaoxiao": return 1.08f;
             case "tuanzi": return 0.88f; // 慢吞吞
@@ -119,5 +122,65 @@ final class CatVoice {
             sb.append(ch);
         }
         return sb.toString().trim();
+    }
+
+    /**
+     * 口语化改写：删书面连接词、换口语词。朗读腔主因是文本书面+节奏均匀，
+     * 改写只动说法不动意思，拿不准的词不碰。
+     */
+    static String colloquial(String text) {
+        String t = speakable(text);
+        String[][] swaps = {
+                {"首先，", ""}, {"其次，", ""}, {"最后，", ""},
+                {"总之，", ""}, {"综上所述，", ""}, {"由此可见，", ""},
+                {"然而", "不过"}, {"因此", "所以"}, {"倘若", "要是"},
+                {"如果", "要是"}, {"非常", "特别"}, {"十分", "特别"},
+                {"觉得", "感觉"}, {"认为", "觉得"}, {"进行", ""},
+                {"已经", "都"}, {"现在", "这会儿"}, {"没有", "没"}, {"不要", "别"},
+                {"可以吗", "行不"}, {"好的", "好嘞"},
+        };
+        for (String[] s : swaps) t = t.replace(s[0], s[1]);
+        t = t.replaceAll("，{2,}", "，").replaceAll("^，+", "");
+        return t.trim();
+    }
+
+    /**
+     * 逐句切分：先按句号/问号/感叹号断句，长句再按逗号切到约 8-15 字，
+     * 逐句合成、句间拼静音，停顿像聊天。
+     */
+    static List<String> splitForSpeech(String text) {
+        String t = colloquial(text);
+        List<String> out = new ArrayList<>();
+        if (t.isEmpty()) return out;
+        StringBuilder cur = new StringBuilder();
+        for (int i = 0; i < t.length(); i++) {
+            char ch = t.charAt(i);
+            cur.append(ch);
+            boolean sentenceEnd = "。！？!?…；;".indexOf(ch) >= 0;
+            boolean commaCut = (ch == '，' || ch == '、' || ch == ',')
+                    && cur.length() >= 12;
+            if (sentenceEnd || commaCut) {
+                String seg = cur.toString().trim();
+                if (!seg.isEmpty()) out.add(seg);
+                cur.setLength(0);
+            }
+        }
+        String tail = cur.toString().trim();
+        if (!tail.isEmpty()) {
+            // 太短的尾巴并回上一句，免得碎念
+            if (tail.length() < 4 && !out.isEmpty())
+                out.set(out.size() - 1, out.get(out.size() - 1) + tail);
+            else out.add(tail);
+        }
+        // 句数封顶，太碎就合并相邻短句
+        while (out.size() > 5) {
+            int shortest = 0;
+            for (int i = 1; i < out.size(); i++)
+                if (out.get(i).length() < out.get(shortest).length()) shortest = i;
+            int mergeAt = shortest == out.size() - 1 ? shortest - 1 : shortest;
+            out.set(mergeAt, out.get(mergeAt) + out.get(mergeAt + 1));
+            out.remove(mergeAt + 1);
+        }
+        return out;
     }
 }

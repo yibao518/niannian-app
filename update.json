@@ -1,1 +1,1 @@
-{"versionCode": 100, "versionName": "7.39", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.39：修音色页一直转圈。系统语音最多等 6 秒，超时或找不到中文音色就给内置预设音色（低沉男声方向、清爽少年、温柔女声等）能选能试听，还有去系统设置下载中文语音的按钮和重新找音色。记录和进度不丢。"}
+{"versionCode": 101, "versionName": "7.40", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.40：修试听没声音。加在线音色（云希少年感、云扬沉稳、云健、云夏、晓晓、晓伊、晓萱），不用手机系统语音也能出声，音色页置顶可选可试听；系统没中文音色或念失败自动退在线，再不行退百度语音并报原因。念念默认云希真人青年音，台词日常短句。记录和进度不丢。"}

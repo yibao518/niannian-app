@@ -9,13 +9,27 @@ ANDROID_JAR="$TC/sdk/platforms/android-34/android.jar"
 rm -rf build && mkdir -p build/gen build/classes build/dex
 "$BT/aapt2" compile --dir res -o build/compiled.zip
 "$BT/aapt2" link -o build/unsigned.apk -I "$ANDROID_JAR" \
-  --manifest AndroidManifest.xml --java build/gen build/compiled.zip
+  --manifest AndroidManifest.xml --java build/gen -A assets build/compiled.zip
 find src build/gen -name '*.java' > build/sources.txt
-javac -source 8 -target 8 -encoding UTF-8 -cp "$ANDROID_JAR" \
+javac -g:none -source 8 -target 8 -encoding UTF-8 -cp "$ANDROID_JAR" \
   -d build/classes @build/sources.txt
 "$BT/d8" --lib "$ANDROID_JAR" --min-api 26 --output build/dex \
   $(find build/classes -name '*.class')
 cd build && zip -q unsigned.apk -j dex/classes.dex && cd ..
+# 重压缩瘦身（resources.arsc 保持存储对齐），安装包 base64 才推得上 GitHub
+python3 - <<'PYEOF'
+import zipfile, shutil
+src = zipfile.ZipFile('build/unsigned.apk')
+dst = zipfile.ZipFile('build/recompressed.apk', 'w', zipfile.ZIP_DEFLATED, compresslevel=9)
+for item in src.infolist():
+    data = src.read(item.filename)
+    if item.filename == 'resources.arsc':
+        dst.writestr(item.filename, data, compress_type=zipfile.ZIP_STORED)
+    else:
+        dst.writestr(item.filename, data)
+dst.close(); src.close()
+shutil.move('build/recompressed.apk', 'build/unsigned.apk')
+PYEOF
 "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
 if [ ! -f debug.keystore ]; then
   keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
