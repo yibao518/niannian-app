@@ -67,6 +67,10 @@ final class LinkShare {
                     "刷到F1了，红色马戏团又有新节目|F1有新消息了"},
             {"可爱小猫", "可爱小猫 视频",
                     "刷到一只超可爱的小猫|这只小猫也太萌了"},
+            {"搞笑视频", "搞笑视频 抖音 热门",
+                    "哈哈哈刷到个超搞笑的视频，第一个就想发给你|这个搞笑视频我笑到打滚，你快看"},
+            {"搞笑日常", "搞笑日常 视频 热门",
+                    "哈哈哈这个搞笑日常也太好笑了|刷到个搞笑日常，笑死我了发你看看"},
     };
 
     private static final String UA =
@@ -75,10 +79,20 @@ final class LinkShare {
 
     /** 搜一个她喜欢的话题、验证链接能打开后返回分享；失败返回 null。 */
     static Share fetchShare(SharedPreferences prefs, Random rnd) {
-        // 话题随机顺序试，最多试 3 个话题
+        return fetchShare(prefs, rnd, false);
+    }
+
+    /** funnyFirst（笑笑）：先试搞笑视频/搞笑日常话题，抓不到返回 null 不编链接。 */
+    static Share fetchShare(SharedPreferences prefs, Random rnd, boolean funnyFirst) {
         List<Integer> order = new ArrayList<>();
         for (int i = 0; i < TOPICS.length; i++) order.add(i);
         java.util.Collections.shuffle(order, rnd);
+        if (funnyFirst) {
+            // 搞笑话题排前面，其余保持随机
+            order.sort((a, b) -> Integer.compare(
+                    TOPICS[a][0].startsWith("搞笑") ? 0 : 1,
+                    TOPICS[b][0].startsWith("搞笑") ? 0 : 1));
+        }
         java.util.Set<String> shared = sharedUrls(prefs);
         for (int t = 0; t < Math.min(3, order.size()); t++) {
             String[] topic = TOPICS[order.get(t)];

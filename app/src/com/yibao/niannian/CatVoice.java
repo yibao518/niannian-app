@@ -46,7 +46,7 @@ final class CatVoice {
     static boolean suitable(String text) {
         if (text == null) return false;
         String t = text.trim();
-        if (t.length() < 4 || t.length() > 70) return false;
+        if (t.length() < 4 || t.length() > 48) return false;
         if (t.contains("http://") || t.contains("https://")) return false;
         if (t.startsWith("[表情包:") || t.startsWith("[图片") || t.startsWith("[视频]"))
             return false;
@@ -56,7 +56,68 @@ final class CatVoice {
             if (Character.isLetterOrDigit(ch) || (ch >= 0x4E00 && ch <= 0x9FFF))
                 speakable++;
         }
-        return speakable >= 4;
+        return speakable >= 4 && !voiceLine(t).isEmpty();
+    }
+
+    /** 台词是否残句：以「打个/一个/的/和/把」这类没说完的词收尾。 */
+    static boolean incomplete(String text) {
+        String t = text == null ? "" : text.trim()
+                .replaceAll("[。！？!?…~～\\s]+$", "");
+        if (t.isEmpty()) return true;
+        String[] tails = {"打个","睡个","吃个","喝个","买个","看个","聊个","抱个",
+                "一个","这个","那个","哪个","的","和","跟","把","被","因为","所以","但是","然后","如果","虽然","而且","或者","还是"};
+        for (String tail : tails) if (t.endsWith(tail)) return true;
+        return false;
+    }
+
+    /** 能念的完整台词：补全常见残句、只在句界截断，不留半截话；补不全返回空。 */
+    static String voiceLine(String text) {
+        String t = colloquial(text);
+        if (t.isEmpty()) return "";
+        String[][] complete = {{"打个","打个盹"},{"睡个","睡个觉"},{"吃个","吃个东西"},
+                {"喝个","喝个水"},{"聊个","聊个天"},{"抱个","抱个抱"}};
+        String bare = t.replaceAll("[。！？!?]+$", "");
+        for (String[] c : complete)
+            if (bare.endsWith(c[0])) { bare = bare.substring(0, bare.length()-2) + c[1]; break; }
+        t = bare;
+        if (incomplete(t)) return "";
+        if (t.length() > 48) {
+            int cut = -1;
+            for (char end : new char[]{'。','！','？','!','?'})
+                cut = Math.max(cut, t.lastIndexOf(end, 48));
+            if (cut < 8) {
+                int comma = Math.max(t.lastIndexOf('，', 48), t.lastIndexOf(',', 48));
+                if (comma < 8) return ""; // 没有句界宁可不念，不截残句
+                t = t.substring(0, comma);
+                if (incomplete(t)) return "";
+            } else t = t.substring(0, cut + 1);
+        }
+        if (!"。！？!?".contains(t.substring(t.length() - 1))) t = t + "。";
+        return t;
+    }
+
+    /** 怡宝明确要语音：发语音/听声音/念给我/喊一声等，必须发语音条不许拒绝。 */
+    static boolean wantsVoice(String text) {
+        if (text == null) return false;
+        String t = text.replaceAll("\\s+", "");
+        if (t.contains("不要语音") || t.contains("别发语音") || t.contains("不用语音")
+                || t.contains("别说话")) return false;
+        String[] keys = {"语音", "发条声音", "听你声音", "听听声音", "你的声音",
+                "说给我听", "念给我", "读给我", "念一下", "读一下",
+                "喊一声", "叫一声", "喊我一声", "叫我一声", "说句话听听",
+                "开口说话", "用声音说", "voice"};
+        for (String k : keys) if (t.toLowerCase().contains(k)) return true;
+        return false;
+    }
+
+    /** 回复里声称发不了语音的句子（明确要语音时摘掉，不能拒绝）。 */
+    static boolean voiceRefusal(String text) {
+        if (text == null) return false;
+        String t = text.replaceAll("\\s+", "");
+        return (t.contains("语音") || t.contains("声音"))
+                && (t.contains("发不了") || t.contains("不能发") || t.contains("没法发")
+                || t.contains("发不出来") || t.contains("还不能") || t.contains("没有语音")
+                || t.contains("不会说话") || t.contains("只能打字"));
     }
 
     /** 偶尔发语音：开关开着、文字合适、按频率抽中。 */
@@ -100,11 +161,56 @@ final class CatVoice {
         }
     }
 
+    /** 情感指令：按台词内容选，instruction 100 字符内（汉字按2计）。样本实测音高起伏明显变大。 */
+    static String instructionFor(String text) {
+        String t = text == null ? "" : text;
+        if (containsAny(t, "想你","想我","抱抱","陪我","陪你","晚安","宝宝","乖","哄"))
+            return "撒娇而温柔，声音轻语气软，带点粘人感和笑意，别幼儿化不要朗读";
+        if (containsAny(t, "累","难过","哭","疼","不舒服","休息","别怕","没事"))
+            return "温柔亲切带一点轻笑，像安慰亲近的人，自然聊天不要朗读";
+        if (containsAny(t, "哈哈","嘻嘻","笑","好玩","搞笑","开心"))
+            return "活泼俏皮带着笑意，像和朋友分享好玩的事，自然不夸张";
+        if (containsAny(t, "认真","听我说","记住","一定","放心","交给我"))
+            return "认真真诚语气平实，咬字清楚，像认真对亲近的人说话";
+        return "像真人日常聊天，温柔带笑意，句尾轻轻落下，不要朗读腔";
+    }
+    static double qwenRate(String text) {
+        String t = text == null ? "" : text;
+        if (containsAny(t, "想你","想我","抱抱","晚安","宝宝","哄")) return 0.92;
+        if (containsAny(t, "哈哈","嘻嘻","好玩","搞笑")) return 1.02;
+        return 0.95;
+    }
+    static double qwenPitch(String text) {
+        String t = text == null ? "" : text;
+        if (containsAny(t, "想你","想我","抱抱","晚安","宝宝","哄")) return 1.03;
+        return 1.0;
+    }
+    private static boolean containsAny(String t, String... keys) {
+        for (String k : keys) if (t.contains(k)) return true;
+        return false;
+    }
+
     /** 估算语音时长（秒）：中文约每秒 4 字，按语速修正，至少 1 秒。 */
     static int durationSec(String text, String catId) {
-        String t = speakable(text);
-        double sec = t.length() / (4.0 * rate(catId));
+        java.util.List<String> segs = splitForSpeech(text);
+        double sec = 0;
+        for (int i = 0; i < segs.size(); i++) {
+            sec += segs.get(i).length() / (4.2 * rate(catId));
+            if (i + 1 < segs.size()) sec += pauseMsAfter(segs.get(i), i) / 1000.0;
+        }
         return Math.max(1, Math.min(30, (int) Math.ceil(sec)));
+    }
+
+    /** 句间停顿：不均匀才像聊天。问句/感叹稍短，句号留气口，语气词后停一下。 */
+    static int pauseMsAfter(String seg, int index) {
+        if (seg == null) return 600;
+        String t = seg.trim();
+        int base = 560;
+        if (t.endsWith("？") || t.endsWith("?")) base = 500;
+        else if (t.endsWith("！") || t.endsWith("!")) base = 460;
+        else if (t.length() <= 4) base = 420;
+        // 按句长微调，避免每句停顿一模一样的机械感
+        return base + (t.length() % 3) * 70 + (index % 2) * 40;
     }
 
     /** 念之前清洗：去掉链接、表情符号、标记和 markdown，只留能念的。 */
@@ -125,28 +231,41 @@ final class CatVoice {
     }
 
     /**
-     * 口语化改写：删书面连接词、换口语词。朗读腔主因是文本书面+节奏均匀，
-     * 改写只动说法不动意思，拿不准的词不碰。
+     * 合成前台词预处理：只做减法和避错，不硬改说法。
+     * 旧版把「现在」改「这会儿」、「好的」改「好嘞」反而添北京腔和 AI 味，已删。
+     * 儿化易读错词统一换成不带儿化的说法；书面连接词、括号旁白删掉。
      */
     static String colloquial(String text) {
         String t = speakable(text);
+        t = t.replaceAll("（[^）]*）", "").replaceAll("\\([^)]*\\)", "");
         String[][] swaps = {
+                {"歇一会儿", "休息一下"}, {"歇会儿", "休息一下"},
+                {"聊一会儿", "聊一下"}, {"陪你一会儿", "陪你一下"},
+                {"待一会儿", "待一下"}, {"等一会儿", "等一下"},
+                {"玩一会儿", "玩一下"}, {"看一会儿", "看一下"},
+                {"睡一会儿", "睡一下"}, {"趴一会儿", "趴一下"},
+                {"眯一会儿", "眯一下"}, {"熬一会儿", "熬一下"},
+                {"忙一会儿", "忙一下"}, {"笑一会儿", "笑一下"},
+                {"一会儿", "一下"}, {"待会儿", "等一下"}, {"这会儿", "现在"},
+                {"一点儿", "一点"}, {"这儿", "这里"}, {"那儿", "那里"},
+                {"哪儿", "哪里"}, {"好嘞", "好"}, {"咋样", "怎么样"},
                 {"首先，", ""}, {"其次，", ""}, {"最后，", ""},
                 {"总之，", ""}, {"综上所述，", ""}, {"由此可见，", ""},
-                {"然而", "不过"}, {"因此", "所以"}, {"倘若", "要是"},
-                {"如果", "要是"}, {"非常", "特别"}, {"十分", "特别"},
-                {"觉得", "感觉"}, {"认为", "觉得"}, {"进行", ""},
-                {"已经", "都"}, {"现在", "这会儿"}, {"没有", "没"}, {"不要", "别"},
-                {"可以吗", "行不"}, {"好的", "好嘞"},
+                {"然而，", "不过，"}, {"因此，", "所以，"},
         };
-        for (String[] s : swaps) t = t.replace(s[0], s[1]);
-        t = t.replaceAll("，{2,}", "，").replaceAll("^，+", "");
-        return t.trim();
+        for (String[] sw : swaps) t = t.replace(sw[0], sw[1]);
+        t = t.replace("……", "。").replace("...", "。")
+                .replace("、", "，").replace("；", "。").replace(";", "。")
+                .replaceAll("！{2,}", "！").replaceAll("？{2,}", "？")
+                .replaceAll("。{2,}", "。").replaceAll("，{2,}", "，")
+                .replaceAll("^[，。！？、\\s]+", "").trim();
+        return t;
     }
 
     /**
-     * 逐句切分：先按句号/问号/感叹号断句，长句再按逗号切到约 8-15 字，
-     * 逐句合成、句间拼静音，停顿像聊天。
+     * 逐句切分：每段约 6-15 字，像真人一句一句说。
+     * 逗号处满 8 字就断；长句没标点时在语气词后补气口；
+     * 每段以句号/问号收尾单独合成，句间拼不均匀停顿。
      */
     static List<String> splitForSpeech(String text) {
         String t = colloquial(text);
@@ -156,31 +275,47 @@ final class CatVoice {
         for (int i = 0; i < t.length(); i++) {
             char ch = t.charAt(i);
             cur.append(ch);
-            boolean sentenceEnd = "。！？!?…；;".indexOf(ch) >= 0;
-            boolean commaCut = (ch == '，' || ch == '、' || ch == ',')
-                    && cur.length() >= 12;
-            if (sentenceEnd || commaCut) {
-                String seg = cur.toString().trim();
-                if (!seg.isEmpty()) out.add(seg);
+            boolean sentenceEnd = "。！？!?".indexOf(ch) >= 0;
+            boolean commaCut = (ch == '，' || ch == ',') && cur.length() >= 9;
+            boolean breathCut = cur.length() >= 16
+                    && "呢吧啊嘛啦哦".indexOf(ch) >= 0
+                    && i + 1 < t.length();
+            if (sentenceEnd || commaCut || breathCut) {
+                addSeg(out, cur.toString());
                 cur.setLength(0);
             }
         }
-        String tail = cur.toString().trim();
-        if (!tail.isEmpty()) {
-            // 太短的尾巴并回上一句，免得碎念
-            if (tail.length() < 4 && !out.isEmpty())
-                out.set(out.size() - 1, out.get(out.size() - 1) + tail);
-            else out.add(tail);
+        addSeg(out, cur.toString());
+        // 太短的尾巴并回上一句，免得碎念；但语气词单句（嗯/诶）保留气口
+        if (out.size() > 1) {
+            String last = out.get(out.size() - 1);
+            String bare = last.replaceAll("[。！？!?，,]", "");
+            if (bare.length() < 3 && !"嗯".equals(bare) && !"诶".equals(bare)) {
+                out.set(out.size() - 2,
+                        out.get(out.size() - 2).replaceAll("[。！？!?]$", "，") + last);
+                out.remove(out.size() - 1);
+            }
         }
-        // 句数封顶，太碎就合并相邻短句
-        while (out.size() > 5) {
+        while (out.size() > 4) {
             int shortest = 0;
             for (int i = 1; i < out.size(); i++)
                 if (out.get(i).length() < out.get(shortest).length()) shortest = i;
             int mergeAt = shortest == out.size() - 1 ? shortest - 1 : shortest;
-            out.set(mergeAt, out.get(mergeAt) + out.get(mergeAt + 1));
+            out.set(mergeAt, out.get(mergeAt).replaceAll("[。！？!?]$", "，")
+                    + out.get(mergeAt + 1));
             out.remove(mergeAt + 1);
         }
         return out;
+    }
+
+    private static void addSeg(List<String> out, String raw) {
+        String seg = raw == null ? "" : raw.trim()
+                .replaceAll("^[，。！？、\\s]+", "");
+        if (seg.isEmpty()) return;
+        if (seg.endsWith("，") || seg.endsWith(","))
+            seg = seg.substring(0, seg.length() - 1) + "。";
+        else if (!"。！？!?".contains(seg.substring(seg.length() - 1)))
+            seg = seg + "。";
+        out.add(seg);
     }
 }

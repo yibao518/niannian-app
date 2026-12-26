@@ -520,6 +520,7 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2001);
         }
         prefs = getSharedPreferences("niannian", MODE_PRIVATE);
+        UsageTracker.init(this);
         if (!prefs.getBoolean("theme_glass_migrated", false))
             prefs.edit().putInt("theme_id", 7).putBoolean("theme_glass_migrated", true).apply();
         // v7.40：念念音色改少年感，旧的低沉预设/音调语速一次性重置为云希默认
@@ -551,13 +552,13 @@ public class MainActivity extends Activity {
                 "今晚开黑吗", "周一", 3,
                 CatPersona.builtinPersona("shuangmao")));
         contacts.add(new Contact("yunyun", "晕晕小猫", R.drawable.avatar_yunyun,
-                "我先睡一会儿……", "周日", 0,
+                "晚上不睡，白天不起", "周日", 0,
                 CatPersona.builtinPersona("yunyun")));
         loadCustomContacts();
         migrateApiVendors();
         showList();
         maybeWeeklyMemorySummary();
-        ProactiveReceiver.ensureScheduled(this);
+        ProactiveReceiver.onAppOpened(this);
         handleOpenIntent(getIntent());
     }
 
@@ -784,7 +785,8 @@ public class MainActivity extends Activity {
             if ("chatinfo".equals(voiceSettingsOrigin)) showChatInfo();
             else showLab();
         }
-        else if ("lab".equals(screen) || "favorites".equals(screen) || "about".equals(screen)) showTab("me");
+        else if ("lab".equals(screen) || "favorites".equals(screen) || "about".equals(screen)
+                || "usage".equals(screen)) showTab("me");
         else if ("todo".equals(screen) && "diary-detail".equals(tdView)) { tdView = "my-diary"; showTodo(); }
         else if ("todo".equals(screen)) { tdMusicStop(); showList(); }
         else if ("groupcreate".equals(screen) || "addfriend".equals(screen)) showTab(currentTab);
@@ -799,7 +801,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume(); appForeground = true; maybeWeeklyMemorySummary(); maybeCatMoments();
-        if (prefs != null) ProactiveReceiver.ensureScheduled(this);
+        if (prefs != null) ProactiveReceiver.onAppOpened(this);
         if ("chat".equals(screen) && current != null && prefs != null) markChatRead(current);
         if ("todo".equals(screen) && prefs != null) {
             SyncClient.syncOnEnter(this, prefs, (ok, msg, changed) -> {
@@ -1153,6 +1155,7 @@ public class MainActivity extends Activity {
                     v -> showThemePicker()));
             box.addView(menuRow("API 设置", hasApi() ? "已接入 · " + apiPref(current, "model", "") : "还没接入，点这里填",
                     v -> showSettings()));
+            box.addView(menuRow("用量", "每个渠道还剩多少", v -> showUsage()));
             box.addView(menuRow("我的收藏", "长按消息收藏", v -> showFavorites()));
             box.addView(menuRow("实验室 · 预留功能", "待办同步/DSH迁移/语音/识图", v -> showLab()));
             boolean anyDeleted = false;
@@ -6137,7 +6140,7 @@ public class MainActivity extends Activity {
 
         java.util.List<String> tabs = new java.util.ArrayList<>();
         tabs.add("🔍"); tabs.add("😀"); tabs.add("♡");
-        tabs.add("乖巧"); tabs.add("心动"); tabs.add("安慰");
+        tabs.add("我的"); // 后面按长相套系分组（catalog.json），不按情绪文字分
         try {
             java.util.Iterator<String> keys = stickerCatalog().keys();
             while (keys.hasNext()) tabs.add(keys.next());
@@ -6160,21 +6163,201 @@ public class MainActivity extends Activity {
         scroll.addView(box);
         panel.addView(scroll);
 
-        java.util.List<TextView> tabViews = new java.util.ArrayList<>();
+        java.util.List<View> tabViews = new java.util.ArrayList<>();
         for (String tab : tabs) {
-            TextView t = tv(tab, tab.length() <= 2 ? 20 : 14, TEXT, false);
-            t.setPadding(dp(12), dp(7), dp(12), dp(7));
+            View t;
+            int iconRes = "🔍".equals(tab) ? R.drawable.icon_stk_search
+                    : "😀".equals(tab) ? R.drawable.icon_stk_smile
+                    : "♡".equals(tab) ? R.drawable.icon_stk_heart : 0;
+            if (iconRes != 0) {
+                ImageView iv = new ImageView(this);
+                iv.setImageResource(iconRes);
+                iv.setPadding(dp(12), dp(7), dp(12), dp(7));
+                iv.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(36)));
+                t = iv;
+            } else {
+                TextView tvv = tv(tab, 14, TEXT, false);
+                tvv.setPadding(dp(12), dp(7), dp(12), dp(7));
+                t = tvv;
+            }
+            final View ft = t;
             t.setOnClickListener(v -> {
-                for (TextView tv2 : tabViews) tv2.setBackgroundColor(Color.TRANSPARENT);
-                t.setBackgroundColor(Color.WHITE);
+                for (View tv2 : tabViews) tv2.setBackgroundColor(Color.TRANSPARENT);
+                ft.setBackgroundColor(Color.WHITE);
                 showEmojiTab(c, box, tab);
             });
             tabViews.add(t);
             tabRow.addView(t);
         }
         tabViews.get(3).setBackgroundColor(Color.WHITE);
-        showEmojiTab(c, box, "乖巧");
+        showEmojiTab(c, box, "我的");
         return panel;
+    }
+
+
+    // ===== 表情智能搜索：情绪簇同义词 / 套系名 / 拼音首字母 / 模糊容错 / 相近推荐 =====
+    private static final String[][] EMOTION_CLUSTERS = {
+        {"爱你", "爱", "心动", "比心", "抱抱", "亲亲", "喜欢", "想你", "爱心", "mua", "贴贴", "表白", "玫瑰", "抱", "亲", "捧脸", "电晕你"},
+        {"开心", "高兴", "快乐", "笑", "嘻嘻", "兴奋", "大笑", "哈哈", "愉快", "眯眼笑"},
+        {"委屈", "哭", "流泪", "泪眼", "难过", "伤心", "眼泪", "哭泣", "没事呀", "对不起", "可怜", "强撑"},
+        {"想你", "思念", "想念", "惦记", "好想你", "爱心", "亲亲", "喜欢", "mua", "贴贴"},
+        {"生气", "愤怒", "不满", "火焰", "拳头", "揍", "怒", "气死", "冒烟", "猫怒"},
+        {"晚安", "困", "睡觉", "疲惫", "犯困", "累", "睡", "zzz", "躺平", "休息", "夜晚", "趴着"},
+        {"谢谢", "感恩", "感谢", "感激", "鞠躬", "双手合十", "非常感谢"},
+        {"加油", "努力", "奋斗", "冲", "坚持", "头巾", "学习"},
+        {"震惊", "惊讶", "吓", "惊呆", "张嘴", "oi", "诶", "灵魂出窍", "吓哭了"},
+        {"害羞", "脸红", "偷看", "羞", "捂嘴", "陶醉"},
+        {"撒娇", "卖萌", "可爱", "呆萌", "乖巧", "大眼睛", "嘟嘴", "眨眼", "乖"},
+        {"拒绝", "不要", "No", "不行", "STOP", "停止", "摇头", "不吃这一套", "切", "不屑"},
+        {"收到", "OK", "好的", "yes", "同意", "敬礼", "认真", "一键跟随", "跟随", "包在我身上", "靠谱", "点赞", "绝了"},
+        {"无语", "疑惑", "问号", "沉默", "发呆", "嫌弃", "扶额", "呵呵", "淡定", "无奈", "服了"},
+        {"饿", "吃", "饭", "馋", "吃东西", "饭碗", "包子", "饿饿饭饭", "喝汤"},
+        {"摸头", "拍拍", "安慰", "抱抱", "贴贴", "拥抱", "依偎", "被摸头"},
+        {"傲娇", "拒绝", "不满", "偷看", "生气", "切", "不屑", "得意", "酷"},
+        {"抱抱", "贴贴", "拥抱", "依偎", "抱", "抱爱心"},
+        {"崩溃", "抓狂", "累", "瘫倒", "已燃尽", "没电", "脑子已经无法运作了", "emo", "不得劲"},
+        {"疑惑", "问号", "不解", "思考", "哈", "歪头", "察觉", "怀疑"},
+    };
+
+    private String pinyinInitials(String text) {
+        String map = "爱a你n心x动d比b抱b亲q喜x欢h想x开k高g兴x快k乐l笑x委w屈q哭k流l泪l难n过g伤s生s气q晚w安a困k睡s觉j谢x感g恩e加j油y震z惊j害h羞x撒s娇j拒j绝j收s到d这z狗g小x熊x水s豚t噜l音y符f布b丁d河h马m猫m白b黑h灰h团t子z线x条t眼y镜j玩w偶o米m色s真z贴t圆y脸l简j笔b其q他t卖m萌m无w语y摸m头t傲a抱b拍p慰w拥y依y偎w饿e吃c饭f馋c包b手s掌z指z看k盯d星x乖g巧q睡s躺t平p休x息x夜y趴p站z立l走z跑p跳t舞w唱c歌g玩w游y戏x书s学x习x工g作z电d脑n手s机j玫m瑰g花h红h粉f蓝l绿l黄y紫z橙c金j闪s光g太t阳y月y星x梦m想x念n思s惦d记j表b白b捧p电d晕y举j市s场c购g物w眯m张z嘴z泡p澡z洗x浴y缸g破p墙q探t出c发f呆d抱b枕z闭b盆p玩w侧c歪w背b影y屁p股g滑h梯t吐t舌s搞g怪g做z鬼g脸l淡d定d冷l静j默m契q脑n法f桀j阴y险x点d群q复f制z墨m酷k流l汗h灵l魂h出c窍q墨m镜j头t巾j努n力l奋f斗d余y额e穷q饿e碗w厨c师s端d锅g乱l粥z跟g随s路l过g准z备b更g坏h俺a不b得d劲j黑h底d看k饿e饭f非f常c乱l一y锅g粥z包b身s上s燃r尽j摸m头t玫m瑰g呜w哇w玩w偶o包b身s上s啪p嗒d趴p我w想x跟g你n好h停t止z手s掌z好h想x你n诶e互h相x指z脑n子z已y经j无w法f运y作z了l学x习x写x字z书s本b顶d书s噢o抱b着z激j动d大d眼y睛j泪l眼y卖m萌m可k怜l酷k得d意y闪s光g跳t服f了l趴p下x流l泪l无w奈n问w号h思s考k勉m强q敷f衍y嘶s溜l舔t坏h笑x挑t衅x扶f额e疲p惫b嫌x弃q是s我w的d伸s手s感g恩e躺t下x双s手s合h十s收r到d敬j礼l认r真z睡s觉j趴p着z察c觉j盯d怀h疑y跑p了l太t阳y挥h手s溜l捂w嘴z抱b抱b开k心x脸l红h哈h歪w头t切q坐z着z不b屑x冒m烟y叉c腰y愤f怒n";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) { sb.append(Character.toLowerCase(ch)); continue; }
+            int idx = map.indexOf(ch);
+            if (idx >= 0 && idx + 1 < map.length()) sb.append(map.charAt(idx + 1));
+        }
+        return sb.toString();
+    }
+
+    private boolean isSubsequence(String q, String text) {
+        int i = 0;
+        for (int j = 0; j < text.length() && i < q.length(); j++)
+            if (q.charAt(i) == text.charAt(j)) i++;
+        return i == q.length();
+    }
+
+    private int editDistance(String a, String b) {
+        int[] prev = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) prev[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            int[] cur = new int[b.length() + 1];
+            cur[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                cur[j] = Math.min(Math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            prev = cur;
+        }
+        return prev[b.length()];
+    }
+
+    private void searchStickers(String qRaw, java.util.List<String> out, boolean[] approx) {
+        String q = qRaw.trim().toLowerCase();
+        if (q.isEmpty()) return;
+        // 情绪簇展开
+        java.util.LinkedHashSet<String> terms = new java.util.LinkedHashSet<>();
+        terms.add(qRaw.trim());
+        for (String[] cluster : EMOTION_CLUSTERS) {
+            boolean hit = false;
+            for (String w : cluster)
+                if (w.equals(qRaw.trim()) || (qRaw.trim().length() >= 2 && w.contains(qRaw.trim()))
+                        || (w.length() >= 2 && qRaw.trim().contains(w))) { hit = true; break; }
+            if (hit) for (String w : cluster) terms.add(w);
+        }
+        boolean pinyinQuery = q.matches("[a-z]+");
+        java.util.Map<String, Integer> score = new java.util.HashMap<>();
+        java.util.Map<String, String> allTags = new java.util.LinkedHashMap<>();
+        String[][] mine = {{"我乖乖的", "乖巧 乖 卖萌 撒娇 可爱"}, {"抱爱心", "爱心 喜欢 抱 抱抱 爱你 心动"},
+                {"拍拍", "拍拍 安慰 摸头 抱抱"}, {"星星眼", "星星眼 期待 崇拜 开心"},
+                {"心动", "心动 喜欢 爱心 爱你 亲亲"}, {"盯", "盯 看 偷看 害羞"}};
+        for (String[] m : mine) allTags.put(m[0], m[1]);
+        try {
+            JSONObject tags = stickerTags();
+            java.util.Iterator<String> keys = tags.keys();
+            while (keys.hasNext()) { String n = keys.next(); allTags.put(n, tags.optString(n)); }
+        } catch (Exception ignored) {}
+        // 套系名搜：组名/别名命中整组
+        java.util.Map<String, String[]> aliases = new java.util.HashMap<>();
+        aliases.put("这狗", new String[]{"这狗3", "这狗24"});
+        aliases.put("开开", new String[]{"小熊开开"});
+        aliases.put("小熊", new String[]{"小熊开开"});
+        aliases.put("水豚", new String[]{"水豚噜噜"});
+        aliases.put("噜噜", new String[]{"水豚噜噜"});
+        aliases.put("音符", new String[]{"音符布丁"});
+        aliases.put("布丁", new String[]{"音符布丁"});
+        aliases.put("河马", new String[]{"小河马"});
+        try {
+            JSONObject cat = stickerCatalog();
+            java.util.Iterator<String> gkeys = cat.keys();
+            java.util.List<String> groupsHit = new java.util.ArrayList<>();
+            while (gkeys.hasNext()) {
+                String g = gkeys.next();
+                if (g.contains(qRaw.trim()) || qRaw.trim().contains(g)) groupsHit.add(g);
+            }
+            if (aliases.containsKey(qRaw.trim()))
+                for (String g : aliases.get(qRaw.trim())) if (!groupsHit.contains(g)) groupsHit.add(g);
+            for (String g : groupsHit) {
+                JSONArray arr = cat.optJSONArray(g);
+                if (arr != null) for (int i = 0; i < arr.length(); i++)
+                    score.put(arr.optString(i), Math.max(score.containsKey(arr.optString(i)) ? score.get(arr.optString(i)) : 0, 90));
+            }
+        } catch (Exception ignored) {}
+        for (java.util.Map.Entry<String, String> e : allTags.entrySet()) {
+            String name = e.getKey(), tag = e.getValue();
+            int sc = score.containsKey(name) ? score.get(name) : 0;
+            if (name.contains(qRaw.trim())) sc = Math.max(sc, 95);
+            for (String term : terms) {
+                if (tag.contains(term)) sc = Math.max(sc, term.equals(qRaw.trim()) ? 80 : 60);
+                if (name.contains(term)) sc = Math.max(sc, 70);
+            }
+            if (pinyinQuery && q.length() >= 2) {
+                if (pinyinInitials(name).startsWith(q) || isSubsequence(q, pinyinInitials(name))) sc = Math.max(sc, 55);
+                for (String tok : tag.split(" "))
+                    if (pinyinInitials(tok).startsWith(q)) { sc = Math.max(sc, 50); break; }
+            }
+            if (sc == 0 && qRaw.trim().length() >= 2) {
+                if (isSubsequence(qRaw.trim(), name) || isSubsequence(qRaw.trim(), tag)) sc = 30;
+                else {
+                    for (String tok : tag.split(" "))
+                        if (Math.abs(tok.length() - qRaw.trim().length()) <= 1
+                                && editDistance(qRaw.trim(), tok) <= 1) { sc = 25; break; }
+                }
+            }
+            if (sc > 0) score.put(name, sc);
+        }
+        java.util.List<String> ranked = new java.util.ArrayList<>(score.keySet());
+        java.util.Collections.sort(ranked, (a, b) -> score.get(b) - score.get(a));
+        if (ranked.size() > 40) ranked = ranked.subList(0, 40);
+        out.addAll(ranked);
+        // 相近推荐：结果太少时按标签重叠补几张
+        if (out.size() < 6) {
+            approx[0] = true;
+            java.util.Set<String> seedTokens = new java.util.HashSet<>(terms);
+            for (String n : new java.util.ArrayList<>(out)) {
+                String t = allTags.get(n);
+                if (t != null) for (String tok : t.split(" ")) seedTokens.add(tok);
+            }
+            java.util.Map<String, Integer> rec = new java.util.HashMap<>();
+            for (java.util.Map.Entry<String, String> e : allTags.entrySet()) {
+                if (out.contains(e.getKey())) continue;
+                int overlap = 0;
+                for (String tok : e.getValue().split(" ")) if (seedTokens.contains(tok)) overlap++;
+                if (overlap > 0) rec.put(e.getKey(), overlap);
+            }
+            java.util.List<String> recRanked = new java.util.ArrayList<>(rec.keySet());
+            java.util.Collections.sort(recRanked, (a, b) -> rec.get(b) - rec.get(a));
+            for (String n : recRanked) {
+                if (out.size() >= 12) break;
+                out.add(n);
+            }
+            if (out.isEmpty()) {
+                // 实在没有：给一组常用情绪的
+                for (String n : new String[]{"心动", "抱爱心", "我乖乖的", "拍拍", "星星眼", "盯"})
+                    if (!out.contains(n)) out.add(n);
+            }
+        }
     }
 
     private void showEmojiTab(Contact c, LinearLayout box, String tab) {
@@ -6184,49 +6367,45 @@ public class MainActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             EditText query = new EditText(this);
-            query.setHint("搜索表情，如 委屈 / 哭 / 睡 / 爱");
+            query.setHint("搜索表情");
             query.setSingleLine(true);
             query.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             row.addView(query);
-            TextView btn = tv("搜索", 15, Color.rgb(70, 90, 120), true);
-            btn.setPadding(dp(12), dp(8), dp(12), dp(8));
-            row.addView(btn);
+            TextView onlineBtn = tv("联网搜", 14, Color.rgb(90, 110, 135), true);
+            onlineBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
+            onlineBtn.setBackground(round(Color.argb(160, 226, 233, 240), 999));
+            row.addView(onlineBtn);
             box.addView(row);
             LinearLayout results = new LinearLayout(this);
             results.setOrientation(LinearLayout.VERTICAL);
             box.addView(results);
-            btn.setOnClickListener(v -> {
+            // 本地搜索只按每张表情的真实内容/图上文字标签匹配，不靠分类
+            Runnable doSearch = () -> {
                 results.removeAllViews();
                 String q = query.getText().toString().trim();
                 if (q.isEmpty()) return;
-                java.util.Map<String, String> alias = new java.util.HashMap<>();
-                alias.put("哭", "委屈"); alias.put("睡", "困"); alias.put("困", "困");
-                alias.put("爱", "想你"); alias.put("亲", "想你"); alias.put("气", "生气");
-                alias.put("笑", "开心"); alias.put("摸", "摸头"); alias.put("萌", "卖萌");
-                alias.put("傲", "傲娇"); alias.put("无语", "无语"); alias.put("抽象", "抽象");
                 java.util.List<String> found = new java.util.ArrayList<>();
-                String[] mine = {"我乖乖的", "抱爱心", "拍拍", "星星眼", "心动", "盯"};
-                for (String n : mine) if (n.contains(q)) found.add(n);
-                try {
-                    JSONObject catalog = stickerCatalog();
-                    java.util.Iterator<String> keys = catalog.keys();
-                    while (keys.hasNext()) {
-                        String cat = keys.next();
-                        boolean match = cat.contains(q) || cat.equals(alias.get(q));
-                        JSONArray arr = catalog.getJSONArray(cat);
-                        for (int i = 0; i < arr.length(); i++) {
-                            String n = arr.getString(i);
-                            if (match || n.contains(q)) found.add(n);
-                        }
-                    }
-                } catch (Exception ignored) {}
-                if (found.isEmpty()) results.addView(tv("没找到这个表情", 13, GREY, false));
+                boolean[] approx = new boolean[1];
+                searchStickers(q, found, approx);
+                if (found.isEmpty())
+                    results.addView(tv("本地没找到，点右上角联网搜试试", 13, GREY, false));
                 else {
+                    if (approx[0]) results.addView(tv("没找到完全一样的，给你相近的", 13, GREY, false));
                     String[][] items = new String[found.size()][1];
-                    for (int i = 0; i < found.size(); i++) items[i][0] = found.get(i);
+                    int i = 0; for (String n : found) items[i++][0] = n;
                     results.addView(stickerGrid(c, items));
                 }
+            };
+            query.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence s2, int a, int b, int cc) {}
+                public void onTextChanged(CharSequence s2, int a, int b, int cc) { doSearch.run(); }
+                public void afterTextChanged(android.text.Editable e) {}
+            });
+            onlineBtn.setOnClickListener(v -> {
+                String q = query.getText().toString().trim();
+                if (q.isEmpty()) { toast("先输入关键词"); return; }
+                onlineStickerSearch(c, results, q);
             });
             return;
         }
@@ -6287,16 +6466,9 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {}
             return;
         }
-        if ("乖巧".equals(tab)) {
-            box.addView(stickerGrid(c, new String[][]{{"我乖乖的"}, {"抱爱心"}}));
-            return;
-        }
-        if ("心动".equals(tab)) {
-            box.addView(stickerGrid(c, new String[][]{{"星星眼"}, {"心动"}, {"盯"}}));
-            return;
-        }
-        if ("安慰".equals(tab)) {
-            box.addView(stickerGrid(c, new String[][]{{"拍拍"}}));
+        if ("我的".equals(tab)) {
+            box.addView(stickerGrid(c, new String[][]{{"我乖乖的"}, {"抱爱心"}, {"拍拍"},
+                    {"星星眼"}, {"心动"}, {"盯"}}));
             return;
         }
         try {
@@ -6307,6 +6479,161 @@ public class MainActivity extends Activity {
                 box.addView(stickerGrid(c, items));
             }
         } catch (Exception ignored) {}
+    }
+
+    // 联网搜表情包：公开来源 Openverse（CC 开放图片，无需 Key）
+    private void onlineStickerSearch(Contact c, LinearLayout results, String q) {
+        results.removeAllViews();
+        results.addView(tv("联网搜索中…", 13, GREY, false));
+        java.util.Map<String, String> en = new java.util.HashMap<>();
+        en.put("猫", "cat"); en.put("小猫", "kitten"); en.put("狗", "dog"); en.put("小狗", "puppy");
+        en.put("哭", "crying"); en.put("委屈", "sad"); en.put("开心", "happy"); en.put("笑", "laughing");
+        en.put("爱", "love heart"); en.put("想你", "love"); en.put("困", "sleepy"); en.put("睡", "sleeping");
+        en.put("生气", "angry"); en.put("害羞", "shy"); en.put("可爱", "cute"); en.put("熊", "bear");
+        en.put("兔", "rabbit"); en.put("河马", "hippo");
+        String term = en.containsKey(q) ? en.get(q) : q;
+        String url = "https://api.openverse.org/v1/images/?q="
+                + Uri.encode(term + " cute cartoon sticker")
+                + "&page_size=20&filter_dead=true";
+        new Thread(() -> {
+            java.util.List<String[]> items = new java.util.ArrayList<>();
+            String err = null;
+            try {
+                java.net.HttpURLConnection conn =
+                        (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                conn.setConnectTimeout(10000); conn.setReadTimeout(15000);
+                conn.setRequestProperty("User-Agent", "niannian-app/1.0");
+                java.io.InputStream in = conn.getInputStream();
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192]; int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                in.close();
+                JSONArray arr = new JSONObject(bos.toString("UTF-8")).optJSONArray("results");
+                if (arr != null) for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    String thumb = o.optString("thumbnail", "");
+                    String full = o.optString("url", "");
+                    if (!thumb.isEmpty() && !full.isEmpty())
+                        items.add(new String[]{thumb, full, o.optString("title", "")});
+                }
+            } catch (Exception e) { err = e.getMessage(); }
+            final String ferr = err;
+            runOnUiThread(() -> {
+                results.removeAllViews();
+                if (items.isEmpty()) {
+                    results.addView(tv(ferr == null ? "联网没搜到，换个词试试"
+                            : "联网搜索失败，检查网络再试", 13, GREY, false));
+                    return;
+                }
+                results.addView(tv("联网结果 · 点开预览，可添加或直接发送", 12, GREY, false));
+                LinearLayout grid = new LinearLayout(this);
+                grid.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout grow = null;
+                for (int i = 0; i < items.size(); i++) {
+                    if (i % 5 == 0) {
+                        grow = new LinearLayout(this);
+                        grow.setOrientation(LinearLayout.HORIZONTAL);
+                        grid.addView(grow);
+                    }
+                    String[] it = items.get(i);
+                    ImageView img = new ImageView(this);
+                    img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, dp(64), 1);
+                    ip.setMargins(dp(3), dp(3), dp(3), dp(3));
+                    img.setLayoutParams(ip);
+                    img.setBackground(round(Color.argb(120, 226, 233, 240), 10));
+                    loadNetImage(img, it[0]);
+                    img.setOnClickListener(v -> previewOnlineSticker(c, it[1], it[2]));
+                    grow.addView(img);
+                }
+                results.addView(grid);
+            });
+        }).start();
+    }
+
+    private void loadNetImage(ImageView img, String url) {
+        new Thread(() -> {
+            try {
+                java.net.HttpURLConnection conn =
+                        (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                conn.setConnectTimeout(8000); conn.setReadTimeout(12000);
+                conn.setRequestProperty("User-Agent", "niannian-app/1.0");
+                java.io.InputStream in = conn.getInputStream();
+                Bitmap bmp = BitmapFactory.decodeStream(in); in.close();
+                if (bmp != null) runOnUiThread(() -> img.setImageBitmap(bmp));
+            } catch (Exception ignored) {}
+        }).start();
+    }
+
+    private void previewOnlineSticker(Contact c, String fullUrl, String title) {
+        LinearLayout box2 = new LinearLayout(this);
+        box2.setOrientation(LinearLayout.VERTICAL);
+        box2.setGravity(Gravity.CENTER);
+        box2.setPadding(dp(20), dp(16), dp(20), dp(8));
+        ImageView img = new ImageView(this);
+        img.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        img.setLayoutParams(new LinearLayout.LayoutParams(dp(200), dp(200)));
+        loadNetImage(img, fullUrl);
+        box2.addView(img);
+        if (title != null && !title.isEmpty()) {
+            TextView t = tv(title, 12, GREY, false);
+            t.setGravity(Gravity.CENTER);
+            box2.addView(t);
+        }
+        new AlertDialog.Builder(this).setView(box2)
+                .setPositiveButton("直接发送", (d, w) ->
+                        downloadOnlineSticker(fullUrl, uri -> {
+                            if (uri != null) sendImageEmoji(c, uri);
+                        }))
+                .setNeutralButton("添加到表情", (d, w) ->
+                        downloadOnlineSticker(fullUrl, uri -> {
+                            if (uri == null) return;
+                            try {
+                                JSONArray arr = new JSONArray(
+                                        prefs.getString("custom_emojis", "[]"));
+                                arr.put(uri);
+                                prefs.edit().putString("custom_emojis", arr.toString()).apply();
+                                toast("添加好啦，在表情盘爱心页里");
+                            } catch (Exception ignored) {}
+                        }))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private interface UriCallback { void onUri(String uri); }
+
+    private void downloadOnlineSticker(String fullUrl, UriCallback cb) {
+        toast("下载中…");
+        new Thread(() -> {
+            String uri = null;
+            try {
+                java.net.HttpURLConnection conn =
+                        (java.net.HttpURLConnection) new java.net.URL(fullUrl).openConnection();
+                conn.setConnectTimeout(10000); conn.setReadTimeout(20000);
+                conn.setRequestProperty("User-Agent", "niannian-app/1.0");
+                java.io.InputStream in = conn.getInputStream();
+                java.io.File dir = new java.io.File(getFilesDir(), "online_stickers");
+                if (!dir.exists()) dir.mkdirs();
+                String ext = fullUrl.toLowerCase().contains(".png") ? ".png"
+                        : fullUrl.toLowerCase().contains(".gif") ? ".gif" : ".jpg";
+                java.io.File f = new java.io.File(dir,
+                        "stk_" + System.currentTimeMillis() + ext);
+                java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+                byte[] buf = new byte[8192]; int n; long total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > 8 * 1024 * 1024) throw new Exception("too big");
+                    out.write(buf, 0, n);
+                }
+                out.close(); in.close();
+                uri = Uri.fromFile(f).toString();
+            } catch (Exception ignored) {}
+            final String furi = uri;
+            runOnUiThread(() -> {
+                if (furi == null) toast("下载失败，再试一次");
+                cb.onUri(furi);
+            });
+        }).start();
     }
 
     private void loadUriImage(ImageView img, String uri) {
@@ -7694,6 +8021,8 @@ public class MainActivity extends Activity {
     // 系统 TTS 念失败时按 utteranceId 退在线合成
     private final java.util.Map<String, Runnable> voiceFallbacks =
             new java.util.HashMap<>();
+    private final java.util.Map<String, long[]> voiceTtsWatch =
+            new java.util.HashMap<>(); // utteranceId -> {开始时间, 预期毫秒}
     private final android.os.Handler voiceHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable voiceAnim = null;
@@ -7733,8 +8062,14 @@ public class MainActivity extends Activity {
                             new android.speech.tts.UtteranceProgressListener() {
                         @Override public void onStart(String id) {}
                         @Override public void onDone(String id) {
-                            voiceFallbacks.remove(id);
-                            runOnUiThread(() -> stopVoiceAnim(id));
+                            // 系统 TTS 假成功（瞬间念完没声音）：退在线合成
+                            long[] w = voiceTtsWatch.remove(id);
+                            Runnable fb = voiceFallbacks.remove(id);
+                            boolean silent = w != null && fb != null
+                                    && System.currentTimeMillis() - w[0] < w[1] * 0.35;
+                            runOnUiThread(() -> {
+                                if (silent) fb.run(); else stopVoiceAnim(id);
+                            });
                         }
                         @Override public void onError(String id) {
                             Runnable fb = voiceFallbacks.remove(id);
@@ -7891,6 +8226,12 @@ public class MainActivity extends Activity {
         final float rate = rateOverride != null ? rateOverride : voiceRateFor(catId);
         String want = voiceNameOverride != null && !voiceNameOverride.isEmpty()
                 ? voiceNameOverride : voiceNameFor(catId);
+        if ("niannian".equals(catId)
+                && !prefs.getString("voice_qwen_key", "").trim().isEmpty()
+                && (want.isEmpty() || want.startsWith("qwen:"))) {
+            speakQwen(text, utteranceId);
+            return;
+        }
         // 选了在线音色：直接在线合成（云希少年感等），不依赖手机系统语音
         if (want.startsWith("online:")) {
             String vid = want.substring("online:".length());
@@ -7898,6 +8239,12 @@ public class MainActivity extends Activity {
                 speakOnline(text, catId, utteranceId, vid, pitch, rate);
                 return;
             }
+        }
+        // 没单独选系统音色时走在线合成：能校验音频，不发无声语音
+        if (want.isEmpty() || want.startsWith("preset:")) {
+            speakOnline(text, catId, utteranceId,
+                    OnlineVoice.defaultFor(catId), pitch, rate);
+            return;
         }
         final String wantFinal = want;
         ensureTts(() -> {
@@ -7930,8 +8277,23 @@ public class MainActivity extends Activity {
                 tts.setSpeechRate(rate);
                 voiceFallbacks.put(utteranceId, () -> speakOnline(text, catId,
                         utteranceId, OnlineVoice.defaultFor(catId), pitch, rate));
-                int r = tts.speak(CatVoice.speakable(text),
-                        android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, utteranceId);
+                voiceTtsWatch.put(utteranceId, new long[]{System.currentTimeMillis(),
+                        CatVoice.durationSec(text, catId) * 1000L});
+                java.util.List<String> segs = CatVoice.splitForSpeech(text);
+                int r = android.speech.tts.TextToSpeech.SUCCESS;
+                for (int i = 0; i < segs.size(); i++) {
+                    int mode = i == 0
+                            ? android.speech.tts.TextToSpeech.QUEUE_FLUSH
+                            : android.speech.tts.TextToSpeech.QUEUE_ADD;
+                    String uid = i == segs.size() - 1 ? utteranceId
+                            : utteranceId + "_seg" + i;
+                    r = tts.speak(segs.get(i), mode, null, uid);
+                    if (r == android.speech.tts.TextToSpeech.ERROR) break;
+                    if (i + 1 < segs.size())
+                        tts.playSilentUtterance(
+                                CatVoice.pauseMsAfter(segs.get(i), i), mode, null);
+                }
+                if (segs.isEmpty()) r = android.speech.tts.TextToSpeech.ERROR;
                 if (r == android.speech.tts.TextToSpeech.ERROR) {
                     voiceFallbacks.remove(utteranceId);
                     speakOnline(text, catId, utteranceId,
@@ -7945,46 +8307,115 @@ public class MainActivity extends Activity {
                 OnlineVoice.defaultFor(catId), pitch, rate));
     }
 
-    /** 在线合成播放：Edge 音色优先，失败退百度语音，再失败明确报原因。 */
+    private void speakQwen(String text, String utteranceId) {
+        speakOnline(text, "niannian", utteranceId,
+                OnlineVoice.defaultFor("niannian"),
+                voicePitchFor("niannian"), voiceRateFor("niannian"));
+    }
+
+    /** 合成并校验音频、写缓存；多通道重试。成功返回缓存文件，失败返回 null。 */
+    private java.io.File fetchVoiceAudio(String text, String catId,
+                                         float pitch, float rate) {
+        String line = CatVoice.voiceLine(text);
+        if (line.isEmpty()) return null;
+        String want = voiceNameFor(catId);
+        // 念念 Qwen B 版优先，失败退在线音色
+        if ("niannian".equals(catId)
+                && !prefs.getString("voice_qwen_key", "").trim().isEmpty()
+                && (want.isEmpty() || want.startsWith("qwen:"))) {
+            try {
+                java.io.File cache = voiceCacheFile(line, "qwen-b-emo", 0, 0);
+                if (validCacheFile(cache, line)) return cache;
+                cache.delete();
+                String key = prefs.getString("voice_qwen_key", "").trim();
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        byte[] audio = OnlineVoice.synthesizeQwen(line, key);
+                        if (writeCacheAtomic(cache, audio, line)) return cache;
+                    } catch (Exception ignored) {}
+                }
+            } catch (Exception ignored) {}
+        }
+        String voiceId = want.startsWith("online:")
+                && OnlineVoice.isOnlineVoice(want.substring(7))
+                ? want.substring(7) : OnlineVoice.defaultFor(catId);
+        int pitchHz = Math.max(-50, Math.min(50, Math.round((pitch - 1f) * 100)));
+        int ratePct = Math.max(-50, Math.min(50, Math.round((rate - 1f) * 100)));
+        try {
+            java.io.File cache = voiceCacheFile(line, voiceId, pitchHz, ratePct);
+            if (validCacheFile(cache, line)) return cache;
+            cache.delete(); // 坏缓存失效重合成
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    byte[] audio = OnlineVoice.synthesize(line, voiceId, pitchHz, ratePct);
+                    if (writeCacheAtomic(cache, audio, line)) return cache;
+                } catch (Exception ignored) {}
+            }
+            try {
+                byte[] audio = OnlineVoice.synthesizeBaidu(line, rate);
+                if (writeCacheAtomic(cache, audio, line)) return cache;
+            } catch (Exception ignored) {}
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    /** 发语音前预合成校验：明确选了系统音色的不预合成（播放时有看门狗兜底）。 */
+    private boolean prefetchVoiceOk(String text, String catId) {
+        String want = voiceNameFor(catId);
+        boolean explicitSystem = !want.isEmpty() && !want.startsWith("online:")
+                && !want.startsWith("preset:") && !want.startsWith("qwen:");
+        if (explicitSystem) return true;
+        return fetchVoiceAudio(text, catId,
+                voicePitchFor(catId), voiceRateFor(catId)) != null;
+    }
+
+    private boolean validCacheFile(java.io.File cache, String text) {
+        try {
+            if (cache == null || !cache.exists() || cache.length() < 4000)
+                return false;
+            byte[] b = java.nio.file.Files.readAllBytes(cache.toPath());
+            return OnlineVoice.validAudio(b, text);
+        } catch (Exception e) { return false; }
+    }
+
+    private boolean writeCacheAtomic(java.io.File cache, byte[] audio, String text) {
+        if (!OnlineVoice.validAudio(audio, text)) return false;
+        try {
+            java.io.File tmp = new java.io.File(cache.getParent(),
+                    cache.getName() + ".tmp");
+            try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+                os.write(audio);
+            }
+            if (!validCacheFile(tmp, text)) { tmp.delete(); return false; }
+            cache.delete();
+            if (!tmp.renameTo(cache)) {
+                try (java.io.FileOutputStream os =
+                             new java.io.FileOutputStream(cache)) { os.write(audio); }
+                tmp.delete();
+            }
+            return validCacheFile(cache, text);
+        } catch (Exception e) { return false; }
+    }
+
+    /** 在线合成播放：合成校验通过才播，失败明确报原因并展开文字。 */
     private void speakOnline(String text, String catId, String utteranceId,
                              String voiceId, float pitch, float rate) {
+        speakOnline(text, catId, utteranceId, voiceId, pitch, rate, false);
+    }
+    private void speakOnline(String text, String catId, String utteranceId,
+                             String voiceId, float pitch, float rate, boolean retried) {
         stopVoicePlayer();
         if (utteranceId != null && utteranceId.startsWith("preview"))
             toast("正在合成语音，稍等一下");
-        final int pitchHz = Math.max(-50, Math.min(50, Math.round((pitch - 1f) * 100)));
-        final int ratePct = Math.max(-50, Math.min(50, Math.round((rate - 1f) * 100)));
         new Thread(() -> {
-            try {
-                java.io.File cache = voiceCacheFile(text, voiceId, pitchHz, ratePct);
-                if (!cache.exists() || cache.length() < 1000) {
-                    byte[] audio;
-                    try {
-                        audio = OnlineVoice.synthesize(text, voiceId, pitchHz, ratePct);
-                    } catch (Exception edgeError) {
-                        // Edge 不通（网络/地区）退百度女声，至少有声
-                        audio = OnlineVoice.synthesizeBaidu(text, rate);
-                    }
-                    java.io.File tmp = new java.io.File(cache.getParent(),
-                            cache.getName() + ".tmp");
-                    try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
-                        os.write(audio);
-                    }
-                    if (!tmp.renameTo(cache)) {
-                        try (java.io.FileOutputStream os =
-                                     new java.io.FileOutputStream(cache)) {
-                            os.write(audio);
-                        }
-                        tmp.delete();
-                    }
-                }
-                runOnUiThread(() -> playVoiceFile(cache, utteranceId));
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    toast("语音合成失败：" + shortError(e)
-                            + "，检查一下网络再试");
+            java.io.File cache = fetchVoiceAudio(text, catId, pitch, rate);
+            runOnUiThread(() -> {
+                if (cache != null) playVoiceFile(cache, utteranceId, text, catId, pitch, rate, retried);
+                else {
+                    toast("这条语音没合成出来，先看文字吧");
                     stopVoiceAnim(utteranceId);
-                });
-            }
+                }
+            });
         }).start();
     }
 
@@ -7992,8 +8423,7 @@ public class MainActivity extends Activity {
                                         int pitchHz, int ratePct) throws Exception {
         java.io.File dir = new java.io.File(getCacheDir(), "voice_cache");
         if (!dir.exists()) dir.mkdirs();
-        String key = voiceId + "|" + pitchHz + "|" + ratePct + "|"
-                + CatVoice.colloquial(text);
+        String key = OnlineVoice.cacheKey(text, voiceId, pitchHz, ratePct);
         byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
                 .digest(key.getBytes("UTF-8"));
         StringBuilder sb = new StringBuilder();
@@ -8001,7 +8431,9 @@ public class MainActivity extends Activity {
         return new java.io.File(dir, sb.toString() + ".mp3");
     }
 
-    private void playVoiceFile(java.io.File file, String utteranceId) {
+    private void playVoiceFile(java.io.File file, String utteranceId,
+                               String text, String catId, float pitch, float rate,
+                               boolean retried) {
         stopVoicePlayer();
         try {
             voicePlayer = new android.media.MediaPlayer();
@@ -8017,16 +8449,29 @@ public class MainActivity extends Activity {
             });
             voicePlayer.setOnErrorListener((mp, what, extra) -> {
                 stopVoicePlayer();
-                toast("这条语音播不出来，删掉缓存再试");
-                stopVoiceAnim(utteranceId);
+                file.delete(); // 坏缓存删掉重合成一次
+                if (!retried) speakOnline(text, catId, utteranceId,
+                        OnlineVoice.defaultFor(catId), pitch, rate, true);
+                else { toast("这条语音播不出来，先看文字吧"); stopVoiceAnim(utteranceId); }
                 return true;
             });
             voicePlayer.prepare();
+            int durMs = voicePlayer.getDuration();
+            if (durMs > 0 && durMs < 700) { // 无声/残缺音频不播
+                stopVoicePlayer();
+                file.delete();
+                if (!retried) speakOnline(text, catId, utteranceId,
+                        OnlineVoice.defaultFor(catId), pitch, rate, true);
+                else { toast("这条语音没声音，先看文字吧"); stopVoiceAnim(utteranceId); }
+                return;
+            }
             voicePlayer.start();
         } catch (Exception e) {
             stopVoicePlayer();
-            toast("语音播放失败：" + shortError(e));
-            stopVoiceAnim(utteranceId);
+            file.delete();
+            if (!retried) speakOnline(text, catId, utteranceId,
+                    OnlineVoice.defaultFor(catId), pitch, rate, true);
+            else { toast("语音播放失败，先看文字吧"); stopVoiceAnim(utteranceId); }
         }
     }
 
@@ -8137,7 +8582,18 @@ public class MainActivity extends Activity {
         final TextView transcript = tv(text, 14, GREY, false);
         transcript.setPadding(dp(4), dp(6), dp(4), 0);
         transcript.setMaxWidth(dp(262));
-        transcript.setVisibility(View.GONE);
+        boolean textShown = prefs.getBoolean("voice_text_" + voiceKey, false);
+        transcript.setVisibility(textShown ? View.VISIBLE : View.GONE);
+        // 气泡下方常驻「转文字」小按钮，不用长按猜入口
+        final TextView toggleText = tv(textShown ? "收起文字" : "转文字", 12, GREY, false);
+        toggleText.setPadding(dp(4), dp(4), dp(8), dp(2));
+        final Runnable toggleTranscript = () -> {
+            boolean show = transcript.getVisibility() != View.VISIBLE;
+            transcript.setVisibility(show ? View.VISIBLE : View.GONE);
+            toggleText.setText(show ? "收起文字" : "转文字");
+            prefs.edit().putBoolean("voice_text_" + voiceKey, show).apply();
+        };
+        toggleText.setOnClickListener(v -> toggleTranscript.run());
 
         final View dot = new View(this);
         GradientDrawable dotBg = new GradientDrawable();
@@ -8187,9 +8643,7 @@ public class MainActivity extends Activity {
                     .setTitle("语音消息")
                     .setItems(actions, (d, which) -> {
                         if (which == 0) {
-                            transcript.setVisibility(
-                                    transcript.getVisibility() == View.VISIBLE
-                                            ? View.GONE : View.VISIBLE);
+                            toggleTranscript.run();
                         } else if (which == 1) {
                             android.content.ClipboardManager cm =
                                     (android.content.ClipboardManager)
@@ -8204,6 +8658,7 @@ public class MainActivity extends Activity {
         });
 
         col.addView(bubble);
+        col.addView(toggleText);
         col.addView(transcript);
         row.addView(wrapGroupNick(col, sender));
         row.addView(dot);
@@ -8215,7 +8670,7 @@ public class MainActivity extends Activity {
         if ("niannian".equals(catId)) return "怡宝，今天怎么样？吃饭了吗，我刚忙完。";
         if ("xiaoxiao".equals(catId)) return "哈哈哈怡宝你快看这个，笑死我了。";
         if ("tuanzi".equals(catId)) return "怡宝，团子想吃小鱼干了。";
-        if ("yunyun".equals(catId)) return "困困的，但是想先跟你说句话。";
+        if ("yunyun".equals(catId)) return "怡宝，我晚上不睡的，深夜陪你聊天。";
         if ("bodian".equals(catId)) return "怡宝，我在呢，慢慢说。";
         return "怡宝，我在呢，今天也陪你聊天。";
     }
@@ -8244,9 +8699,7 @@ public class MainActivity extends Activity {
         setRoot(root);
 
         TextView intro = tv(cat != null && "niannian".equals(cat.id)
-                ? "先给念念挑一个音色：在线音色不用手机系统语音，点「试听」就能听，"
-                        + "点一行选定。默认是云希，少年感清亮不油腻；"
-                        + "想要沉稳一点可以换云扬。"
+                ? "念念只留 Qwen B 版。填好百炼 API Key 就用 B 版念，Key 只存在手机里。"
                 : "在线音色不用手机系统语音，点「试听」就能听，点一行选定。"
                         + (cat != null ? "不单独选就跟随默认音色。" : ""),
                 13, GREY, false);
@@ -8288,7 +8741,22 @@ public class MainActivity extends Activity {
         TextView onlineTitle = tv("在线音色（推荐，不用系统语音）", 15, TEXT, true);
         onlineTitle.setPadding(0, dp(18), 0, 0);
         box.addView(onlineTitle);
+        if (cat != null && "niannian".equals(cat.id)) {
+            EditText qwenKey = tdInput("百炼 API Key（sk-开头）",
+                    prefs.getString("voice_qwen_key", ""), false);
+            box.addView(qwenKey);
+            Button saveKey = bigButton("保存 Key 并试听 B 版", GREEN, Color.WHITE);
+            saveKey.setOnClickListener(v -> {
+                prefs.edit().putString("voice_qwen_key",
+                        qwenKey.getText().toString().trim())
+                        .putString("voice_name_niannian", "qwen:b").apply();
+                speakWithCatVoice(voicePreviewLine("niannian"), "niannian",
+                        "preview_qwen_b", pitch[0], rate[0], "qwen:b");
+            });
+            box.addView(saveKey);
+        }
         for (String[] voice : OnlineVoice.VOICES) {
+            if (cat != null && "niannian".equals(cat.id)) break;
             final String vid = voice[0];
             final String label = voice[1]
                     + (vid.equals(OnlineVoice.defaultFor(speakCat)) && cat != null
@@ -8916,7 +9384,12 @@ public class MainActivity extends Activity {
         }
         // @到的先回，其余错开，像群里陆续冒泡
         new Thread(() -> {
+            Contact lastMember = null; String lastReply = "";
             String linkNote = LinkShare.linkNote(userText);
+            // 本轮话题链：话题由怡宝这句定死，整轮不换；transcript 记录本轮完整对话
+            String topic = CatPersona.groupTopic(userText);
+            StringBuilder transcript = new StringBuilder("怡宝：").append(userText);
+            String prevName = "怡宝", prevText = userText;
             for (int i = 0; i < responders.size(); i++) {
                 Contact member = responders.get(i);
                 try { Thread.sleep(i == 0 ? 500 + rnd.nextInt(700)
@@ -8927,22 +9400,76 @@ public class MainActivity extends Activity {
                     if ("chat".equals(screen) && current == group && msgBox != null)
                         typing[0] = addBubble(false, "正在输入…", true, member);
                 });
-                String reply;
-                try {
-                    reply = hasApi(member)
-                            ? callGroupApi(member, history(group.id), linkNote)
-                            : localGroupReply(member, userText, linkNote);
-                } catch (Exception e) {
-                    reply = localGroupReply(member, userText, linkNote);
-                }
-                reply = cleanGroupReply(member, reply);
-                if (reply.isEmpty()) reply = localGroupReply(member, userText, linkNote);
+                String reply = groupTurnReply(member, group, linkNote, topic,
+                        transcript.toString(), prevName, prevText, userText,
+                        i == 0, rnd);
                 // 逐条有节奏发，多只小猫不扎堆：这只发完下一只才冒泡
-                deliverPaced(group, reply, typing[0], member);
+                deliverPaced(group, reply, typing[0], member,
+                        i == 0 && CatVoice.wantsVoice(userText));
+                lastMember = member; lastReply = reply;
+                transcript.append("\n").append(displayName(member)).append("：").append(reply);
+                prevName = displayName(member); prevText = reply;
                 try { Thread.sleep(600 + rnd.nextInt(900)); }
                 catch (InterruptedException ignored) {}
             }
+            // 小猫互相接话：偶尔再有一只接上一只小猫的话聊起来，不只回怡宝
+            int chain = rnd.nextInt(10) < 6 ? 1 : 0;
+            if (chain == 1 && rnd.nextInt(10) < 3) chain = 2;
+            for (int k = 0; k < chain && lastMember != null; k++) {
+                java.util.List<Contact> pool = new ArrayList<>(members);
+                pool.remove(lastMember);
+                if (pool.isEmpty()) break;
+                Contact member = pool.get(rnd.nextInt(pool.size()));
+                try { Thread.sleep(900 + rnd.nextInt(1400)); }
+                catch (InterruptedException ignored) {}
+                final TextView[] typing = new TextView[1];
+                runOnUiThread(() -> {
+                    if ("chat".equals(screen) && current == group && msgBox != null)
+                        typing[0] = addBubble(false, "正在输入…", true, member);
+                });
+                String reply = groupTurnReply(member, group, linkNote, topic,
+                        transcript.toString(), prevName, prevText, userText,
+                        false, rnd);
+                deliverPaced(group, reply, typing[0], member, false);
+                lastMember = member; lastReply = reply;
+                transcript.append("\n").append(displayName(member)).append("：").append(reply);
+                prevName = displayName(member); prevText = reply;
+            }
         }).start();
+    }
+
+    /** 群聊一轮里的一句：带话题链生成，跑题校验不过重抽一次，再不过走话题链本地池。 */
+    private String groupTurnReply(Contact member, Contact group, String linkNote,
+                                  String topic, String transcript, String prevName,
+                                  String prevText, String userText, boolean firstTurn,
+                                  Random rnd) {
+        String reply = "";
+        try {
+            reply = hasApi(member)
+                    ? callGroupApi(member, history(group.id), linkNote, topic,
+                            transcript, prevName, prevText)
+                    : firstTurn ? localGroupReply(member, userText, linkNote)
+                    : CatPersona.groupChatLine(member.id, member.name, member.persona,
+                            ownExtra(member), false, prevName, prevText, topic, rnd);
+        } catch (Exception ignored) {}
+        reply = cleanGroupReply(member, reply);
+        if (reply.isEmpty() || CatPersona.groupOffTopic(reply, topic, prevName)) {
+            String redrawn = "";
+            if (hasApi(member)) try {
+                redrawn = cleanGroupReply(member, callGroupApi(member, history(group.id),
+                        linkNote, topic,
+                        transcript + "\n（你上一版跑题了，重写：必须点名" + prevName
+                                + "接住上一句具体内容，只聊"
+                                + CatPersona.groupTopicLabel(topic)
+                                + "，不许提无关的人设日常）",
+                        prevName, prevText));
+            } catch (Exception ignored) {}
+            reply = !redrawn.isEmpty() && !CatPersona.groupOffTopic(redrawn, topic, prevName)
+                    ? redrawn
+                    : CatPersona.groupChatLine(member.id, member.name, member.persona,
+                            ownExtra(member), false, prevName, prevText, topic, rnd);
+        }
+        return reply;
     }
 
     /** 去掉模型可能带的名字前缀/内部标记，串人设判废返回空走本地池。 */
@@ -8957,6 +9484,12 @@ public class MainActivity extends Activity {
 
     private String callGroupApi(Contact member, JSONArray history, String linkNote)
             throws Exception {
+        return callGroupApi(member, history, linkNote, null, null, null, null);
+    }
+
+    private String callGroupApi(Contact member, JSONArray history, String linkNote,
+                                String topic, String transcript, String prevName,
+                                String prevText) throws Exception {
         StringBuilder names = new StringBuilder();
         for (Contact m : groupMembers()) {
             if (names.length() > 0) names.append("、");
@@ -8969,11 +9502,15 @@ public class MainActivity extends Activity {
                 + "不要把其他小猫认成怡宝，怡宝只有一位。回复不要带自己的名字前缀。"
                 + "\n群聊氛围：回复简短口语化，一次 1-2 个气泡（每句一行或用 ||| 分隔），"
                 + "可以接怡宝的话，也可以顺着前面小猫的话接一句、附和或轻轻抬杠，别复述别人说过的话。"
+                + "小猫们可以互相聊天：点名接上一只小猫的话，用你自己的口癖说话，不要串其他小猫的口头禅。"
                 + "\n怡宝 @你时要正面回应她 @你的内容。";
+        if (topic != null)
+            persona += CatPersona.groupTopicPrompt(topic, transcript, prevName, prevText);
         persona += stickerInstruction();
         persona += LinkShare.personaNote(linkNote);
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
                 previousMessageTime(history));
+        persona += CatPersona.antiRepeatPrompt(recentAssistantOf(history));
         // 历史里标清每句话是谁说的：自己的放 assistant，其他人放 user 并带名字标记
         JSONArray transformed = new JSONArray();
         int start = Math.max(0, history.length() - 30);
@@ -9026,6 +9563,7 @@ public class MainActivity extends Activity {
     private String localGroupReplyBase(Contact member, String userText, String linkNote) {
         String t = userText == null ? "" : userText;
         Random rnd = new Random();
+        if (CatVoice.wantsVoice(t)) return "怡宝，听见了吗，我在这里呢。";
         if (t.contains("@" + displayName(member)) || t.contains("@" + member.name))
             return pick(rnd, new String[]{"在呢在呢，喊我干嘛呀", "到！怡宝你说",
                     "听见啦听见啦，我耳朵竖起来了"});
@@ -9108,7 +9646,7 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     reply = "唔，API 那边没接通（" + shortError(e) + "）。去「我 → API 设置」检查一下地址、Key 和模型，或者先关掉 Key 用本地小猫陪你聊。";
                 }
-                deliverPaced(c, reply, typing, null);
+                deliverPaced(c, reply, typing, null, CatVoice.wantsVoice(sentText));
             }
         }).start();
     }
@@ -9125,21 +9663,48 @@ public class MainActivity extends Activity {
      * 在回复线程里调用（持有 replyLock，保证连发不乱序）；群聊 sender 非空。
      */
     private void deliverPaced(Contact c, String reply, TextView typing, Contact sender) {
+        deliverPaced(c, reply, typing, sender, false);
+    }
+
+    private void deliverPaced(Contact c, String reply, TextView typing, Contact sender,
+                              boolean forceVoice) {
         java.util.List<String> parts = splitReply(
                 reply == null ? "" : reply.replaceAll("\\[画图:[\\s\\S]*?\\]", ""));
         java.util.regex.Matcher dm = java.util.regex.Pattern
                 .compile("\\[画图:([\\s\\S]*?)\\]").matcher(reply == null ? "" : reply);
         final String drawPrompt = dm.find() ? dm.group(1).trim() : null;
+        if (forceVoice) {
+            // 她明确要语音：摘掉声称发不了的句子，必须发一条语音条
+            parts.removeIf(CatVoice::voiceRefusal);
+            if (parts.isEmpty())
+                parts.add("niannian".equals(sender != null ? sender.id : c.id)
+                        ? "怡宝，听见了吗。我在这里，陪你聊一下。"
+                        : "怡宝，听见了吗，我在这里呢。");
+        }
         if (parts.isEmpty()) parts.add("嗯嗯，我在听呢。");
-        // 偶尔把其中一条发成语音（一条回复至多一条语音，不刷屏）
+        // 偶尔把其中一条发成语音（一条回复至多一条语音，不刷屏）；
+        // 她明确要语音时必发，不看开关和频率
         String voiceCatId = sender != null ? sender.id : c.id;
         int voiceIdx = -1;
         java.util.List<Integer> voiceCandidates = new java.util.ArrayList<>();
         for (int i = 0; i < parts.size(); i++)
             if (CatVoice.suitable(parts.get(i))) voiceCandidates.add(i);
-        if (!voiceCandidates.isEmpty() && CatVoice.enabled(prefs)
+        if (forceVoice && voiceCandidates.isEmpty()) {
+            String line = CatVoice.voiceLine(parts.get(0));
+            if (line.length() < 4) line = "怡宝，听见了吗，我在这里呢。";
+            parts.add(0, line);
+            voiceCandidates.add(0);
+        }
+        if (forceVoice) voiceIdx = voiceCandidates.get(0);
+        else if (!voiceCandidates.isEmpty() && CatVoice.enabled(prefs)
                 && new Random().nextInt(100) < CatVoice.frequency(prefs))
             voiceIdx = voiceCandidates.get(new Random().nextInt(voiceCandidates.size()));
+        // 台词先补全成完整句；预合成校验失败就只发文字，不发无声语音
+        if (voiceIdx >= 0) {
+            String line = CatVoice.voiceLine(parts.get(voiceIdx));
+            if (line.isEmpty() || !prefetchVoiceOk(line, voiceCatId)) voiceIdx = -1;
+            else parts.set(voiceIdx, line);
+        }
         final int voiceIndex = voiceIdx;
         final TextView[] typingRef = {typing};
         for (int i = 0; i < parts.size(); i++) {
@@ -9177,6 +9742,8 @@ public class MainActivity extends Activity {
         }
         if (drawPrompt != null && !drawPrompt.isEmpty())
             runOnUiThread(() -> generateAndSendImage(c, drawPrompt, sender));
+        // 对话完：小猫自己抽一张塔罗定下次主动找她的时间（牌面不剧透）
+        if (sender == null) ProactiveReceiver.planAfterConversation(this, c.id);
     }
 
     private void appendGroupAssistant(Contact group, Contact member, String part) {
@@ -9251,10 +9818,15 @@ public class MainActivity extends Activity {
     private java.util.List<String> splitReply(String reply) {
         java.util.List<String> out = new java.util.ArrayList<>();
         if (reply == null) return out;
-        reply = TimeSense.stripMeta(reply);
+        reply = CatPersona.cleanPlaceholders(
+                CatPersona.normalizeMarkers(TimeSense.stripMeta(reply)));
         for (String part : reply.split("\\|\\|\\||\\n+")) {
             String t = part.trim();
-            if (!t.isEmpty()) out.add(t);
+            if (t.isEmpty()) continue;
+            java.util.regex.Matcher sm = java.util.regex.Pattern
+                    .compile("^\\[表情包:([^\\]]+)\\]$").matcher(t);
+            if (sm.matches() && !stickerExists(sm.group(1).trim())) continue;
+            out.add(t);
         }
         if (out.size() > 6) {
             java.util.List<String> capped = new java.util.ArrayList<>(out.subList(0, 5));
@@ -9272,6 +9844,13 @@ public class MainActivity extends Activity {
     private String shortError(Exception e) {
         String m = e.getMessage();
         if (m == null) m = e.getClass().getSimpleName();
+        // 原始 JSON 不给怡宝看：只留 message 人话部分
+        if (m.contains("{")) {
+            java.util.regex.Matcher mm = java.util.regex.Pattern
+                    .compile("\"message\"\\s*:\\s*\"([^\"]+)\"").matcher(m);
+            if (mm.find()) m = mm.group(1);
+            else m = m.replaceAll("[{}\\[\\]]", " ").replaceAll("\\s+", " ").trim();
+        }
         return m.length() > 90 ? m.substring(0, 90) + "…" : m;
     }
 
@@ -9310,6 +9889,10 @@ public class MainActivity extends Activity {
                 || dow == java.util.Calendar.FRIDAY)
                 && minuteOfDay >= 19 * 60 && minuteOfDay < 22 * 60 + 10;
         String t = text.toLowerCase(Locale.ROOT);
+        if (CatVoice.wantsVoice(text))
+            return "niannian".equals(c.id)
+                    ? "怡宝，听见了吗。我在这里，陪你聊一下。"
+                    : "怡宝，听见了吗，我在这里呢。";
         String festival = Holidays.festivalToday(now);
 
         // 跨天先翻篇：昨天的话题只能问后续，不能还当今天。
@@ -9466,7 +10049,7 @@ public class MainActivity extends Activity {
         API_VENDOR_MODELS.put("openai", new String[]{"gpt-4o-mini", "gpt-4o",
                 "gpt-4.1-mini", "gpt-4.1", "o4-mini"});
         API_VENDOR_MODELS.put("gemini", new String[]{"gemini-2.5-flash",
-                "gemini-2.5-pro", "gemini-2.0-flash"});
+                "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.0-flash"});
         API_VENDOR_MODELS.put("deepseek", new String[]{"deepseek-chat", "deepseek-reasoner"});
     }
 
@@ -9551,9 +10134,9 @@ public class MainActivity extends Activity {
     private void saveApiFields(String suffix, String vendor, EditText base, EditText key,
                                EditText model, EditText extra, EditText memory) {
         SharedPreferences.Editor ed = prefs.edit();
-        String[][] pairs = {{"base_url", base.getText().toString().trim()},
+        String[][] pairs = {{"base_url", ApiClient.normalizeBase(base.getText().toString())},
                 {"api_key", key.getText().toString().trim()},
-                {"model", model.getText().toString().trim()}};
+                {"model", ApiClient.normalizeModel(model.getText().toString())}};
         for (String[] pair : pairs) {
             String k = pair[0] + suffix + "_" + vendor;
             if (pair[1].isEmpty() && !suffix.isEmpty()) ed.remove(k);
@@ -9576,6 +10159,108 @@ public class MainActivity extends Activity {
         String own = prefs.getString("provider_" + c.id, "");
         if (!own.isEmpty()) return own;
         return prefs.getString("provider", chatGpt().connected() ? "chatgpt" : "apikey");
+    }
+
+
+    // ---------- 一键断开 wochar 中转站 ----------
+    private static boolean isWocharBase(String base) {
+        return base != null && base.toLowerCase(java.util.Locale.US).contains("wochar.cn");
+    }
+
+    private static boolean isWocharOnlyModel(String model) {
+        if (model == null) return false;
+        String m = model.trim().toLowerCase(java.util.Locale.US);
+        return m.equals("deepseek-v4.1-flash-1214") || m.equals("glm-5.3-flash")
+                || m.equals("hy4-experimental") || m.equals("gpt-6.2-sol");
+    }
+
+    /**
+     * 断干净 wochar：清所有联系人及全局的 wochar 地址/Key/模型、模型映射缓存、
+     * 用量记录里的该渠道；相关小猫切回 ChatGPT Plus（已登录）或本地。
+     * 不动聊天记录、人设、长期记忆，也不清其他官方渠道的配置。
+     * 返回给怡宝看的一句结果。
+     */
+    private String disconnectWochar() {
+        java.util.Map<String, ?> all = prefs.getAll();
+        // 先判定受影响范围（清之前看有效配置）
+        boolean globalAffected = "apikey".equals(providerFor(null))
+                && isWocharBase(apiPref(null, "base_url", ""));
+        java.util.List<Contact> affected = new java.util.ArrayList<>();
+        for (Contact c : contacts) {
+            if ("apikey".equals(providerFor(c))
+                    && isWocharBase(apiPref(c, "base_url", ""))) affected.add(c);
+        }
+        // 找出所有 wochar 档案槽位：base_url<后缀> 指向 wochar，或模型是 wochar 独有模型
+        java.util.Set<String> suffixes = new java.util.HashSet<>();
+        for (java.util.Map.Entry<String, ?> e : all.entrySet()) {
+            String k = e.getKey();
+            Object v = e.getValue();
+            if (!(v instanceof String)) continue;
+            String val = (String) v;
+            if (k.startsWith("base_url") && isWocharBase(val))
+                suffixes.add(k.substring("base_url".length()));
+            else if (k.startsWith("model") && isWocharOnlyModel(val))
+                suffixes.add(k.substring("model".length()));
+        }
+        SharedPreferences.Editor ed = prefs.edit();
+        for (String suf : suffixes) {
+            ed.remove("base_url" + suf);
+            ed.remove("api_key" + suf);
+            ed.remove("model" + suf);
+            // 选中服务商正是被清的槽位时，改选还有 Key 的一家，没有就回 openai 默认
+            for (String[] vendor : API_VENDORS) {
+                if (!suf.endsWith("_" + vendor[0])) continue;
+                String scope = suf.substring(0, suf.length() - vendor[0].length() - 1);
+                if (!vendor[0].equals(prefs.getString("api_vendor" + scope, ""))) continue;
+                String next = "openai";
+                for (String[] v2 : API_VENDORS) {
+                    String ks = scope + "_" + v2[0];
+                    if (suffixes.contains(ks)) continue;
+                    Object kv = all.get("api_key" + ks);
+                    if (kv instanceof String && !((String) kv).trim().isEmpty()) {
+                        next = v2[0]; break;
+                    }
+                }
+                ed.putString("api_vendor" + scope, next);
+            }
+        }
+        String fallback = chatGpt().connected() ? "chatgpt" : "local";
+        if (globalAffected) ed.putString("provider", fallback);
+        for (Contact c : affected) ed.putString("provider_" + c.id, fallback);
+        ed.remove("proactive_api_cooldown_until");
+        ed.commit();
+        ApiClient.clearFallbackCache("wochar.cn");
+        UsageTracker.init(this);
+        UsageTracker.clearChannel("relay:api.wochar.cn");
+        for (String id : UsageTracker.recordedIds())
+            if (id.toLowerCase(java.util.Locale.US).contains("wochar"))
+                UsageTracker.clearChannel(id);
+        String where = "chatgpt".equals(fallback) ? "ChatGPT Plus" : "本地小猫";
+        if (suffixes.isEmpty() && affected.isEmpty() && !globalAffected)
+            return "本来就没有接 wochar 中转站，不用断啦。";
+        return "断干净啦：wochar 的地址、Key、模型和用量记录都清掉了，"
+                + (affected.isEmpty() ? "" : affected.size() + " 只小猫已切回 " + where + "，")
+                + "聊天记录、人设和记忆都没动。";
+    }
+
+    private void confirmDisconnectWochar(Runnable after) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("断开中转站（wochar）？")
+                .setMessage("会清掉所有小猫和全局设置里 api.wochar.cn 的地址、Key、模型，"
+                        + "还有用量记录里的这个渠道；相关小猫切回 ChatGPT Plus（没登录就本地小猫）。"
+                        + "聊天记录、人设、长期记忆不会删，其他官方渠道也不动。")
+                .setPositiveButton("断干净", (d, w) -> {
+                    String r = disconnectWochar();
+                    toast(r);
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle("已断开")
+                            .setMessage(r + "\n\n提醒：那把 Key 之前发在聊天里了，"
+                                    + "记得去 wochar 后台把它删掉/换掉，这样才算彻底作废。")
+                            .setPositiveButton("知道啦", null).show();
+                    if (after != null) after.run();
+                })
+                .setNegativeButton("先不", null)
+                .show();
     }
 
     private boolean hasApi(Contact c) {
@@ -9738,6 +10423,250 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    // ---------- 用量页：每个渠道已用/剩余/冷却 ----------
+    private void showUsage() {
+        screen = "usage";
+        UsageTracker.init(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar("用量", true, v -> showUsage(), "↻"));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(14), dp(10), dp(14), dp(24));
+        scroll.addView(box);
+        root.addView(scroll);
+
+        TextView intro = tv("能查余额的渠道直接查（DeepSeek、中转站）；官方不给查的"
+                + "（ChatGPT Plus、OpenAI、Gemini、百炼）显示本地统计和限流剩余，不编数字。"
+                + "本地统计从这版开始记。", 13, GREY, false);
+        intro.setLineSpacing(0, 1.35f);
+        box.addView(intro);
+
+        // 渠道清单：id -> {base, key, model, 已配置}；任一小猫单独配置也算已配置
+        java.util.LinkedHashMap<String, String[]> channels = new java.util.LinkedHashMap<>();
+        java.util.Map<String, java.util.LinkedHashSet<String>> channelUsers =
+                new java.util.HashMap<>();
+        boolean cgConnected = chatGpt().connected();
+        channels.put("chatgpt", new String[]{"", "",
+                prefs.getString("siwc_model", ""), cgConnected ? "1" : ""});
+        for (Contact c : contacts)
+            if ("chatgpt".equals(providerFor(c)) && cgConnected)
+                channelUsers.computeIfAbsent("chatgpt",
+                        k -> new java.util.LinkedHashSet<>()).add(displayName(c));
+        for (String[] v : API_VENDORS) {
+            String base = prefs.getString("base_url_" + v[0], v[2]);
+            String key = prefs.getString("api_key_" + v[0], "");
+            String model = prefs.getString("model_" + v[0], v[3]);
+            String id = UsageTracker.channelForBase(base);
+            String[] cur = channels.get(id);
+            if (cur == null || (!key.trim().isEmpty() && cur[1].trim().isEmpty()))
+                channels.put(id, new String[]{base, key, model,
+                        key.trim().isEmpty() ? "" : "1"});
+            if (!key.trim().isEmpty())
+                channelUsers.computeIfAbsent(id,
+                        k -> new java.util.LinkedHashSet<>()).add("默认");
+            // 每只小猫单独填的也算已配置（不能被全局空配置挡住），并记下哪只猫在用
+            for (Contact c : contacts) {
+                String cb = prefs.getString("base_url_" + c.id + "_" + v[0], "");
+                String ck = prefs.getString("api_key_" + c.id + "_" + v[0], "");
+                if (ck.trim().isEmpty()) continue;
+                String useBase = cb.isEmpty() ? base : cb;
+                String cid = UsageTracker.channelForBase(useBase);
+                String[] exist = channels.get(cid);
+                if (exist == null || exist[1].trim().isEmpty())
+                    channels.put(cid, new String[]{useBase, ck,
+                            prefs.getString("model_" + c.id + "_" + v[0], model), "1"});
+                else exist[3] = "1";
+                channelUsers.computeIfAbsent(cid,
+                        k -> new java.util.LinkedHashSet<>()).add(displayName(c));
+            }
+        }
+        // 实际在用该渠道的猫（跟随默认 Key 的也算），补进在用名单
+        for (Contact c : contacts) {
+            if (!"apikey".equals(providerFor(c))) continue;
+            String ck = apiPref(c, "api_key", "");
+            if (ck.trim().isEmpty()) continue;
+            String cid = UsageTracker.channelForBase(apiPref(c, "base_url", ""));
+            String[] exist = channels.get(cid);
+            if (exist == null)
+                channels.put(cid, new String[]{apiPref(c, "base_url", ""), ck,
+                        apiPref(c, "model", ""), "1"});
+            else exist[3] = "1";
+            channelUsers.computeIfAbsent(cid,
+                    k -> new java.util.LinkedHashSet<>()).add(displayName(c));
+        }
+        String qwenKey = prefs.getString("voice_qwen_key", "");
+        channels.put("bailian", new String[]{"", qwenKey, OnlineVoice.QWEN_MODEL,
+                qwenKey.trim().isEmpty() ? "" : "1"});
+        if (!qwenKey.trim().isEmpty())
+            channelUsers.computeIfAbsent("bailian",
+                    k -> new java.util.LinkedHashSet<>()).add("念念语音");
+        for (String id : UsageTracker.recordedIds())
+            if (!channels.containsKey(id))
+                channels.put(id, new String[]{"", "", "", "1"});
+
+        long now = System.currentTimeMillis();
+        for (java.util.Map.Entry<String, String[]> e : channels.entrySet()) {
+            final String id = e.getKey();
+            final String base = e.getValue()[0], key = e.getValue()[1];
+            String model = e.getValue()[2];
+            boolean configured = !e.getValue()[3].isEmpty();
+            org.json.JSONObject s = UsageTracker.snapshot(id);
+            if (model == null || model.trim().isEmpty())
+                model = s.optString("model", "");
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            if (glassTheme()) { card.setBackground(glassInset(18, 205, 0, 4)); card.setElevation(dp(2)); }
+            else card.setBackground(round(cardColor(), 14));
+            card.setPadding(dp(glassTheme() ? 26 : 16), dp(14),
+                    dp(glassTheme() ? 26 : 16), dp(14));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.topMargin = dp(10);
+            card.setLayoutParams(cp);
+
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = tv(UsageTracker.labelFor(id), 16, TEXT, true);
+            title.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            head.addView(title);
+            long cooldownUntil = s.optLong("cooldownUntil", 0);
+            String status; int statusColor;
+            if (!configured) { status = "未配置"; statusColor = GREY; }
+            else if (s.optBoolean("exhausted", false)) {
+                status = "额度用完"; statusColor = Color.rgb(200, 60, 60);
+            } else if (cooldownUntil > now) {
+                long left = (cooldownUntil - now) / 1000;
+                status = "冷却中 " + (left / 60) + "分" + (left % 60) + "秒";
+                statusColor = Color.rgb(200, 130, 40);
+            } else if (s.optLong("calls") == 0) { status = "还没用过"; statusColor = GREY; }
+            else { status = "正常"; statusColor = GREEN; }
+            // 主动消息的 API 冷却也算进状态（念念没用量时就是它在冷却）
+            if ("正常".equals(status) || "还没用过".equals(status)) {
+                long pc = prefs.getLong("proactive_api_cooldown_until", 0);
+                if (pc > now && !"bailian".equals(id)) {
+                    long left = (pc - now) / 1000;
+                    status = "主动消息冷却 " + (left / 60) + "分";
+                    statusColor = Color.rgb(200, 130, 40);
+                }
+            }
+            head.addView(tv(status, 13, statusColor, true));
+            card.addView(head);
+
+            if (model != null && !model.trim().isEmpty()) {
+                TextView m = tv("模型 " + model.trim(), 13, GREY, false);
+                m.setPadding(0, dp(3), 0, 0);
+                card.addView(m);
+            }
+            java.util.LinkedHashSet<String> users = channelUsers.get(id);
+            if (users != null && !users.isEmpty()) {
+                TextView u = tv("在用：" + String.join("、", users), 13, GREY, false);
+                u.setPadding(0, dp(3), 0, 0);
+                card.addView(u);
+            }
+
+            final TextView balance = tv("", 15, TEXT, true);
+            balance.setPadding(0, dp(8), 0, 0);
+            boolean queryable = configured && ("deepseek".equals(id)
+                    || id.startsWith("relay:") || "openai".equals(id));
+            if (!configured) balance.setText("还没填这个渠道");
+            else if ("chatgpt".equals(id))
+                balance.setText("剩余：官方不给查，看下面本地用量和状态");
+            else if ("gemini".equals(id))
+                balance.setText("剩余：官方不给查，看下面本地用量");
+            else if ("bailian".equals(id))
+                balance.setText("剩余：去百炼控制台看免费额度，这里记合成字数");
+            else if (queryable) balance.setText("剩余：查询中…");
+            else balance.setText("剩余：这个渠道查不到，看本地用量");
+            card.addView(balance);
+            if (queryable) {
+                new Thread(() -> {
+                    String r = "openai".equals(id)
+                            ? UsageTracker.queryRateLimit(base, key)
+                            : UsageTracker.queryBalance(id, base, key);
+                    runOnUiThread(() -> {
+                        if (!"usage".equals(screen)) return;
+                        balance.setText(r == null
+                                ? "剩余：接口查不到，看下面本地用量"
+                                : "剩余：" + r);
+                    });
+                }).start();
+            }
+
+            long dayTok = s.optLong("dayPrompt") + s.optLong("dayCompletion");
+            long allTok = s.optLong("prompt") + s.optLong("completion");
+            StringBuilder stats = new StringBuilder();
+            stats.append("今日 ").append(s.optLong("dayCalls")).append(" 次");
+            if (dayTok > 0) stats.append(" · ").append(fmtNum(dayTok)).append(" token");
+            if (s.optLong("dayChars") > 0)
+                stats.append(" · ").append(fmtNum(s.optLong("dayChars"))).append(" 字");
+            stats.append("\n累计 ").append(s.optLong("calls")).append(" 次");
+            if (allTok > 0) stats.append(" · ").append(fmtNum(allTok)).append(" token")
+                    .append("（输入 ").append(fmtNum(s.optLong("prompt")))
+                    .append(" / 输出 ").append(fmtNum(s.optLong("completion"))).append("）");
+            if (s.optLong("chars") > 0)
+                stats.append(" · ").append(fmtNum(s.optLong("chars"))).append(" 字");
+            if (s.optLong("fail") > 0)
+                stats.append(" · 失败 ").append(s.optLong("fail")).append(" 次");
+            TextView st = tv(stats.toString(), 13, GREY, false);
+            st.setPadding(0, dp(6), 0, 0);
+            st.setLineSpacing(0, 1.4f);
+            card.addView(st);
+
+            org.json.JSONObject rl = s.optJSONObject("rl");
+            if (rl != null && rl.length() > 0) {
+                String rr = rl.optString("x-ratelimit-remaining-requests", "");
+                String rt = rl.optString("x-ratelimit-remaining-tokens", "");
+                if (!rr.isEmpty() || !rt.isEmpty()) {
+                    TextView rlt = tv("上次回复时限流还剩"
+                            + (rr.isEmpty() ? "" : " 请求 " + rr)
+                            + (rt.isEmpty() ? "" : " · token " + rt), 13, GREY, false);
+                    rlt.setPadding(0, dp(4), 0, 0);
+                    card.addView(rlt);
+                }
+            }
+            long lastAt = s.optLong("lastAt", 0);
+            if (lastAt > 0) {
+                TextView lt = tv("最近使用 " + new java.text.SimpleDateFormat(
+                        "MM-dd HH:mm", java.util.Locale.US).format(new java.util.Date(lastAt)),
+                        12, GREY, false);
+                lt.setPadding(0, dp(4), 0, 0);
+                card.addView(lt);
+            }
+            String lastError = s.optString("lastError", "");
+            if (!lastError.isEmpty() && s.optLong("lastErrorAt", 0) >= s.optLong("lastOkAt", 0)) {
+                TextView et = tv("最近错误：" + lastError, 12,
+                        Color.rgb(200, 60, 60), false);
+                et.setPadding(0, dp(4), 0, 0);
+                card.addView(et);
+            }
+            box.addView(card);
+        }
+
+        TextView clear = tv("清空本地统计", 14, GREY, false);
+        clear.setGravity(Gravity.CENTER);
+        clear.setPadding(0, dp(22), 0, dp(6));
+        clear.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle("清空本地统计？")
+                .setMessage("只清这页的本地计数，不影响各渠道真正的余额和额度。")
+                .setPositiveButton("清空", (d, w) -> { UsageTracker.clearAll(); showUsage(); })
+                .setNegativeButton("取消", null).show());
+        box.addView(clear);
+        setRoot(root);
+    }
+
+    private static String fmtNum(long v) {
+        if (v >= 10000) return String.format(java.util.Locale.US, "%.1f万", v / 10000.0);
+        return String.valueOf(v);
+    }
+
     private void showSettings() { showSettingsFor(null); }
 
     private void showSettingsFor(Contact target) {
@@ -9757,16 +10686,29 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(10), dp(16), dp(24));
 
+        final String effProvider0 = providerFor(target);
+        final boolean showChatGpt = "chatgpt".equals(effProvider0);
+        final boolean showApiKey = "apikey".equals(effProvider0);
         TextView intro = tv((target == null
                 ? "这是全部小猫共用的默认 API。每个联系人也可以单独接一个，点下面切换，或者在聊天信息里点 API 设置。没单独设置的联系人就用这个默认的。\n\n"
                 : "这是给「" + displayName(target) + "」单独接的 API，只影响和它的聊天。没填的项会用全部默认的。\n\n")
-                + "接入后，小猫会用你自己的 API 回复。支持 OpenAI 兼容接口（OpenAI / Gemini / DeepSeek 等）。\n\nKey 只保存在这台手机里，不要发给任何人。注意：ChatGPT Plus、Gemini Pro 这类订阅不等于 API 额度，API 要在对应平台单独开通。\n\n不填 Key 也能聊，会用本地小猫回复。", 14, GREY, false);
+                + (showChatGpt
+                        ? "现在走 ChatGPT Plus 通道，用套餐额度聊天，不用填 API Key。"
+                        : showApiKey
+                        ? "现在走 API Key 通道，支持 OpenAI 兼容接口（OpenAI / Gemini / DeepSeek 等）。Key 只保存在这台手机里，不要发给任何人。注意：ChatGPT Plus、Gemini Pro 这类订阅不等于 API 额度，API 要在对应平台单独开通。"
+                        : "现在走本地小猫，不用联网、不用填任何 Key。"), 14, GREY, false);
         intro.setLineSpacing(dp(3), 1f);
         box.addView(intro);
         // Sign in with ChatGPT（官方 OAuth，用 Plus/Pro 套餐额度）
+        // 选了 ChatGPT 通道才显示登录区；API Key / 本地通道整块隐藏，不摆无关项
+        LinearLayout chatGptSection = new LinearLayout(this);
+        chatGptSection.setOrientation(LinearLayout.VERTICAL);
+        chatGptSection.setVisibility(showChatGpt ? View.VISIBLE : View.GONE);
+        box.addView(chatGptSection);
         TextView siwcTitle = tv("用 ChatGPT 登录", 17, TEXT, true);
         siwcTitle.setPadding(0, dp(18), 0, 0);
-        box.addView(siwcTitle);
+        chatGptSection.addView(siwcTitle);
+        final java.util.List<String[]> chatGptModels = new java.util.ArrayList<>();
         ChatGptAuth auth = chatGpt();
         TextView siwcStatus = tv(auth.connected()
                 ? "已连接：" + auth.email() + "\nChatGPT 套餐额度已启用"
@@ -9775,7 +10717,7 @@ public class MainActivity extends Activity {
                 14, GREY, false);
         siwcStatus.setLineSpacing(dp(3), 1f);
         siwcStatus.setPadding(0, dp(6), 0, 0);
-        box.addView(siwcStatus);
+        chatGptSection.addView(siwcStatus);
         if (!auth.connected()) {
             Button siwcBtn = bigButton("Continue with ChatGPT", Color.BLACK, Color.WHITE);
             siwcBtn.setOnClickListener(v -> {
@@ -9790,10 +10732,22 @@ public class MainActivity extends Activity {
                     }
                 }));
             });
-            box.addView(siwcBtn);
+            chatGptSection.addView(siwcBtn);
         } else {
             Button pickModel = bigButton("选择模型", Color.WHITE, TEXT);
             pickModel.setOnClickListener(v -> {
+                if (!chatGptModels.isEmpty()) {
+                    String[] names = new String[chatGptModels.size()];
+                    for (int i = 0; i < chatGptModels.size(); i++)
+                        names[i] = chatGptModels.get(i)[1] + "（" + chatGptModels.get(i)[0] + "）";
+                    new AlertDialog.Builder(this).setTitle("选择模型")
+                            .setItems(names, (d, which) -> {
+                                prefs.edit().putString(target == null ? "siwc_model"
+                                        : "siwc_model_" + target.id, chatGptModels.get(which)[0]).apply();
+                                showSettingsFor(target);
+                            }).show();
+                    return;
+                }
                 siwcStatus.setText("正在拉模型列表……");
                 new Thread(() -> {
                     try {
@@ -9813,23 +10767,34 @@ public class MainActivity extends Activity {
                     }
                 }).start();
             });
-            box.addView(pickModel);
+            chatGptSection.addView(pickModel);
             Button siwcOut = bigButton("断开 ChatGPT", Color.WHITE, Color.rgb(250, 81, 81));
             siwcOut.setOnClickListener(v -> {
                 auth.disconnect();
                 toast("已断开");
                 showSettingsFor(target);
             });
-            box.addView(siwcOut);
+            chatGptSection.addView(siwcOut);
         }
-        TextView apiKeyTitle = tv("或者用 API Key", 17, TEXT, true);
+        LinearLayout apiSection = new LinearLayout(this);
+        apiSection.setOrientation(LinearLayout.VERTICAL);
+        apiSection.setVisibility(showApiKey ? View.VISIBLE : View.GONE);
+        TextView apiKeyTitle = tv("API Key 设置", 17, TEXT, true);
         apiKeyTitle.setPadding(0, dp(18), 0, 0);
-        box.addView(apiKeyTitle);
+        apiSection.addView(apiKeyTitle);
+        if (!showChatGpt && !showApiKey) {
+            TextView localNote = tv("本地小猫不用填地址和 Key，直接去聊天就好。想换通道点下面切换。",
+                    14, GREY, false);
+            localNote.setPadding(0, dp(16), 0, 0);
+            box.addView(localNote);
+        }
 
 
         // 每个联系人分开管理：单独页只显示它自己的设置，留空=跟随全部默认
         // 每家服务商再分开一份档案：点哪家显示哪家的地址/Key/模型
         final String[] selectedVendor = {apiVendorFor(target)};
+        final java.util.List<String> fetchedModels = new java.util.ArrayList<>();
+        final Runnable[] autoFetchModels = new Runnable[1];
         java.util.function.Function<String, String> own = f ->
                 prefs.getString(f + suffix, "");
         java.util.function.Function<String, String> ownVendor = f -> {
@@ -9913,13 +10878,18 @@ public class MainActivity extends Activity {
             providerRow.addView(chip);
         }
         box.addView(providerRow);
-        box.addView(tv("每只小猫可以单独选：比如念念走 ChatGPT Plus，其他走 DeepSeek 的 API Key。API Key 在下面填，每只小猫也能单独填地址和模型。",
+        box.addView(tv(showChatGpt
+                        ? "每只小猫可以单独选通道。走 ChatGPT Plus 就不用填 API Key，模型在上面选（打开页面会自动拉取）。"
+                        : showApiKey
+                        ? "每只小猫可以单独选通道。API Key 在下面填，每只小猫也能单独填地址和模型，模型打开页面会自动拉取。"
+                        : "每只小猫可以单独选通道，本地小猫不用填任何东西。",
                 13, GREY, false));
 
 
+        box.addView(apiSection);
         TextView vendorTitle = tv("选一家填它的 API，三家分开存、互不打扰", 13, GREY, false);
         vendorTitle.setPadding(0, dp(16), 0, dp(8));
-        box.addView(vendorTitle);
+        apiSection.addView(vendorTitle);
         LinearLayout presets = new LinearLayout(this);
         presets.setOrientation(LinearLayout.HORIZONTAL);
         java.util.List<Button> vendorButtons = new java.util.ArrayList<>();
@@ -9946,6 +10916,8 @@ public class MainActivity extends Activity {
                     vendorButtons.get(i).setTextColor(sel ? Color.WHITE : TEXT);
                     vendorButtons.get(i).setBackground(round(sel ? TEXT : Color.WHITE, 16));
                 }
+                fetchedModels.clear();
+                if (autoFetchModels[0] != null) autoFetchModels[0].run();
             });
             vendorButtons.add(b);
             presets.addView(b);
@@ -9955,10 +10927,10 @@ public class MainActivity extends Activity {
             vendorButtons.get(i).setTextColor(sel ? Color.WHITE : TEXT);
             vendorButtons.get(i).setBackground(round(sel ? TEXT : Color.WHITE, 16));
         }
-        box.addView(presets);
+        apiSection.addView(presets);
 
-        addField(box, "接口地址 Base URL", base);
-        addField(box, "API Key", key);
+        addField(apiSection, "接口地址 Base URL", base);
+        addField(apiSection, "API Key", key);
         CheckBox show = new CheckBox(this);
         show.setText("显示 Key");
         show.setTextSize(14);
@@ -9966,50 +10938,135 @@ public class MainActivity extends Activity {
                 InputType.TYPE_CLASS_TEXT | (checked
                         ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                         : InputType.TYPE_TEXT_VARIATION_PASSWORD)));
-        box.addView(show);
-        addField(box, "模型 Model", model);
+        apiSection.addView(show);
+        addField(apiSection, "模型 Model", model);
         Button pickVendorModel = bigButton("选模型 ▾", Color.WHITE, TEXT);
+        TextView modelFetchStatus = tv("", 13, GREY, false);
+        modelFetchStatus.setPadding(0, dp(6), 0, 0);
         pickVendorModel.setOnClickListener(v -> {
+            if (!fetchedModels.isEmpty()) {
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("选模型（已自动拉取）")
+                        .setItems(fetchedModels.toArray(new String[0]),
+                                (dd, w) -> model.setText(fetchedModels.get(w)))
+                        .show();
+                return;
+            }
             String[] builtins = API_VENDOR_MODELS.get(selectedVendor[0]);
-            String[] items = new String[builtins.length + 1];
-            System.arraycopy(builtins, 0, items, 0, builtins.length);
-            items[builtins.length] = "从接口拉取模型列表…";
-            new android.app.AlertDialog.Builder(this)
-                    .setTitle(vendorRow(selectedVendor[0])[1] + " 模型")
-                    .setItems(items, (d, which) -> {
-                        if (which < builtins.length) { model.setText(builtins[which]); return; }
-                        String b = base.getText().toString().trim();
-                        String k = key.getText().toString().trim();
-                        if (k.isEmpty()) { toast("先填 Key 再拉取哦"); return; }
-                        toast("正在拉模型列表…");
-                        new Thread(() -> {
-                            try {
-                                java.util.List<String> ids = ApiClient.listModels(b, k);
-                                runOnUiThread(() -> {
-                                    if (ids.isEmpty()) {
-                                        new android.app.AlertDialog.Builder(this)
-                                                .setTitle("没拉到模型")
-                                                .setMessage("接口回了，但列表是空的。检查一下地址和 Key，或者手动填模型名。")
-                                                .setPositiveButton("知道啦", null).show();
-                                        return;
-                                    }
-                                    new android.app.AlertDialog.Builder(this)
-                                            .setTitle("从接口拉到的模型")
-                                            .setItems(ids.toArray(new String[0]),
-                                                    (dd, w) -> model.setText(ids.get(w)))
-                                            .show();
-                                });
-                            } catch (Exception e) {
-                                runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
-                                        .setTitle("拉取失败")
-                                        .setMessage("没拉到：" + shortError(e)
-                                                + "。检查一下地址和 Key，或者从内置列表里选、手动填。")
-                                        .setPositiveButton("知道啦", null).show());
-                            }
-                        }).start();
-                    }).show();
+            String b0 = base.getText().toString().trim();
+            String effBase = b0.isEmpty() ? vendorRow(selectedVendor[0])[2] : b0;
+            String effKey = key.getText().toString().trim();
+            if (effKey.isEmpty() && selectedVendor[0].equals(apiVendorFor(target)))
+                effKey = apiPref(target, "api_key", "").trim();
+            // 自定义中转站地址（如 wochar）内置模型名根本不存在，直接拉接口列表；
+            // 官方地址也先拉，拉到的排前面，内置的补在后面去重。
+            if (effKey.isEmpty()) {
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle(vendorRow(selectedVendor[0])[1] + " 模型")
+                        .setItems(builtins, (d, which) -> model.setText(builtins[which]))
+                        .show();
+                return;
+            }
+            toast("正在拉模型列表…");
+            String fk = effKey;
+            new Thread(() -> {
+                java.util.List<String> merged = new java.util.ArrayList<>();
+                String err = null;
+                try {
+                    merged.addAll(ApiClient.listModels(effBase, fk));
+                } catch (Exception e) {
+                    err = shortError(e);
+                }
+                boolean custom = !ApiClient.normalizeBase(effBase)
+                        .equals(ApiClient.normalizeBase(vendorRow(selectedVendor[0])[2]));
+                if (!custom) {
+                    for (String bi : builtins) if (!merged.contains(bi)) merged.add(bi);
+                }
+                String ferr = err;
+                runOnUiThread(() -> {
+                    if (merged.isEmpty()) {
+                        new android.app.AlertDialog.Builder(this)
+                                .setTitle("没拉到模型")
+                                .setMessage("没拉到：" + (ferr == null ? "列表是空的" : ferr)
+                                        + "。检查一下地址和 Key，或者手动填模型名。")
+                                .setPositiveButton("知道啦", null).show();
+                        return;
+                    }
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle(custom ? "这个接口的模型" : "选模型")
+                            .setItems(merged.toArray(new String[0]),
+                                    (dd, w) -> model.setText(merged.get(w)))
+                            .show();
+                });
+            }).start();
         });
-        box.addView(pickVendorModel);
+        apiSection.addView(pickVendorModel);
+        apiSection.addView(modelFetchStatus);
+        // 模型默认直接拉取：打开设置 / 切通道（重建页面）/ 切服务商 / 改完地址或 Key 自动拉 /models，
+        // 填好下拉；没选模型或所选模型这个接口没有时，自动选一个默认并保存，不用手动点。
+        autoFetchModels[0] = () -> {
+            if (!showApiKey) return;
+            String b0 = base.getText().toString().trim();
+            String effBase = b0.isEmpty() ? vendorRow(selectedVendor[0])[2] : b0;
+            String effKey = key.getText().toString().trim();
+            if (effKey.isEmpty() && selectedVendor[0].equals(apiVendorFor(target)))
+                effKey = apiPref(target, "api_key", "").trim();
+            if (effKey.isEmpty()) {
+                modelFetchStatus.setText("填好 Key 后会自动拉模型列表。");
+                return;
+            }
+            String vendor = selectedVendor[0];
+            modelFetchStatus.setText("正在自动拉模型列表……");
+            String fk = effKey;
+            new Thread(() -> {
+                java.util.List<String> merged = new java.util.ArrayList<>();
+                String err = null;
+                try {
+                    merged.addAll(ApiClient.listModels(effBase, fk));
+                } catch (Exception e) {
+                    err = shortError(e);
+                }
+                boolean custom = !ApiClient.normalizeBase(effBase)
+                        .equals(ApiClient.normalizeBase(vendorRow(vendor)[2]));
+                if (!custom) {
+                    for (String bi : API_VENDOR_MODELS.get(vendor))
+                        if (!merged.contains(bi)) merged.add(bi);
+                }
+                String ferr = err;
+                runOnUiThread(() -> {
+                    if (!"settings".equals(screen) || settingsContact != target) return;
+                    if (!vendor.equals(selectedVendor[0])) return;
+                    if (merged.isEmpty()) {
+                        modelFetchStatus.setText("模型没拉到：" + (ferr == null ? "列表是空的" : ferr)
+                                + "，可以点「选模型」重试或手动填。");
+                        return;
+                    }
+                    fetchedModels.clear();
+                    fetchedModels.addAll(merged);
+                    pickVendorModel.setText("选模型 ▾（已拉到 " + merged.size() + " 个）");
+                    String cur = ApiClient.normalizeModel(model.getText().toString());
+                    boolean ownEmptyFollow = target != null && cur.isEmpty();
+                    if (!ownEmptyFollow && (cur.isEmpty() || (custom && !merged.contains(cur)))) {
+                        String pick = merged.get(0);
+                        String fam = "deepseek".equals(vendor) ? "deepseek"
+                                : "gemini".equals(vendor) ? "gemini" : "gpt";
+                        for (String m : merged) if (m.toLowerCase().startsWith(fam)) { pick = m; break; }
+                        model.setText(pick);
+                        saveApiFields(suffix, selectedVendor[0], base, key, model, extra, memory);
+                        modelFetchStatus.setText("已自动拉到 " + merged.size() + " 个模型，默认选了「"
+                                + pick + "」，点「选模型」可换。");
+                    } else {
+                        modelFetchStatus.setText("已自动拉到 " + merged.size() + " 个模型，点「选模型」可换。");
+                    }
+                });
+            }).start();
+        };
+        // 改完地址/Key 失焦就自动拉，不用再点按钮
+        View.OnFocusChangeListener refetchOnBlur = (v, hasFocus) -> {
+            if (!hasFocus) { fetchedModels.clear(); autoFetchModels[0].run(); }
+        };
+        base.setOnFocusChangeListener(refetchOnBlur);
+        key.setOnFocusChangeListener(refetchOnBlur);
         if (target == null) {
             addCollapsibleField(box, "补充人设（可选）", extra);
             addCollapsibleField(box, "长期记忆（可选，每只小猫独立）", memory);
@@ -10025,7 +11082,14 @@ public class MainActivity extends Activity {
         Button save = bigButton("保存", GREEN, Color.WHITE);
         save.setOnClickListener(v -> {
             saveApiFields(suffix, selectedVendor[0], base, key, model, extra, memory);
-            status.setText(key.getText().toString().trim().isEmpty()
+            String effP = currentProvider.isEmpty() ? providerFor(target) : currentProvider;
+            status.setText("chatgpt".equals(effP)
+                    ? (chatGpt().connected()
+                            ? "已保存。走 ChatGPT 登录通道，不用填 API Key，去说句话试试吧。"
+                            : "已保存。还差登录 ChatGPT，点上面 Continue with ChatGPT。")
+                    : "local".equals(effP)
+                    ? "已保存。走本地小猫陪你聊。"
+                    : key.getText().toString().trim().isEmpty()
                     ? "已保存。没填 Key，先用本地小猫陪你聊。"
                     : "已保存，去和" + (target == null ? "小猫" : displayName(target)) + "说句话试试吧。");
             toast("保存好啦");
@@ -10036,19 +11100,73 @@ public class MainActivity extends Activity {
         test.setOnClickListener(v -> {
             String b = base.getText().toString().trim();
             String k = key.getText().toString().trim();
-            if (k.isEmpty()) { status.setText("先填 Key 再测试哦。"); toast("先填 Key 再测试哦"); return; }
-            status.setText("正在敲门……");
+            String effProvider = currentProvider.isEmpty() ? providerFor(target) : currentProvider;
+            if ("local".equals(effProvider)) {
+                status.setText("现在走本地小猫，不用联网测试，直接聊天就好。");
+                toast("本地小猫不用测试哦");
+                return;
+            }
+            if ("chatgpt".equals(effProvider) && !chatGpt().connected()) {
+                status.setText("还没登录 ChatGPT，先点上面的 Continue with ChatGPT 登录再测试。");
+                toast("先登录 ChatGPT 再测试哦");
+                return;
+            }
+            if ("apikey".equals(effProvider) && k.isEmpty()
+                    && !(selectedVendor[0].equals(apiVendorFor(target))
+                    && !apiPref(target, "api_key", "").trim().isEmpty())) {
+                status.setText("先填 Key 再测试哦。"); toast("先填 Key 再测试哦"); return;
+            }
+            status.setText("chatgpt".equals(effProvider)
+                    ? "正在用 ChatGPT 登录通道敲门……" : "正在敲门……");
             test.setText("正在测试…");
             test.setEnabled(false);
             new Thread(() -> {
                 String result;
                 try {
-                    int code = testConnection(b, k);
-                    result = code >= 200 && code < 300
-                            ? "通啦！接口能连上，记得点保存。"
-                            : "接口回了 HTTP " + code + "，检查一下地址和 Key。";
+                    if ("chatgpt".equals(effProvider)) {
+                        JSONArray hist = new JSONArray();
+                        hist.put(new JSONObject().put("role", "user")
+                                .put("content", "只回复两个字：通啦"));
+                        String reply = chatGpt().chat(target == null ? chatGpt().model()
+                                : prefs.getString("siwc_model_" + target.id, chatGpt().model()),
+                                "你正在做连接测试，只回复：通啦", hist);
+                        result = "通啦！ChatGPT 登录通道能用，小猫回了「" + reply + "」，不用填 API Key。";
+                    } else {
+                        // 用当前所选模型真发一句最小聊天，模型能聊才算通
+                        String effBase = b.isEmpty() ? vendorRow(selectedVendor[0])[2] : b;
+                        String effKey = k;
+                        if (effKey.isEmpty() && selectedVendor[0].equals(apiVendorFor(target)))
+                            effKey = apiPref(target, "api_key", "").trim();
+                        String effModel = ApiClient.normalizeModel(model.getText().toString());
+                        if (effModel.isEmpty()) effModel = vendorRow(selectedVendor[0])[3];
+                        String reply = ApiClient.testConnection(effBase, effKey, effModel);
+                        String used = ApiClient.lastUsedModel;
+                        if (used == null || used.isEmpty()) used = effModel;
+                        String fu = used;
+                        runOnUiThread(() -> model.setText(fu));
+                        result = used.equals(effModel)
+                                ? "通啦！模型「" + used + "」能聊天，小猫回了「"
+                                        + reply + "」，记得点保存。"
+                                : "通啦！「" + effModel + "」这个接口没有，已自动换成「"
+                                        + used + "」能聊天，小猫回了「" + reply
+                                        + "」，模型名已帮你改好，记得点保存。";
+                    }
                 } catch (Exception e) {
-                    result = "没连上：" + shortError(e);
+                    String em = shortError(e);
+                    boolean quota = em.contains("额度") || em.contains("usage_limit")
+                            || em.contains("429") || em.contains("rate_limit");
+                    boolean authErr = em.contains("401") || em.contains("403");
+                    result = em.contains("HTTP 404")
+                            ? "没连上：" + em + "。"
+                            : quota && "chatgpt".equals(effProvider)
+                            ? "没连上：ChatGPT 套餐额度可能用完了或被限流，等额度重置，或换 API Key 通道。（" + em + "）"
+                            : quota
+                            ? "没连上：这个接口额度可能用完了或被限流（HTTP 429），等一会、检查余额，或者点「选模型」换一个模型试试。（" + em + "）"
+                            : authErr && "chatgpt".equals(effProvider)
+                            ? "没连上：登录可能过期了，断开 ChatGPT 重新登录一次试试。（" + em + "）"
+                            : authErr
+                            ? "没连上：Key 不对或没权限，检查一下 API Key。（" + em + "）"
+                            : "没连上：" + em;
                 }
                 String r = result;
                 runOnUiThread(() -> {
@@ -10064,7 +11182,7 @@ public class MainActivity extends Activity {
                 });
             }).start();
         });
-        box.addView(test);
+        if (!"local".equals(effProvider0)) box.addView(test);
 
         Button clearKey = bigButton("清除这一家的 Key", Color.WHITE, Color.rgb(250, 81, 81));
         clearKey.setOnClickListener(v -> {
@@ -10072,7 +11190,13 @@ public class MainActivity extends Activity {
             prefs.edit().remove("api_key" + suffix + "_" + selectedVendor[0]).apply();
             status.setText(vendorRow(selectedVendor[0])[1] + " 的 Key 清掉啦，其他家的还在。");
         });
-        box.addView(clearKey);
+        apiSection.addView(clearKey);
+
+        Button disconnectRelay = bigButton("断开中转站（wochar）", Color.WHITE,
+                Color.rgb(250, 81, 81));
+        disconnectRelay.setOnClickListener(v ->
+                confirmDisconnectWochar(() -> showSettingsFor(target)));
+        box.addView(disconnectRelay);
 
         // Muse 中继入口暂时隐藏（部署搁置中，代码保留不启用）
         if (false && target == null) {
@@ -10121,6 +11245,32 @@ public class MainActivity extends Activity {
         scroll.addView(box);
         root.addView(scroll);
         setRoot(root);
+        // 打开页面就自动拉模型：API Key 通道拉 /models，ChatGPT 通道拉账号模型
+        if (showApiKey) autoFetchModels[0].run();
+        if (showChatGpt && auth.connected()) {
+            new Thread(() -> {
+                try {
+                    java.util.List<String[]> models = auth.listModels();
+                    runOnUiThread(() -> {
+                        if (!"settings".equals(screen) || settingsContact != target) return;
+                        chatGptModels.clear();
+                        chatGptModels.addAll(models);
+                        if (models.isEmpty()) return;
+                        String modelKey = target == null ? "siwc_model" : "siwc_model_" + target.id;
+                        String cur = prefs.getString(modelKey, "");
+                        boolean valid = false;
+                        for (String[] m : models) if (m[0].equals(cur)) { valid = true; break; }
+                        if (!valid) {
+                            cur = models.get(0)[0];
+                            prefs.edit().putString(modelKey, cur).apply();
+                        }
+                        siwcStatus.setText("已连接：" + auth.email()
+                                + "\nChatGPT 套餐额度已启用\n模型：" + cur
+                                + "（已自动拉到 " + models.size() + " 个，点「选择模型」可换）");
+                    });
+                } catch (Exception ignored) { /* 拉不到不打扰，点选择模型时会再试 */ }
+            }).start();
+        }
     }
 
 
@@ -10178,6 +11328,16 @@ public class MainActivity extends Activity {
         TextView intro = tv("这里是给以后留的口子，开关会先记下来，功能接通后直接生效。", 13, GREY, false);
         box.addView(intro);
 
+        LinearLayout relayCard = labCard("断开中转站",
+                "一键清掉 api.wochar.cn 的地址、Key、模型和用量记录，相关小猫切回 "
+                + "ChatGPT Plus 或本地。聊天记录、人设、记忆不删。");
+        Button disconnectRelayLab = bigButton("断开中转站（wochar）", Color.WHITE,
+                Color.rgb(250, 81, 81));
+        disconnectRelayLab.setOnClickListener(v ->
+                confirmDisconnectWochar(() -> showLab()));
+        relayCard.addView(disconnectRelayLab);
+        box.addView(relayCard);
+
         LinearLayout dsh = labCard("DSH 角色迁移",
                 "把 DSH 里那个角色搬过来：人设、历史记忆、塔罗机制、主动消息。迁移时逐项确认，不会直接覆盖现在的小猫。");
         addToggle(dsh, "迁移人设", "lab_dsh_persona");
@@ -10188,14 +11348,94 @@ public class MainActivity extends Activity {
         addToggle(dsh, "边聊边记（自动提炼新事实进长期记忆）", "lab_auto_memory");
         if (!prefs.contains("lab_proactive"))
             prefs.edit().putBoolean("lab_proactive", true).apply();
-        addToggle(dsh, "小猫主动消息（念念白天多次报备日常，弹窗提醒）", "lab_proactive");
+        addToggle(dsh, "小猫主动消息（白天念念最黏约12条、其他小猫轮流约4条，晕晕白天睡懒觉；深夜念念和晕晕陪你聊；塔罗计划到点没打开 App 也会发消息并弹通知）", "lab_proactive");
+        TextView tarotPlan = tv("塔罗计划：" + ProactiveReceiver.tarotPlanSummary(prefs)
+                + "。每次聊完她自己抽牌定下次时间和内容方向，结合你们刚聊的和她的作息作业喜好，到点直接发，没打开 App 也弹通知提示。", 13, GREY, false);
+        tarotPlan.setPadding(0, dp(8), 0, 0);
+        dsh.addView(tarotPlan);
+        // 后台权限引导：没打开 App 也能到点发+通知，需要这几项都开
+        boolean notifOk = android.os.Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        android.app.AlarmManager amgr = (android.app.AlarmManager)
+                getSystemService(ALARM_SERVICE);
+        boolean exactOk = android.os.Build.VERSION.SDK_INT < 31
+                || (amgr != null && amgr.canScheduleExactAlarms());
+        android.os.PowerManager pmgr = (android.os.PowerManager)
+                getSystemService(POWER_SERVICE);
+        boolean batteryOk = pmgr != null
+                && pmgr.isIgnoringBatteryOptimizations(getPackageName());
+        TextView bgGuide = tv("后台提醒权限（没打开 App 也能收到小猫消息）：\n"
+                + "通知权限：" + (notifOk ? "已开 ✓" : "没开 ✗") + "\n"
+                + "精确闹钟：" + (exactOk ? "已开 ✓" : "没开 ✗") + "\n"
+                + "电池无限制：" + (batteryOk ? "已开 ✓" : "没开 ✗")
+                + "\n另外请在系统设置里把念念的自启动打开、省电策略改无限制，"
+                + "不要从最近任务里划掉念念。", 13, GREY, false);
+        bgGuide.setPadding(0, dp(10), 0, 0);
+        bgGuide.setLineSpacing(dp(3), 1f);
+        dsh.addView(bgGuide);
+        if (!notifOk) {
+            Button b = bigButton("打开通知权限", GREEN, Color.WHITE);
+            b.setOnClickListener(v -> {
+                if (android.os.Build.VERSION.SDK_INT >= 33)
+                    requestPermissions(new String[]{
+                            android.Manifest.permission.POST_NOTIFICATIONS}, 2001);
+            });
+            dsh.addView(b);
+        }
+        if (!exactOk) {
+            Button b = bigButton("打开精确闹钟权限", GREEN, Color.WHITE);
+            b.setOnClickListener(v -> {
+                try {
+                    startActivity(new Intent(
+                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) { toast("在系统设置里搜「闹钟和提醒」打开念念"); }
+            });
+            dsh.addView(b);
+        }
+        if (!batteryOk) {
+            Button b = bigButton("电池改无限制", GREEN, Color.WHITE);
+            b.setOnClickListener(v -> {
+                try {
+                    startActivity(new Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    try {
+                        startActivity(new Intent(
+                                Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    } catch (Exception ignored) {}
+                }
+            });
+            dsh.addView(b);
+        }
+        Button autostartBtn = bigButton("去开自启动（系统设置）", Color.WHITE, TEXT);
+        autostartBtn.setOnClickListener(v -> {
+            // 小米自启动页，失败回落应用详情
+            try {
+                Intent i = new Intent();
+                i.setComponent(new android.content.ComponentName(
+                        "com.miui.securitycenter",
+                        "com.miui.permcenter.autostart.AutoStartManagementActivity"));
+                startActivity(i);
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())));
+                    toast("在权限/省电里打开自启动，省电策略改无限制");
+                } catch (Exception ignored) {}
+            }
+        });
+        dsh.addView(autostartBtn);
         Button dshBtn = bigButton("开始迁移（预留）", Color.WHITE, TEXT);
         dshBtn.setOnClickListener(v -> toast("迁移口子留好啦，等你把 DSH 的资料发我再接"));
         dsh.addView(dshBtn);
         box.addView(dsh);
 
         LinearLayout voice = labCard("小猫语音消息",
-                "小猫回复和主动报备偶尔会发语音气泡，点一下就能听，长按转文字。"
+                "小猫回复和主动报备偶尔会发语音气泡，点一下就能听，气泡下方点「转文字」看文字。"
                 + "在线音色不用手机系统语音，念念默认云希少年感。先给念念选个音色吧。");
         if (!prefs.contains(CatVoice.PREF_ENABLED))
             prefs.edit().putBoolean(CatVoice.PREF_ENABLED, true).apply();
@@ -10438,10 +11678,6 @@ public class MainActivity extends Activity {
 
     private String normalizeBase(String base) { return ApiClient.normalizeBase(base); }
 
-    private int testConnection(String base, String key) throws Exception {
-        return ApiClient.testConnection(base, key);
-    }
-
     // 把聊天里的图片转成模型能看的格式（base64），最近 3 张；
     // 每条都带发送时间标记，模型才能分清昨天和今天的话题。
     private JSONArray visionHistory(JSONArray history) {
@@ -10541,6 +11777,20 @@ public class MainActivity extends Activity {
                 displayName(c), TimeSense.stripMeta(text == null ? "" : text));
     }
 
+
+    /** 取最近 assistant 文本（防重复用）。 */
+    private java.util.List<String> recentAssistantOf(JSONArray history) {
+        java.util.List<String> roles = new java.util.ArrayList<>();
+        java.util.List<String> contents = new java.util.ArrayList<>();
+        if (history != null) for (int i = 0; i < history.length(); i++) {
+            JSONObject o = history.optJSONObject(i);
+            if (o == null) continue;
+            roles.add(o.optString("role", ""));
+            contents.add(o.optString("content", ""));
+        }
+        return CatPersona.recentAssistant(roles, contents, 12);
+    }
+
     private String callApi(Contact c, JSONArray history) throws Exception {
         return callApi(c, history, "");
     }
@@ -10551,17 +11801,22 @@ public class MainActivity extends Activity {
             persona += "\n" + tarotDraw(history);
         }
         persona += "\n回复像真人发微信一样分气泡：每句话单独一行，或者用 ||| 分隔，一次最多 4 个气泡，不要写成一大段。";
+        persona += "\n你能发语音消息：怡宝让你发语音、想听你声音时，App 会把你这条回复念成语音条发给她（念念是她选定的 B 版音色）。绝对不要说发不了语音、只能打字。语音台词要像真人随口说：最多两句、每句 8 到 15 个字，一句一个意思，用句号断开留气口；口语短句，不要书面连接词、不要括号旁白、不要儿化词（不说一会儿/这儿/歇会儿）、不要说咋样；语气词嗯诶最多一个，不要把想字说得很重，不要朗读腔。";
         persona += "\n你有画笔：怡宝让你画图、或你想发图片时，单独一行写 [画图:详细的英文画面描述]，App 会真的画出来发给她。不要说你不能画图。";
         persona += stickerInstruction();
         persona += LinkShare.personaNote(linkNote);
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
                 previousMessageTime(history));
+        persona += CatPersona.antiRepeatPrompt(recentAssistantOf(history));
         String reply = chatAny(c, persona, visionHistory(history));
         maybeAutoMemory(c, history);
         String cleaned = cleanFor(c, reply);
-        // 输出串了人设/冒充其他猫：不用这条，换成本地性格池接话
+        // 串人设或重复最近短句/句式：换本地防重复池接话
+        if (cleaned != null && CatPersona.isRepeatOfRecent(cleaned, recentAssistantOf(history)))
+            cleaned = null;
         return cleaned != null ? cleaned
-                : CatPersona.localChat(c.id, c.name, c.persona, ownExtra(c), false, new Random());
+                : CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c), false,
+                        recentAssistantOf(history), new Random());
     }
 
 
@@ -10734,6 +11989,36 @@ public class MainActivity extends Activity {
         return stickerCatalogCache;
     }
 
+    private JSONObject stickerTagsCache;
+    private JSONObject stickerTags() {
+        if (stickerTagsCache != null) return stickerTagsCache;
+        try {
+            java.io.InputStream in = getAssets().open("stickers/tags.json");
+            byte[] buf = new byte[in.available()]; in.read(buf); in.close();
+            stickerTagsCache = new JSONObject(new String(buf, "UTF-8"));
+        } catch (Exception e) { stickerTagsCache = new JSONObject(); }
+        return stickerTagsCache;
+    }
+
+    private java.util.Set<String> stickerAssetNames;
+    /** 表情名是否真有图：内置六个、assets 里的分类图、或自定义表情。 */
+    private boolean stickerExists(String name) {
+        if (name == null || name.isEmpty()) return false;
+        if (stickerRes(name) != 0) return true;
+        if (name.startsWith("自定义")) return customStickerUri(name) != null;
+        if (stickerAssetNames == null) {
+            stickerAssetNames = new java.util.HashSet<>();
+            try {
+                String[] files = getAssets().list("stickers");
+                if (files != null) for (String f : files) {
+                    int dot = f.lastIndexOf('.');
+                    stickerAssetNames.add(dot > 0 ? f.substring(0, dot) : f);
+                }
+            } catch (Exception ignored) {}
+        }
+        return stickerAssetNames.contains(name);
+    }
+
     private boolean loadSticker(ImageView img, String name) {
         int res = stickerRes(name);
         if (res != 0) { img.setImageResource(res); return true; }
@@ -10769,12 +12054,13 @@ public class MainActivity extends Activity {
 
     private String stickerInstruction() {
         StringBuilder sb = new StringBuilder(
-            "\n你有一个表情包库，合适的时候可以发一个表情包：单独一行写 [表情包:名字]，前后空一行。可用：我乖乖的、抱爱心、拍拍、星星眼、心动、盯；还有按情绪分类的库，名字是分类加数字：卖萌1-42、委屈1-20、抽象1-23、开心1-15、无语1-14、困1-14、想你1-7、摸头1-6、傲娇1-3、生气1-3。按当下情绪选分类，数字随便挑一个");
+            "\n你有一个表情包库，合适的时候可以发一个表情包：单独一行写 [表情包:名字]，前后空一行。可用：我乖乖的、抱爱心、拍拍、星星眼、心动、盯；还有按情绪分类的库，名字是分类加数字：卖萌1-42、委屈1-20、抽象1-23、开心1-15、无语1-14、困1-14、想你1-7、摸头1-6、傲娇1-3、生气1-3。按当下情绪选分类，数字随便挑一个；还有新套系这狗3-01至这狗3-24、开开-01至开开-16、水豚噜噜-01至水豚噜噜-20（动图）、这狗24-01至这狗24-24、音符布丁-01至音符布丁-16，名字要写全带横杠和两位数");
         try {
             int n = new JSONArray(prefs.getString("custom_emojis", "[]")).length();
             for (int i = 1; i <= n; i++) sb.append("、自定义").append(i);
         } catch (Exception ignored) {}
-        sb.append("。大约每三四轮最多发一个，情绪对得上才发，不要每条都发，不要解释表情包。");
+        sb.append("。大约每三四轮最多发一个，情绪对得上才发，不要每条都发，不要解释表情包。")
+          .append("标记必须单独一行，绝不和正文挤在同一行；自称只用「我」，不要用 nn 或任何缩写占位符。");
         return sb.toString();
     }
 

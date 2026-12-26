@@ -23,10 +23,18 @@ src = zipfile.ZipFile('build/unsigned.apk')
 dst = zipfile.ZipFile('build/recompressed.apk', 'w', zipfile.ZIP_DEFLATED, compresslevel=9)
 for item in src.infolist():
     data = src.read(item.filename)
-    if item.filename == 'resources.arsc':
-        dst.writestr(item.filename, data, compress_type=zipfile.ZIP_STORED)
+    # aapt2 写中文资产名时不带 UTF-8 标志，zipfile 会按 cp437 解出乱码；
+    # 直接重写会把乱码再编码一遍，App 按中文名就找不到表情图。先还原真名。
+    name = item.filename
+    if not (item.flag_bits & 0x800):
+        try:
+            name = name.encode('cp437').decode('utf-8')
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+    if name == 'resources.arsc':
+        dst.writestr(name, data, compress_type=zipfile.ZIP_STORED)
     else:
-        dst.writestr(item.filename, data)
+        dst.writestr(name, data)
 dst.close(); src.close()
 shutil.move('build/recompressed.apk', 'build/unsigned.apk')
 PYEOF

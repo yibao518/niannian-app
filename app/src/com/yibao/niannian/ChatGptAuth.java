@@ -51,6 +51,7 @@ public class ChatGptAuth {
     private final SharedPreferences prefs;
 
     public ChatGptAuth(Context ctx, SharedPreferences prefs) {
+        UsageTracker.init(ctx);
         this.ctx = ctx;
         this.prefs = prefs;
     }
@@ -330,16 +331,22 @@ public class ChatGptAuth {
             os.write(body.toString().getBytes(StandardCharsets.UTF_8));
         }
         int code = conn.getResponseCode();
+        java.util.Map<String, String> rlHeaders = UsageTracker.headersOf(conn);
         InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
         StringBuilder text = new StringBuilder();
         boolean completed = false;
         String failure = null;
+        StringBuilder rawErr = new StringBuilder();
+        long[] usageTokens = new long[2];
         if (is != null) {
             try (BufferedReader br = new BufferedReader(
                     new InputStreamReader(is, StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = br.readLine()) != null) {
-                    if (!line.startsWith("data:")) continue;
+                    if (!line.startsWith("data:")) {
+                        if (rawErr.length() < 2000) rawErr.append(line);
+                        continue;
+                    }
                     String data = line.substring(5).trim();
                     if (data.isEmpty() || "[DONE]".equals(data)) continue;
                     JSONObject ev;
@@ -347,7 +354,15 @@ public class ChatGptAuth {
                     String type = ev.optString("type", "");
                     if ("response.output_text.delta".equals(type))
                         text.append(ev.optString("delta", ""));
-                    else if ("response.completed".equals(type)) completed = true;
+                    else if ("response.completed".equals(type)) {
+                        completed = true;
+                        JSONObject respObj = ev.optJSONObject("response");
+                        JSONObject u = respObj == null ? null : respObj.optJSONObject("usage");
+                        if (u != null) {
+                            usageTokens[0] = u.optLong("input_tokens", 0);
+                            usageTokens[1] = u.optLong("output_tokens", 0);
+                        }
+                    }
                     else if ("response.failed".equals(type) || "error".equals(type)) {
                         JSONObject err = ev.optJSONObject("response") != null
                                 ? ev.optJSONObject("response").optJSONObject("error")
@@ -359,15 +374,31 @@ public class ChatGptAuth {
             }
         }
         conn.disconnect();
-        if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+        if (code < 200 || code >= 300) {
+            UsageTracker.record("chatgpt", model, false, 0, 0, 0,
+                    "HTTP " + code, rlHeaders);
+            String raw = rawErr.toString();
+            if (raw.contains("usage_limit") || raw.contains("insufficient_quota"))
+                throw new Exception("ChatGPT 套餐额度用完了，等重置或换 API Key");
+            if (code == 429 || raw.contains("rate_limit"))
+                throw new Exception("HTTP 429 额度或限流，等一会再试");
+            throw new Exception("HTTP " + code);
+        }
         if (failure != null) {
-            if (failure.contains("usage_limit"))
+            UsageTracker.record("chatgpt", model, false, 0, 0, 0, failure, rlHeaders);
+            if (failure.contains("usage_limit") || failure.contains("insufficient_quota")
+                    || failure.contains("rate_limit"))
                 throw new Exception("ChatGPT 套餐额度用完了，等重置或换 API Key");
             throw new Exception("请求失败：" + failure);
         }
-        if (!completed) throw new Exception("回复中断了，再试一次");
+        if (!completed) {
+            UsageTracker.record("chatgpt", model, false, 0, 0, 0, "回复中断", rlHeaders);
+            throw new Exception("回复中断了，再试一次");
+        }
         String out = text.toString().trim();
         if (out.isEmpty()) throw new Exception("接口返回了空内容");
+        UsageTracker.record("chatgpt", model, true,
+                usageTokens[0], usageTokens[1], 0, null, rlHeaders);
         return out;
     }
 

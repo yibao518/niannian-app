@@ -40,6 +40,81 @@ final class OnlineVoice {
             {"zh-CN-XiaoxuanNeural", "晓萱 · 女声，沉稳"},
     };
 
+    static final String QWEN_B_VOICE = "cosyvoice-v3.5-plus-vd-niannianb-3d262a99544645fba2195106348f6b65";
+    static final String QWEN_MODEL = "cosyvoice-v3.5-plus";
+
+    /** Qwen B 版合成：整段一次合成保留情绪弧线，带 instruction 情感指令。
+     *  逐句孤立合成会像毫无感情的朗读（怡宝 v7.51 反馈），短句靠标点断句。 */
+    static byte[] synthesizeQwen(String text, String apiKey) throws Exception {
+        String t = CatVoice.colloquial(text);
+        if (t.trim().isEmpty()) throw new Exception("没有可念的文字");
+        try {
+            return synthesizeQwenOnce(t, apiKey, CatVoice.instructionFor(t),
+                    CatVoice.qwenRate(t), CatVoice.qwenPitch(t));
+        } catch (Exception e) {
+            // instruction 不被接受时退回无指令，不让语音发不出去
+            return synthesizeQwenOnce(t, apiKey, null, 1.0, 1.0);
+        }
+    }
+
+    private static byte[] synthesizeQwenOnce(String t, String apiKey,
+            String instruction, double rate, double pitch) throws Exception {
+        StringBuilder body = new StringBuilder();
+        body.append("{\"model\":\"").append(QWEN_MODEL)
+            .append("\",\"input\":{\"text\":\"").append(jsonEscape(t))
+            .append("\",\"voice\":\"").append(QWEN_B_VOICE)
+            .append("\",\"format\":\"mp3\",\"sample_rate\":24000")
+            .append(",\"rate\":").append(rate)
+            .append(",\"pitch\":").append(pitch);
+        if (instruction != null)
+            body.append(",\"instruction\":\"").append(jsonEscape(instruction)).append("\"");
+        body.append("}}");
+        HttpURLConnection conn = (HttpURLConnection) new URL(
+                "https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer")
+                .openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(10000); conn.setReadTimeout(30000);
+        conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setDoOutput(true);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        int code = conn.getResponseCode();
+        InputStream in = code == 200 ? conn.getInputStream() : conn.getErrorStream();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (in != null) { byte[] b=new byte[8192]; int n; while((n=in.read(b))>0) out.write(b,0,n); }
+        String resp = new String(out.toByteArray(), StandardCharsets.UTF_8);
+        if (code != 200) {
+            UsageTracker.record("bailian", QWEN_MODEL, false, 0, 0, t.length(),
+                    "Qwen语音返回 " + code + " " + resp, UsageTracker.headersOf(conn));
+            throw new Exception("Qwen语音返回 " + code);
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"url\"\\s*:\\s*\"(https?:[^\"]+)\"").matcher(resp);
+        if (!m.find()) throw new Exception("Qwen语音没返回音频地址");
+        String audioUrl = m.group(1).replace("\\u0026","&").replace("\\/","/");
+        HttpURLConnection ac = (HttpURLConnection) new URL(audioUrl).openConnection();
+        ac.setConnectTimeout(10000); ac.setReadTimeout(30000);
+        ByteArrayOutputStream audio = new ByteArrayOutputStream();
+        try (InputStream ain = ac.getInputStream()) {
+            byte[] b=new byte[8192]; int n; while((n=ain.read(b))>0) audio.write(b,0,n);
+        }
+        if (!validAudio(audio.toByteArray(), t)) throw new Exception("Qwen语音音频无效");
+        UsageTracker.record("bailian", QWEN_MODEL, true, 0, 0, t.length(), null, null);
+        return audio.toByteArray();
+    }
+
+    private static void writeSilence(ByteArrayOutputStream out, int pauseMs) {
+        int frames = Math.max(4, pauseMs / 24);
+        for (int i = 0; i < frames; i++) out.write(SILENCE_FRAME, 0, SILENCE_FRAME.length);
+    }
+
+    private static String jsonEscape(String t) {
+        return t.replace("\\","\\\\").replace("\"","\\\"")
+                .replace("\n"," ").replace("\r"," ");
+    }
+
     static boolean isOnlineVoice(String voiceId) {
         if (voiceId == null) return false;
         for (String[] v : VOICES) if (v[0].equals(voiceId)) return true;
@@ -90,16 +165,18 @@ final class OnlineVoice {
         for (int i = 0; i < parts.length; i++) {
             if (parts[i] == null || parts[i].length == 0)
                 throw errors[i] != null ? errors[i] : new Exception("在线合成超时");
-            if (i > 0) for (int s = 0; s < 8; s++) out.write(SILENCE_FRAME);
+            if (i > 0) writeSilence(out, CatVoice.pauseMsAfter(segs.get(i - 1), i - 1));
             out.write(parts[i]);
         }
-        return out.toByteArray();
+        byte[] joined = out.toByteArray();
+        if (!validAudio(joined, text)) throw new Exception("在线语音音频无效");
+        return joined;
     }
 
     /** 百度翻译语音兜底：女声，spd 由语速换算。国内直连稳。 */
     static byte[] synthesizeBaidu(String text, float rate) throws Exception {
-        String t = CatVoice.speakable(text);
-        if (t.length() > 120) t = t.substring(0, 120);
+        String t = CatVoice.voiceLine(text);
+        if (t.isEmpty()) throw new Exception("没有可念的完整台词");
         int spd = Math.max(3, Math.min(8, Math.round(5 + (rate - 1f) * 10)));
         String url = "https://fanyi.baidu.com/gettts?lan=zh&text="
                 + URLEncoder.encode(t, "UTF-8") + "&spd=" + spd + "&source=web";
@@ -119,8 +196,8 @@ final class OnlineVoice {
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
             byte[] audio = out.toByteArray();
-            if (audio.length < 1000 || !looksLikeMp3(audio))
-                throw new Exception("百度语音没返回音频");
+            if (!validAudio(audio, t))
+                throw new Exception("百度语音没返回有效音频");
             return audio;
         } finally {
             conn.disconnect();
@@ -131,6 +208,49 @@ final class OnlineVoice {
         if (b == null || b.length < 3) return false;
         if (b[0] == 'I' && b[1] == 'D' && b[2] == '3') return true;
         return (b[0] & 0xFF) == 0xFF && (b[1] & 0xE0) == 0xE0;
+    }
+
+    /** 音频校验：是 mp3、够大、帧时长够、不是整段静音帧。坏音频不进缓存。 */
+    static boolean validAudio(byte[] b, String text) {
+        if (b == null || b.length < 4000 || !looksLikeMp3(b)) return false;
+        int chars = text == null ? 0 : CatVoice.colloquial(text).length();
+        if (b.length < chars * 220) return false;
+        long ms = estimateMp3Ms(b);
+        if (ms > 0 && ms < Math.max(700, chars * 110L)) return false;
+        int filler = 0;
+        for (byte v : b) if (v == 0x55 || v == 0) filler++;
+        return filler < b.length * 0.85;
+    }
+
+    /** 按 mp3 帧头估时长（毫秒）；解析不到返回 0。 */
+    static long estimateMp3Ms(byte[] b) {
+        int[] brV1 = {0,32,40,48,56,64,80,96,112,128,160,192,224,256,320,0};
+        int[] brV2 = {0,8,16,24,32,40,48,56,64,80,96,112,128,144,160,0};
+        int[] srV1 = {44100,48000,32000,0};
+        int i = 0;
+        if (b.length > 10 && b[0]=='I' && b[1]=='D' && b[2]=='3')
+            i = 10 + ((b[6]&0x7F)<<21 | (b[7]&0x7F)<<14 | (b[8]&0x7F)<<7 | (b[9]&0x7F));
+        long ms = 0; int frames = 0;
+        while (i + 4 <= b.length) {
+            int h = ((b[i]&0xFF)<<24)|((b[i+1]&0xFF)<<16)|((b[i+2]&0xFF)<<8)|(b[i+3]&0xFF);
+            if ((h >>> 21) != 0x7FF) { i++; continue; }
+            int ver = (h >> 19) & 3, layer = (h >> 17) & 3;
+            int brIdx = (h >> 12) & 15, srIdx = (h >> 10) & 3, pad = (h >> 9) & 1;
+            if (ver == 1 || layer != 1 || brIdx == 0 || brIdx == 15 || srIdx == 3) { i++; continue; }
+            int br = (ver == 3 ? brV1[brIdx] : brV2[brIdx]) * 1000;
+            int sr = srV1[srIdx] >> (ver == 3 ? 0 : ver == 2 ? 1 : 2);
+            int frameLen = (ver == 3 ? 144 : 72) * br / sr + pad;
+            if (frameLen < 24) { i++; continue; }
+            ms += (ver == 3 ? 1152 : 576) * 1000L / sr;
+            frames++; i += frameLen;
+        }
+        return frames >= 3 ? ms : 0;
+    }
+
+    /** 语音缓存键（v3：旧坏缓存自动失效）。 */
+    static String cacheKey(String text, String voiceId, int pitchHz, int ratePct) {
+        return "v3|" + voiceId + "|" + pitchHz + "|" + ratePct + "|"
+                + CatVoice.voiceLine(text);
     }
 
     // 24kHz 48kbps 单声道静音 mp3 帧（约 24ms），句间拼 8 帧
@@ -298,7 +418,8 @@ final class OnlineVoice {
                 }
             }
             byte[] result = audio.toByteArray();
-            if (result.length == 0) throw new Exception("在线语音没返回音频");
+            if (!validAudio(result, text))
+                throw new Exception("在线语音音频无效");
             return result;
         } finally {
             try { socket.close(); } catch (Exception ignored) {}
