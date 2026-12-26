@@ -979,7 +979,7 @@ public class MainActivity extends Activity {
             root.addView(topBar(total > 0 ? "微信(" + total + ")" : "微信", false,
                     v -> showPlusMenu(v), "＋"));
 
-            TextView search = tv("🔍  搜索", 14, GREY, false);
+            TextView search = tv("搜索", 14, GREY, false);
             search.setGravity(Gravity.CENTER);
             search.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 6));
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
@@ -1004,7 +1004,7 @@ public class MainActivity extends Activity {
             root.addView(scroll);
         } else if ("contacts".equals(tab)) {
             root.addView(topBar("通讯录", false, v -> showPlusMenu(v), "＋"));
-            TextView csearch = tv("🔍  搜索", 14, GREY, false);
+            TextView csearch = tv("搜索", 14, GREY, false);
             csearch.setGravity(Gravity.CENTER);
             csearch.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 6));
             LinearLayout.LayoutParams csp = new LinearLayout.LayoutParams(
@@ -1031,7 +1031,7 @@ public class MainActivity extends Activity {
                     sorted.add(c);
             java.util.Collections.sort(sorted, (a, b) -> {
                 int cmp = contactLetter(a).compareTo(contactLetter(b));
-                return cmp != 0 ? cmp : displayName(a).compareTo(displayName(b));
+                return cmp != 0 ? cmp : compareByRemark(displayName(a), displayName(b));
             });
             String lastLetter = "";
             final java.util.Map<String, View> letterHeads = new java.util.HashMap<>();
@@ -4956,7 +4956,10 @@ public class MainActivity extends Activity {
         avatarWrap.setClipChildren(false);
         avatarWrap.setClipToPadding(false);
         avatarWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(56)));
-        avatarWrap.addView(avatarView(c, 52));
+        ImageView rowAvatar = avatarView(c, 52);
+        FrameLayout.LayoutParams avp = new FrameLayout.LayoutParams(dp(52), dp(52));
+        avp.gravity = Gravity.CENTER;
+        avatarWrap.addView(rowAvatar, avp);
         int unread = unreadOf(c);
         boolean muted = prefs.getBoolean("mute_" + c.id, false);
         if (unread > 0 && muted) {
@@ -5072,9 +5075,17 @@ public class MainActivity extends Activity {
         wrap.addView(actions);
         if (glassTheme()) content.setBackground(glassInset(16, isPinned(c) ? 245 : 235, 12, 3));
         else if (content.getBackground() == null) content.setBackgroundColor(cardColor());
+        // 重设背景会把行 padding 覆盖成 InsetDrawable 内缩值（12/3），头像贴卡左缘、
+        // 时间贴卡右缘（v7.33 截图）。背景设完必须把内容 padding 重新设回去。
+        content.setPadding(dp(glassTheme() ? 26 : 14), dp(9), dp(glassTheme() ? 26 : 14), dp(9));
         wrap.addView(content);
         final float[] down = new float[2];
         final boolean[] dragging = new boolean[1];
+        content.setOnLongClickListener(v -> {
+            if (dragging[0] || content.getTranslationX() != 0) return true; // 滑动中不弹长按菜单
+            showChatListMenu(c);
+            return true;
+        });
         content.setOnTouchListener((v, e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -5083,8 +5094,10 @@ public class MainActivity extends Activity {
                     break;
                 case MotionEvent.ACTION_MOVE: {
                     float dx = e.getRawX() - down[0], dy = e.getRawY() - down[1];
+                    if (Math.abs(dx) > dp(8) || Math.abs(dy) > dp(8)) v.cancelLongPress();
                     if (!dragging[0] && Math.abs(dx) > dp(12) && Math.abs(dx) > Math.abs(dy) * 1.6f) {
                         dragging[0] = true;
+                        v.cancelLongPress(); // 左滑只出功能按钮，长按菜单不能跟着弹（v7.33 截图）
                         actions.setVisibility(View.VISIBLE); // 开始左滑才露按钮
                         if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
                     }
@@ -5414,22 +5427,40 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
+    /** 通讯录按备注名排序：备注优先（displayName），取拼音首字母分组。 */
     private String contactLetter(Contact c) {
-        switch (c.id) {
-            case "niannian": return "N";
-            case "bodian": return "B";
-            case "xiaoxiao": return "X";
-            case "tuanzi": return "B";
-            case "shuangmao": return "M";
-            case "yunyun": return "Y";
-            default:
-                String n = displayName(c);
-                if (!n.isEmpty()) {
-                    char ch = Character.toUpperCase(n.charAt(0));
-                    if (ch >= 'A' && ch <= 'Z') return String.valueOf(ch);
-                }
-                return "#";
+        String n = displayName(c).trim();
+        if (n.isEmpty()) return "#";
+        char ch = n.charAt(0);
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))
+            return String.valueOf(Character.toUpperCase(ch));
+        return pinyinInitial(ch);
+    }
+
+    /** 汉字拼音首字母（GB2312 一级字库区位表）；查不到归 #。 */
+    private static String pinyinInitial(char ch) {
+        try {
+            byte[] gb = String.valueOf(ch).getBytes("GB2312");
+            if (gb.length < 2) return "#";
+            int b0 = gb[0] & 0xFF, b1 = gb[1] & 0xFF;
+            if (b0 < 0xB0 || b1 < 0xA1) return "#";
+            int code = (b0 - 160) * 100 + (b1 - 160);
+            if (code >= 5600) return "#"; // 二级字不在拼音区位表内
+            int[] secPos = {1601,1637,1833,2078,2274,2302,2433,2594,2787,3106,3212,
+                    3472,3635,3722,3730,3858,4027,4086,4390,4558,4684,4925,5249,5600};
+            String[] letters = {"A","B","C","D","E","F","G","H","J","K","L","M","N",
+                    "O","P","Q","R","S","T","W","X","Y","Z"};
+            for (int i = secPos.length - 2; i >= 0; i--) // 5600 是 Z 区结束哨兵
+                if (code >= secPos[i]) return letters[i];
+            return "#";
+        } catch (Exception e) {
+            return "#";
         }
+    }
+
+    /** 同字母内按备注名拼音序（中文 Collator 即拼音序）。 */
+    private static int compareByRemark(String a, String b) {
+        return java.text.Collator.getInstance(java.util.Locale.CHINA).compare(a, b);
     }
 
     private LinearLayout contactEntryRow(String icon, String title) {
@@ -6810,7 +6841,7 @@ public class MainActivity extends Activity {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setBackgroundColor(cardColor());
-        TextView search = tv("🔍  搜索", 14, GREY, false);
+        TextView search = tv("搜索", 14, GREY, false);
         search.setGravity(Gravity.CENTER);
         search.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 6));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
@@ -6838,7 +6869,7 @@ public class MainActivity extends Activity {
         java.util.List<Contact> sorted = visibleContacts();
         java.util.Collections.sort(sorted, (a, b) -> {
             int cmp = contactLetter(a).compareTo(contactLetter(b));
-            return cmp != 0 ? cmp : displayName(a).compareTo(displayName(b));
+            return cmp != 0 ? cmp : compareByRemark(displayName(a), displayName(b));
         });
         String lastLetter = "";
         for (Contact c : sorted) {
@@ -6957,7 +6988,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        TextView search = tv("🔍  微信号/手机号", 15, GREY, false);
+        TextView search = tv("微信号/手机号", 15, GREY, false);
         search.setGravity(Gravity.CENTER);
         search.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 6));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
