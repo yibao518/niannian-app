@@ -1,1 +1,1 @@
-{"versionCode": 126, "versionName": "7.65", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.65：一键断开中转站。API 设置和实验室都有「断开中转站（wochar）」，点下去清掉所有小猫和全局里 api.wochar.cn 的地址、Key、模型和用量记录，相关小猫切回 ChatGPT Plus（没登录就本地小猫）。聊天记录、人设、长期记忆不删，其他官方渠道不动。记录和进度不丢。"}
+{"versionCode": 127, "versionName": "7.66", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.66：修乱码。模型把[表情包:心动]和正文挤一行、拿 nn 自称时，不再原样露出：表情拆成真表情单独发，nn 和占位符换成「我」；旧聊天记录打开也会自动变干净。记录和进度不丢。"}
