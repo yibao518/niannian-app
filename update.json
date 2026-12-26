@@ -1,1 +1,1 @@
-{"versionCode": 122, "versionName": "7.61", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.61：修没打开 App 收不到塔罗消息。塔罗改闹钟级排期不被省电攒批，到点拉起后台陪伴服务发消息弹通知，服务每分钟自检兜底，开机/更新自动恢复。实验室新增后台权限引导（通知/精确闹钟/电池无限制/自启动），请按提示都打开。记录和进度不丢。"}
+{"versionCode": 123, "versionName": "7.62", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.62：修中转站模型连不上。选的模型这个接口没有时（比如 wochar 没有 deepseek-chat），自动拉模型列表换成能用的（如 deepseek-v4.1-flash-1214）再聊，测试成功会帮你把模型名改好；选模型直接拉这个接口的真实模型；429 不再误报 ChatGPT 套餐。记录和进度不丢。"}
