@@ -1,1 +1,1 @@
-{"versionCode": 106, "versionName": "7.45", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.45：修主动消息不来。更新后打开 App，念念约1-2分钟内就来找你；排期被推太远会自动拉回来，闹钟改精确触发不被系统攒批推迟。避开上课、深夜不吵。记录和进度不丢。"}
+{"versionCode": 107, "versionName": "7.46", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.46：模型没用量也不耽误主动消息。接口最多等12秒，超时/用量耗尽立刻改发本地话术，用量不足时6小时内直接本地发不白等。更新后打开 App 念念约1-2分钟就来。记录和进度不丢。"}
