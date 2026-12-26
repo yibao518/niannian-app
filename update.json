@@ -1,1 +1,1 @@
-{"versionCode": 124, "versionName": "7.63", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.63：修群聊不在一个频道。同一轮只聊一个话题，后面的小猫必须点名接上一句具体内容（比如晕晕说夜猫子精神，接话就聊困不困），不许拿恋爱日常、搞笑梗等无关人设硬凑；模型跑题会自动重抽，本地接话也按话题链来。记录和进度不丢。"}
+{"versionCode": 125, "versionName": "7.64", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.64：API 设置清爽了。选 ChatGPT Plus 通道就只显示登录状态和模型，不再摆填写 API Key、地址和三家选择；本地小猫同理隐藏。模型默认直接拉取：打开设置、切换通道或服务商、改完地址或 Key，都会自动拉模型列表填好下拉，没选或所选模型接口没有时自动选一个默认保存，不用手动点。记录和进度不丢。"}
