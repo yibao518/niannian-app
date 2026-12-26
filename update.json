@@ -1,1 +1,1 @@
-{"versionCode": 129, "versionName": "7.68", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.68：Hermes 审查微信差异后改进界面——表情盘改微信式左对齐6列网格（最后一行靠左不居中、去掉文字标签），长按表情放大预览（动图会动，点图或发送直接发），聊天里的表情点一下也能放大看；表情按压有缩放反馈；气泡间距圆角内边距按微信数值收紧。记录和进度不丢。"}
+{"versionCode": 130, "versionName": "7.69", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.69：Hermes 整体逐页审查微信差异后全页改进——搜索框圆角统一、通讯录/发现/资料页/聊天信息/朋友圈/设置/游戏厅/待办数值按微信收紧对齐；学别家聊天软件加了三个方便功能：往上翻旧消息出回到底部钮、每个聊天单独存草稿（列表显示[草稿]）、双击气泡贴爱心。记录和进度不丢。"}
