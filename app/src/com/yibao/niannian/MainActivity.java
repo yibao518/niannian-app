@@ -488,6 +488,16 @@ public class MainActivity extends Activity {
     private String pendingCaptureContactId = "";
     private volatile boolean memorySummaryRunning = false;
     private Contact bubbleSender = null;   // 群聊气泡的发送者（渲染时临时指定）
+    private int bubbleMsgIndex = -1;       // 气泡对应历史记录下标（渲染时临时指定，删除/撤回按它定位）
+    private long bubbleMsgTime = 0;        // 气泡对应消息时间（和下标一起校验身份）
+    // 历史解析缓存：聊天列表每行要读好几次历史，解析大 JSON 会卡；原文没变就复用
+    private final java.util.Map<String, String> historyRawCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, JSONArray> historyCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    // 每联系人一把回复锁：连发多条时回复串行生成，后一条能看到前一轮回复
+    private final java.util.Map<String, Object> replyLocks =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private boolean groupExpanded = false; // 群信息页成员是否展开
 
     private static class Contact {
@@ -6305,35 +6315,33 @@ public class MainActivity extends Activity {
     private void sendSticker(Contact c, String name) {
         String content = "[表情包:" + name + "]";
         JSONArray h = history(c.id);
+        final long sentTime = System.currentTimeMillis();
         try {
             JSONObject o = new JSONObject();
             o.put("role", "user");
             o.put("content", content);
-            o.put("time", System.currentTimeMillis());
+            o.put("time", sentTime);
             h.put(o);
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
+        final int sentIndex = h.length() - 1;
+        bubbleMsgIndex = sentIndex; bubbleMsgTime = sentTime;
         addBubble(true, content, false);
         addReadLabel(false, true);
         if (isGroup(c)) { groupReply(c, "表情包"); return; }
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
-            try { reply = hasApi() ? callApi(c, h) : localReply(c, "表情包", h); }
-            catch (Exception e) { reply = "这个表情好可爱，我先存下了。"; }
+            synchronized (replyLock(c.id)) {
+                JSONArray ctx = contextUpTo(c.id, sentIndex, sentTime);
+                try { reply = hasApi() ? callApi(c, ctx) : localReply(c, "表情包", ctx); }
+                catch (Exception e) { reply = "这个表情好可爱，我先存下了。"; }
+                appendAssistant(c, reply);
+            }
             String finalReply = reply;
             runOnUiThread(() -> {
                 if (msgBox != null && typing.getParent() != null)
                     msgBox.removeView((View) typing.getParent());
-                JSONArray h2 = history(c.id);
-                try {
-                    JSONObject o = new JSONObject();
-                    o.put("role", "assistant");
-                    o.put("content", finalReply);
-                    o.put("time", System.currentTimeMillis());
-                    h2.put(o);
-                } catch (Exception ignored) {}
-                saveHistory(c.id, h2);
                 renderReply(c, finalReply);
             });
         }).start();
@@ -6622,13 +6630,16 @@ public class MainActivity extends Activity {
     private void sendCapturedMedia(Contact c, String kind, String path) {
         String content = ("photo".equals(kind) ? "[图片]" : "[视频]") + path;
         JSONArray h = history(c.id);
+        final long sentTime = System.currentTimeMillis();
         try {
             JSONObject o = new JSONObject();
             o.put("role", "user"); o.put("content", content);
-            o.put("time", System.currentTimeMillis());
+            o.put("time", sentTime);
             h.put(o);
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
+        final int sentIndex = h.length() - 1;
+        bubbleMsgIndex = sentIndex; bubbleMsgTime = sentTime;
         addBubble(true, content, false);
         addReadLabel(false, true);
         if (isGroup(c)) {
@@ -6638,26 +6649,22 @@ public class MainActivity extends Activity {
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
-            try {
-                reply = hasApi(c) ? callApi(c, h)
-                        : localReply(c, "photo".equals(kind) ? "照片" : "视频", h);
-            } catch (Exception e) {
-                reply = "photo".equals(kind)
-                        ? "照片收到啦，就是我这边没接通看不清，你跟我讲讲拍的什么嘛。"
-                        : "视频收到啦，我先看封面，你跟我讲讲里面发生了什么嘛。";
+            synchronized (replyLock(c.id)) {
+                JSONArray ctx = contextUpTo(c.id, sentIndex, sentTime);
+                try {
+                    reply = hasApi(c) ? callApi(c, ctx)
+                            : localReply(c, "photo".equals(kind) ? "照片" : "视频", ctx);
+                } catch (Exception e) {
+                    reply = "photo".equals(kind)
+                            ? "照片收到啦，就是我这边没接通看不清，你跟我讲讲拍的什么嘛。"
+                            : "视频收到啦，我先看封面，你跟我讲讲里面发生了什么嘛。";
+                }
+                appendAssistant(c, reply);
             }
             String finalReply = reply;
             runOnUiThread(() -> {
                 if (msgBox != null && typing.getParent() != null)
                     msgBox.removeView((View) typing.getParent());
-                JSONArray h2 = history(c.id);
-                try {
-                    JSONObject o = new JSONObject();
-                    o.put("role", "assistant"); o.put("content", finalReply);
-                    o.put("time", System.currentTimeMillis());
-                    h2.put(o);
-                } catch (Exception ignored) {}
-                saveHistory(c.id, h2);
                 renderReply(c, finalReply);
             });
         }).start();
@@ -6765,37 +6772,36 @@ public class MainActivity extends Activity {
 
     private void sendImageEmoji(Contact c, String uri) {
         JSONArray h = history(c.id);
+        final long sentTime = System.currentTimeMillis();
         try {
             JSONObject o = new JSONObject();
             o.put("role", "user");
             o.put("content", "[图片表情]" + uri);
-            o.put("time", System.currentTimeMillis());
+            o.put("time", sentTime);
             h.put(o);
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
+        final int sentIndex = h.length() - 1;
+        bubbleMsgIndex = sentIndex; bubbleMsgTime = sentTime;
         addBubble(true, "[图片表情]" + uri, false);
         addReadLabel(false, true);
         if (isGroup(c)) { groupReply(c, "照片"); return; }
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
-            try {
-                reply = hasApi() ? callApi(c, h) : localReply(c, "表情包", h);
-            } catch (Exception e) {
-                reply = "这个表情好可爱，我先存下了。";
+            synchronized (replyLock(c.id)) {
+                JSONArray ctx = contextUpTo(c.id, sentIndex, sentTime);
+                try {
+                    reply = hasApi() ? callApi(c, ctx) : localReply(c, "表情包", ctx);
+                } catch (Exception e) {
+                    reply = "这个表情好可爱，我先存下了。";
+                }
+                appendAssistant(c, reply);
             }
             String finalReply = reply;
             runOnUiThread(() -> {
                 if (msgBox != null && typing.getParent() != null)
                     msgBox.removeView((View) typing.getParent());
-                JSONArray h2 = history(c.id);
-                try {
-                    JSONObject o = new JSONObject();
-                    o.put("role", "assistant"); o.put("content", finalReply);
-                    o.put("time", System.currentTimeMillis());
-                    h2.put(o);
-                } catch (Exception ignored) {}
-                saveHistory(c.id, h2);
                 if ("chat".equals(screen) && current == c) {
                     markChatRead(c);
                     addBubble(false, finalReply, false);
@@ -7070,12 +7076,55 @@ public class MainActivity extends Activity {
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 
     private JSONArray history(String id) {
-        try { return new JSONArray(prefs.getString("history_" + id, "[]")); }
-        catch (Exception e) { return new JSONArray(); }
+        String raw = prefs.getString("history_" + id, "[]");
+        JSONArray cached = historyCache.get(id);
+        if (cached != null && raw.equals(historyRawCache.get(id))) return cached;
+        JSONArray parsed;
+        try { parsed = new JSONArray(raw); }
+        catch (Exception e) { parsed = new JSONArray(); }
+        historyCache.put(id, parsed);
+        historyRawCache.put(id, raw);
+        return parsed;
     }
 
     private void saveHistory(String id, JSONArray h) {
-        prefs.edit().putString("history_" + id, h.toString()).apply();
+        String raw = h.toString();
+        historyCache.put(id, h);
+        historyRawCache.put(id, raw);
+        prefs.edit().putString("history_" + id, raw).apply();
+    }
+
+    private Object replyLock(String id) {
+        return replyLocks.computeIfAbsent(id, k -> new Object());
+    }
+
+    /**
+     * 连发时组装上下文：以最新历史为准，但排除这条之后她又发的消息
+     * （那些由后面的回复处理）；前面排队回复刚追加的 assistant 消息要带上，
+     * 这样第二条的上下文不缺上一轮。
+     */
+    private JSONArray contextUpTo(String id, int sentIndex, long sentTime) {
+        JSONArray h = history(id);
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < h.length(); i++) {
+            JSONObject o = h.optJSONObject(i);
+            if (o == null) continue;
+            if (i > sentIndex && o.optLong("time", 0) > sentTime
+                    && !"assistant".equals(o.optString("role"))) continue;
+            out.put(o);
+        }
+        return out;
+    }
+
+    private void appendAssistant(Contact c, String reply) {
+        JSONArray h = history(c.id);
+        try {
+            JSONObject o = new JSONObject();
+            o.put("role", "assistant"); o.put("content", reply);
+            o.put("time", System.currentTimeMillis());
+            h.put(o);
+        } catch (Exception ignored) {}
+        saveHistory(c.id, h);
     }
 
     private void openChat(Contact c) {
@@ -7137,6 +7186,7 @@ public class MainActivity extends Activity {
                     if ("system".equals(o.optString("role"))) {
                         addSystemLabel(o.optString("content"));
                     } else if ("user".equals(o.optString("role"))) {
+                        bubbleMsgIndex = i; bubbleMsgTime = t;
                         addBubble(true, o.optString("content"), false);
                         boolean read = false;
                         for (int j = i + 1; j < h.length(); j++) {
@@ -7148,8 +7198,10 @@ public class MainActivity extends Activity {
                         Contact sender = isGroup(c)
                                 ? contactById(o.optString("sender")) : null;
                         for (String part : splitReply(o.optString("content")
-                                .replaceAll("\\[画图:[\\s\\S]*?\\]", "")))
+                                .replaceAll("\\[画图:[\\s\\S]*?\\]", ""))) {
+                            bubbleMsgIndex = i; bubbleMsgTime = t;
                             addBubble(false, part, false, sender);
+                        }
                         // 对面的消息也标已读/未读：上次打开前没看过的是未读，看过变已读
                         addReadLabel(t == 0 || t <= prevRead, false);
                     }
@@ -7316,6 +7368,9 @@ public class MainActivity extends Activity {
 
     private TextView addBubble(boolean mine, String text, boolean typing) {
         final Contact sender = bubbleSender;
+        final int msgIndex = bubbleMsgIndex;
+        final long msgTime = bubbleMsgTime;
+        bubbleMsgIndex = -1; bubbleMsgTime = 0;
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(mine ? Gravity.END : Gravity.START);
@@ -7333,7 +7388,7 @@ public class MainActivity extends Activity {
             }
             img.setScaleType(ImageView.ScaleType.FIT_CENTER);
             img.setLayoutParams(new LinearLayout.LayoutParams(dp(110), dp(110)));
-            img.setOnLongClickListener(v -> { showMessageMenu(text, mine); return true; });
+            img.setOnLongClickListener(v -> { showMessageMenu(text, mine, msgIndex, msgTime); return true; });
             if (mine) {
                 row.addView(img);
                 ImageView av = avatarView(R.drawable.avatar_yibao, 40);
@@ -7384,7 +7439,7 @@ public class MainActivity extends Activity {
             dur.setLayoutParams(dlp);
             cell.addView(dur);
             cell.setOnClickListener(v -> playChatVideo(vpath));
-            cell.setOnLongClickListener(v -> { showMessageMenu(text, mine); return true; });
+            cell.setOnLongClickListener(v -> { showMessageMenu(text, mine, msgIndex, msgTime); return true; });
             if (mine) {
                 row.addView(cell);
                 ImageView av = avatarView(R.drawable.avatar_yibao, 40);
@@ -7410,7 +7465,7 @@ public class MainActivity extends Activity {
             img.setLayoutParams(new LinearLayout.LayoutParams(dp(110), dp(110)));
             img.setOnClickListener(v -> showImageLightbox(0,
                     imgSrc.startsWith("/") ? Uri.fromFile(new java.io.File(imgSrc)).toString() : imgSrc));
-            img.setOnLongClickListener(v -> { showMessageMenu(text, mine); return true; });
+            img.setOnLongClickListener(v -> { showMessageMenu(text, mine, msgIndex, msgTime); return true; });
             if (mine) {
                 row.addView(img);
                 ImageView av = avatarView(R.drawable.avatar_yibao, 40);
@@ -7432,7 +7487,7 @@ public class MainActivity extends Activity {
         }
         TextView bubble = tv(text, 16, TEXT, false);
         if (!typing) bubble.setOnLongClickListener(v -> {
-            showMessageMenu(text, mine); return true;
+            showMessageMenu(text, mine, msgIndex, msgTime); return true;
         });
         if (glassTheme()) {
             GradientDrawable bgd = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -7569,7 +7624,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showMessageMenu(String text, boolean mine) {
+    private void showMessageMenu(String text, boolean mine, int msgIndex, long msgTime) {
         java.util.List<String> actionList = new java.util.ArrayList<>(java.util.Arrays.asList(
                 "复制", "转发", "收藏", "删除", "多选", "引用", "提醒", "朗读", "翻译", "搜一搜"));
         if (text.startsWith("[图片]") || text.startsWith("[图片表情]"))
@@ -7578,13 +7633,13 @@ public class MainActivity extends Activity {
             actionList.add("添加到表情");
         if (text.startsWith("[视频]"))
             actionList.add("保存视频");
-        if (mine && recallable(text)) actionList.add(0, "撤回");
+        if (mine && recallable(text, msgIndex, msgTime)) actionList.add(0, "撤回");
         String[] actions = actionList.toArray(new String[0]);
         new AlertDialog.Builder(this)
                 .setTitle("消息")
                 .setItems(actions, (d, which) -> {
                     switch (actions[which]) {
-                        case "撤回": recallMessage(text); break;
+                        case "撤回": recallMessage(text, msgIndex, msgTime); break;
                         case "复制": {
                             android.content.ClipboardManager cm =
                                     (android.content.ClipboardManager)
@@ -7608,7 +7663,7 @@ public class MainActivity extends Activity {
                             } catch (Exception ignored) {}
                             break;
                         }
-                        case "删除": deleteMessages(new String[]{text}); break;
+                        case "删除": deleteMessageAt(msgIndex, msgTime, text); break;
                         case "多选": multiSelect(); break;
                         case "引用": showQuoteBar(text); break;
                         case "提醒": remindMessage(text); break;
@@ -7701,20 +7756,44 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
-    /** 微信撤回：自己发的、2 分钟内。 */
-    private boolean recallable(String text) {
-        JSONArray h = history(current.id);
-        for (int i = h.length() - 1; i >= 0; i--) {
-            JSONObject o = h.optJSONObject(i);
-            if (o != null && "user".equals(o.optString("role"))
-                    && text.equals(o.optString("content")))
-                return System.currentTimeMillis() - o.optLong("time", 0) <= 2 * 60 * 1000L;
+    /** 按下标+时间定位消息身份；下标对不上时按时间+内容找，找不到返回 -1。 */
+    private int locateMessage(JSONArray h, int msgIndex, long msgTime, String text) {
+        if (msgIndex >= 0 && msgIndex < h.length()) {
+            JSONObject o = h.optJSONObject(msgIndex);
+            if (o != null && (msgTime == 0 || o.optLong("time", 0) == msgTime))
+                return msgIndex;
         }
-        return false;
+        if (msgTime > 0) {
+            for (int i = h.length() - 1; i >= 0; i--) {
+                JSONObject o = h.optJSONObject(i);
+                if (o != null && o.optLong("time", 0) == msgTime
+                        && text.equals(o.optString("content"))) return i;
+            }
+        }
+        return -1;
     }
-    private void recallMessage(String text) {
+
+    /** 微信撤回：自己发的、2 分钟内。 */
+    private boolean recallable(String text, int msgIndex, long msgTime) {
         JSONArray h = history(current.id);
+        int i = locateMessage(h, msgIndex, msgTime, text);
+        if (i < 0) {
+            for (int j = h.length() - 1; j >= 0; j--) {
+                JSONObject o = h.optJSONObject(j);
+                if (o != null && "user".equals(o.optString("role"))
+                        && text.equals(o.optString("content"))) { i = j; break; }
+            }
+        }
+        if (i < 0) return false;
+        JSONObject o = h.optJSONObject(i);
+        return o != null && "user".equals(o.optString("role"))
+                && System.currentTimeMillis() - o.optLong("time", 0) <= 2 * 60 * 1000L;
+    }
+    private void recallMessage(String text, int msgIndex, long msgTime) {
+        JSONArray h = history(current.id);
+        int located = locateMessage(h, msgIndex, msgTime, text);
         for (int i = h.length() - 1; i >= 0; i--) {
+            if (located >= 0 && i != located) continue;
             JSONObject o = h.optJSONObject(i);
             if (o != null && "user".equals(o.optString("role"))
                     && text.equals(o.optString("content"))) {
@@ -7759,14 +7838,27 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
-    private void deleteMessages(String[] texts) {
+    /** 删单条：按下标+时间身份删，相同内容不会误删别条。 */
+    private void deleteMessageAt(int msgIndex, long msgTime, String text) {
         JSONArray h = history(current.id);
-        java.util.List<String> pending = new java.util.ArrayList<>(
-                java.util.Arrays.asList(texts));
+        int i = locateMessage(h, msgIndex, msgTime, text);
+        if (i < 0) { // 身份丢了（群聊等）：退而删最后一条同内容
+            for (int j = h.length() - 1; j >= 0; j--) {
+                JSONObject o = h.optJSONObject(j);
+                if (o != null && text.equals(o.optString("content"))) { i = j; break; }
+            }
+        }
+        if (i >= 0) deleteMessageIndices(new int[]{i});
+    }
+
+    private void deleteMessageIndices(int[] indices) {
+        JSONArray h = history(current.id);
+        java.util.Set<Integer> drop = new java.util.HashSet<>();
+        for (int i : indices) drop.add(i);
         JSONArray out = new JSONArray();
         for (int i = 0; i < h.length(); i++) {
+            if (drop.contains(i)) continue;
             JSONObject o = h.optJSONObject(i);
-            if (o != null && pending.remove(o.optString("content"))) continue;
             if (o != null) out.put(o);
         }
         saveHistory(current.id, out);
@@ -7794,9 +7886,13 @@ public class MainActivity extends Activity {
                     if (!sel.isEmpty()) forwardMessages(sel.toArray(new String[0]));
                 })
                 .setNegativeButton("删除", (d, w) -> {
-                    java.util.List<String> sel = new java.util.ArrayList<>();
-                    for (int i = 0; i < items.length; i++) if (checked[i]) sel.add(items[i]);
-                    if (!sel.isEmpty()) deleteMessages(sel.toArray(new String[0]));
+                    java.util.List<Integer> sel = new java.util.ArrayList<>();
+                    for (int i = 0; i < items.length; i++) if (checked[i]) sel.add(i);
+                    if (!sel.isEmpty()) {
+                        int[] idx = new int[sel.size()];
+                        for (int i = 0; i < sel.size(); i++) idx[i] = sel.get(i);
+                        deleteMessageIndices(idx);
+                    }
                 })
                 .setNeutralButton("取消", null)
                 .show();
@@ -8116,13 +8212,16 @@ public class MainActivity extends Activity {
         input.setText("");
         Contact c = current;
         JSONArray h = history(c.id);
+        final long sentTime = System.currentTimeMillis();
         try {
             JSONObject o = new JSONObject();
             o.put("role", "user"); o.put("content", text);
-            o.put("time", System.currentTimeMillis());
+            o.put("time", sentTime);
             h.put(o);
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
+        final int sentIndex = h.length() - 1;
+        bubbleMsgIndex = sentIndex; bubbleMsgTime = sentTime;
         addBubble(true, text, false);
         addReadLabel(false, true);
         final String sentText = text;
@@ -8132,23 +8231,19 @@ public class MainActivity extends Activity {
 
         new Thread(() -> {
             String reply;
-            try {
-                reply = hasApi() ? callApi(c, h) : localReply(c, sentText, h);
-            } catch (Exception e) {
-                reply = "唔，API 那边没接通（" + shortError(e) + "）。去「我 → API 设置」检查一下地址、Key 和模型，或者先关掉 Key 用本地小猫陪你聊。";
+            synchronized (replyLock(c.id)) {
+                JSONArray ctx = contextUpTo(c.id, sentIndex, sentTime);
+                try {
+                    reply = hasApi() ? callApi(c, ctx) : localReply(c, sentText, ctx);
+                } catch (Exception e) {
+                    reply = "唔，API 那边没接通（" + shortError(e) + "）。去「我 → API 设置」检查一下地址、Key 和模型，或者先关掉 Key 用本地小猫陪你聊。";
+                }
+                appendAssistant(c, reply);
             }
             String finalReply = reply;
             runOnUiThread(() -> {
                 if (msgBox != null && typing.getParent() != null)
                     msgBox.removeView((View) typing.getParent());
-                JSONArray h2 = history(c.id);
-                try {
-                    JSONObject o = new JSONObject();
-                    o.put("role", "assistant"); o.put("content", finalReply);
-                    o.put("time", System.currentTimeMillis());
-                    h2.put(o);
-                } catch (Exception ignored) {}
-                saveHistory(c.id, h2);
                 if ("chat".equals(screen) && current == c) {
                     renderReply(c, finalReply);
                 }
@@ -8169,8 +8264,18 @@ public class MainActivity extends Activity {
         java.util.regex.Matcher dm = java.util.regex.Pattern
                 .compile("\\[画图:([\\s\\S]*?)\\]").matcher(reply);
         String drawPrompt = dm.find() ? dm.group(1).trim() : null;
-        for (String part : splitReply(reply.replaceAll("\\[画图:[\\s\\S]*?\\]", "")))
+        JSONArray rh = history(c.id);
+        int rIndex = -1; long rTime = 0;
+        for (int i = rh.length() - 1; i >= 0; i--) {
+            JSONObject o = rh.optJSONObject(i);
+            if (o != null && "assistant".equals(o.optString("role"))) {
+                rIndex = i; rTime = o.optLong("time", 0); break;
+            }
+        }
+        for (String part : splitReply(reply.replaceAll("\\[画图:[\\s\\S]*?\\]", ""))) {
+            bubbleMsgIndex = rIndex; bubbleMsgTime = rTime;
             addBubble(false, part, false, sender);
+        }
         addReadLabel(true, false);
         if (drawPrompt != null && !drawPrompt.isEmpty())
             generateAndSendImage(c, drawPrompt, sender);
@@ -9841,6 +9946,17 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    /** 怡宝自己的帖子是否私密：私密帖小猫看不到，不点赞不评论不进互动消息。 */
+    private boolean isPrivateOwnPost(String postId) {
+        JSONArray own = ownPosts();
+        for (int i = 0; i < own.length(); i++) {
+            JSONObject o = own.optJSONObject(i);
+            if (o != null && postId.equals(o.optString("id")))
+                return "私密".equals(o.optString("visibility"));
+        }
+        return false;
+    }
+
     private JSONArray ownPosts() {
         try { return new JSONArray(prefs.getString("moments_posts", "[]")); }
         catch (Exception e) { return new JSONArray(); }
@@ -10196,8 +10312,11 @@ public class MainActivity extends Activity {
         JSONObject mine = state.optJSONObject(id);
         boolean liked = mine != null && mine.optBoolean("liked", false);
         JSONArray comments = mine == null ? null : mine.optJSONArray("comments");
-        java.util.List<String> catLikeNames = catLikesFor(id, authorId, postTs);
-        java.util.List<String[]> catComments = catCommentsFor(id, authorId, postTs, text);
+        boolean privatePost = "yibao".equals(authorId) && isPrivateOwnPost(id);
+        java.util.List<String> catLikeNames = privatePost
+                ? new ArrayList<>() : catLikesFor(id, authorId, postTs);
+        java.util.List<String[]> catComments = privatePost
+                ? new ArrayList<>() : catCommentsFor(id, authorId, postTs, text);
         if (liked || !catLikeNames.isEmpty() || !catComments.isEmpty()
                 || (comments != null && comments.length() > 0)) {
             LinearLayout likeBox = new LinearLayout(this);
@@ -10239,9 +10358,23 @@ public class MainActivity extends Activity {
         foot.setOrientation(LinearLayout.HORIZONTAL);
         foot.setGravity(Gravity.CENTER_VERTICAL);
         foot.setPadding(0, dp(10), 0, 0);
-        TextView time = tv(timeLabel, 13, GREY, false);
+        TextView time = tv(privatePost ? timeLabel + " · 私密" : timeLabel, 13, GREY, false);
         time.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         foot.addView(time);
+        if (privatePost) { // 私密帖没有赞/评论入口
+            body.addView(foot);
+            post.addView(body);
+            LinearLayout wrap = new LinearLayout(this);
+            wrap.setOrientation(LinearLayout.VERTICAL);
+            wrap.setTag("momentpost:" + id);
+            wrap.addView(post);
+            View line = new View(this);
+            line.setBackgroundColor(LINE);
+            line.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            wrap.addView(line);
+            return wrap;
+        }
         TextView more = tv("··", 18, Color.rgb(70, 80, 95), true);
         more.setGravity(Gravity.CENTER);
         more.setBackground(glassTheme() ? glassDrawable(10, 185) : round(Color.rgb(247, 247, 247), 6));
@@ -10593,7 +10726,8 @@ public class MainActivity extends Activity {
         int n = 0;
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
-            if (o != null && !o.optBoolean("read", false)) n++;
+            if (o != null && !o.optBoolean("read", false)
+                    && !isPrivateOwnPost(o.optString("postId"))) n++;
         }
         return n;
     }
@@ -10920,18 +11054,53 @@ public class MainActivity extends Activity {
 
     private void momentsCameraSheet() {
         new AlertDialog.Builder(this)
-                .setItems(new String[]{"拍摄（照片或视频）", "从手机相册选择", "取消"}, (d, which) -> {
+                .setItems(new String[]{"拍照片", "拍视频", "从手机相册选择", "取消"}, (d, which) -> {
                     composeSavedText = "";
                     composeTextOnly = false;
-                    if (which == 0) {
-                        Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                        try { startActivityForResult(intent, 1002); }
-                        catch (Exception e) { toast("相机打不开"); }
-                    } else if (which == 1) {
-                        pickFromAlbum();
-                    }
+                    if (which == 0) launchMomentCapture("photo");
+                    else if (which == 1) launchMomentCapture("video");
+                    else if (which == 2) pickFromAlbum();
                 })
                 .show();
+    }
+
+    /** 朋友圈拍摄写全尺寸文件（走 fileprovider 授权），不再只有缩略图、也能拍视频。 */
+    private void launchMomentCapture(String kind) {
+        try {
+            java.io.File dir = new java.io.File(getFilesDir(), "chat_media");
+            if (!dir.exists()) dir.mkdirs();
+            boolean photo = "photo".equals(kind);
+            java.io.File f = new java.io.File(dir, (photo ? "moment_photo_" : "moment_video_")
+                    + System.currentTimeMillis() + (photo ? ".jpg" : ".mp4"));
+            prefs.edit().putString("moment_capture_path", f.getAbsolutePath())
+                    .putString("moment_capture_kind", kind).apply();
+            Uri uri = Uri.parse("content://com.yibao.niannian.fileprovider/chat_media/"
+                    + Uri.encode(f.getName()));
+            Intent intent = new Intent(photo ? MediaStore.ACTION_IMAGE_CAPTURE
+                    : MediaStore.ACTION_VIDEO_CAPTURE);
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, uri);
+            if (!photo) {
+                intent.putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1);
+                intent.putExtra(MediaStore.EXTRA_DURATION_LIMIT, 180);
+            }
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            intent.setClipData(ClipData.newRawUri("capture", uri));
+            java.util.List<android.content.pm.ResolveInfo> apps = getPackageManager()
+                    .queryIntentActivities(intent,
+                            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            if (apps.isEmpty()) { toast("这台手机没有可用的相机"); return; }
+            for (android.content.pm.ResolveInfo ri : apps) {
+                try {
+                    grantUriPermission(ri.activityInfo.packageName, uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Exception ignored) {}
+            }
+            startActivityForResult(intent, photo ? 1015 : 1016);
+        } catch (Exception e) {
+            toast("相机打不开");
+        }
     }
 
     private void pickFromAlbum() {
@@ -10970,6 +11139,37 @@ public class MainActivity extends Activity {
                 clearPendingCapture(true);
                 toast("没拍成，下次再拍嘛");
                 if (c != null) openChat(c); else showList();
+            }
+            return;
+        }
+        if (requestCode == 1015 || requestCode == 1016) {
+            String path = prefs.getString("moment_capture_path", "");
+            String kind = prefs.getString("moment_capture_kind", "photo");
+            java.io.File f = new java.io.File(path);
+            if (resultCode == RESULT_OK && (!f.exists() || f.length() == 0)
+                    && data != null && data.getData() != null) {
+                try (java.io.InputStream in =
+                             getContentResolver().openInputStream(data.getData());
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while (in != null && (n = in.read(buf)) > 0) out.write(buf, 0, n);
+                } catch (Exception ignored) {}
+            }
+            if (resultCode == RESULT_OK && f.exists() && f.length() > 0) {
+                if ("video".equals(kind)) {
+                    composeVideoUri = Uri.fromFile(f).toString();
+                    composeImageUri = "";
+                } else {
+                    composeImageUri = Uri.fromFile(f).toString();
+                    composeVideoUri = "";
+                }
+                composeTextOnly = false;
+                showCompose();
+            } else {
+                if (f.exists() && f.length() == 0) f.delete();
+                toast("没拍成，下次再拍嘛");
+                showMoments();
             }
             return;
         }
@@ -11169,6 +11369,18 @@ public class MainActivity extends Activity {
             box.addView(img);
         }
         if (!composeVideoUri.isEmpty()) {
+            if (composeVideoUri.startsWith("file://")) {
+                Bitmap cover = videoCoverBitmap(Uri.parse(composeVideoUri).getPath());
+                if (cover != null) {
+                    ImageView cv = new ImageView(this);
+                    cv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    cv.setImageBitmap(cover);
+                    LinearLayout.LayoutParams cp2 = new LinearLayout.LayoutParams(dp(160), dp(160));
+                    cp2.topMargin = dp(8);
+                    cv.setLayoutParams(cp2);
+                    box.addView(cv);
+                }
+            }
             TextView v = tv("▶  已选视频", 15, TEXT, false);
             v.setBackground(round(Color.rgb(240, 240, 240), 8));
             v.setPadding(dp(14), dp(18), dp(14), dp(18));

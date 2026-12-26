@@ -22,8 +22,7 @@ public class UpdateProvider extends ContentProvider {
 
     private File resolve(Uri uri) {
         String path = uri.getPath();
-        if (path != null && (path.startsWith("/sync/")
-                || path.startsWith("/chat_media/"))) {
+        if (path != null && path.startsWith("/sync/")) {
             String name = Uri.decode(path.substring("/sync/".length()));
             if (name.isEmpty() || name.contains("/") || name.contains("\\")
                     || name.contains("..")) return null;
