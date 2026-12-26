@@ -1,1 +1,1 @@
-{"versionCode": 127, "versionName": "7.66", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.66：修乱码。模型把[表情包:心动]和正文挤一行、拿 nn 自称时，不再原样露出：表情拆成真表情单独发，nn 和占位符换成「我」；旧聊天记录打开也会自动变干净。记录和进度不丢。"}
+{"versionCode": 128, "versionName": "7.67", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.67：新加怡宝要的表情共 100 张——这狗3、小熊开开、这狗24、音符布丁抽象版（截图逐格裁的静态图，网上找不到这几套原图动图包），水豚噜噜是 20 张真 gif 动图会动。表情盘最前面按套系分好；搜索变聪明了：搜「爱你」能出心动抱抱亲亲一整簇，还支持同义词、拼音首字母、套系名（这狗/开开/水豚/音符布丁），打错字也有相近推荐。记录和进度不丢。"}
