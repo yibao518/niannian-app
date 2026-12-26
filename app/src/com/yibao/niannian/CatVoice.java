@@ -1,0 +1,112 @@
+package com.yibao.niannian;
+
+import android.content.SharedPreferences;
+
+import java.util.Random;
+
+/**
+ * 小猫语音消息：只用安卓系统 TTS 合成，不克隆任何真人/角色声音。
+ * 每只猫用不同的音调/语速区分，音色本身取决于她手机的系统语音引擎。
+ */
+final class CatVoice {
+    private CatVoice() {}
+
+    static final String PREF_ENABLED = "lab_voice_msg";
+    static final String PREF_FREQ = "voice_freq"; // 百分比：15 少一点 / 30 刚刚好 / 50 多一点
+    static final int FREQ_DEFAULT = 30;
+
+    static boolean enabled(SharedPreferences prefs) {
+        return prefs.getBoolean(PREF_ENABLED, true);
+    }
+
+    static int frequency(SharedPreferences prefs) {
+        int f = prefs.getInt(PREF_FREQ, FREQ_DEFAULT);
+        return f == 15 || f == 50 ? f : FREQ_DEFAULT;
+    }
+
+    static String frequencyLabel(int f) {
+        return f == 15 ? "少一点" : f == 50 ? "多一点" : "刚刚好";
+    }
+
+    /** 这条文字适不适合念成语音：太长、带链接、表情包/图片标记都不念。 */
+    static boolean suitable(String text) {
+        if (text == null) return false;
+        String t = text.trim();
+        if (t.length() < 4 || t.length() > 70) return false;
+        if (t.contains("http://") || t.contains("https://")) return false;
+        if (t.startsWith("[表情包:") || t.startsWith("[图片") || t.startsWith("[视频]"))
+            return false;
+        int speakable = 0;
+        for (int i = 0; i < t.length(); i++) {
+            char ch = t.charAt(i);
+            if (Character.isLetterOrDigit(ch) || (ch >= 0x4E00 && ch <= 0x9FFF))
+                speakable++;
+        }
+        return speakable >= 4;
+    }
+
+    /** 偶尔发语音：开关开着、文字合适、按频率抽中。 */
+    static boolean shouldVoice(SharedPreferences prefs, String text, Random rnd) {
+        return enabled(prefs) && suitable(text)
+                && rnd.nextInt(100) < frequency(prefs);
+    }
+
+    /** 主动报备偶尔语音：频率减半，免得天天弹窗都是语音。 */
+    static boolean shouldVoiceProactive(SharedPreferences prefs, String text, Random rnd) {
+        return enabled(prefs) && suitable(text)
+                && rnd.nextInt(100) < Math.max(8, frequency(prefs) / 2);
+    }
+
+    /** 每只猫的音调（系统 TTS pitch，1.0 为原声）。 */
+    static float pitch(String catId) {
+        if (catId == null) return 1.0f;
+        switch (catId) {
+            case "niannian": return 0.92f; // 念念低一点、稳一点
+            case "bodian": return 1.15f;   // 波点软乎乎偏高
+            case "xiaoxiao": return 1.25f; // 笑笑活泼最高
+            case "tuanzi": return 1.05f;   // 团子圆乎乎
+            case "yunyun": return 1.10f;   // 晕晕困困的
+            default:
+                // 自定义猫（含 boli）按 id 稳定派生，同一只猫每次一样
+                return 0.95f + (Math.abs(catId.hashCode()) % 6) * 0.05f;
+        }
+    }
+
+    /** 每只猫的语速（系统 TTS speechRate，1.0 为正常）。 */
+    static float rate(String catId) {
+        if (catId == null) return 1.0f;
+        switch (catId) {
+            case "niannian": return 0.95f;
+            case "bodian": return 1.00f;
+            case "xiaoxiao": return 1.08f;
+            case "tuanzi": return 0.88f; // 慢吞吞
+            case "yunyun": return 0.85f; // 困，最慢
+            default:
+                return 0.90f + (Math.abs(catId.hashCode()) % 4) * 0.05f;
+        }
+    }
+
+    /** 估算语音时长（秒）：中文约每秒 4 字，按语速修正，至少 1 秒。 */
+    static int durationSec(String text, String catId) {
+        String t = speakable(text);
+        double sec = t.length() / (4.0 * rate(catId));
+        return Math.max(1, Math.min(30, (int) Math.ceil(sec)));
+    }
+
+    /** 念之前清洗：去掉链接、表情符号、标记和 markdown，只留能念的。 */
+    static String speakable(String text) {
+        if (text == null) return "";
+        String t = text.replaceAll("https?://\\S+", "");
+        t = t.replaceAll("\\[[^\\]]*\\]", "");
+        t = t.replaceAll("[*_`#>~]", "");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < t.length(); i++) {
+            char ch = t.charAt(i);
+            // 跳过 emoji 和符号区，保留中英文、数字和常用标点
+            if (ch >= 0x2190 && ch <= 0x2BFF) continue;
+            if (Character.isHighSurrogate(ch) || Character.isLowSurrogate(ch)) continue;
+            sb.append(ch);
+        }
+        return sb.toString().trim();
+    }
+}

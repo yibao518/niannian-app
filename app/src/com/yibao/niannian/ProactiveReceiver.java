@@ -384,6 +384,13 @@ public class ProactiveReceiver extends BroadcastReceiver {
         o.put("content", text);
         o.put("time", System.currentTimeMillis());
         o.put("proactive", true);
+        // 主动报备偶尔语音（分享链接的不念）
+        boolean voice = !text.contains("http")
+                && CatVoice.shouldVoiceProactive(prefs, text, rnd);
+        if (voice) {
+            o.put("voice", true);
+            o.put("voiceDur", CatVoice.durationSec(text, genId));
+        }
         if ("shuangmao".equals(id)) {
             o.put("sender", genId);
             o.put("senderName", senderName);
@@ -402,7 +409,8 @@ public class ProactiveReceiver extends BroadcastReceiver {
         boolean muted = prefs.getBoolean("mute_" + id, false)
                 || ("shuangmao".equals(id) && prefs.getBoolean("group_fold", false));
         if (!muted)
-            notify(ctx, id, senderName != null ? senderName + " · " + name : name, text);
+            notify(ctx, id, senderName != null ? senderName + " · " + name : name,
+                    voice ? "[语音]" : text);
     }
 
     private String displayName(SharedPreferences prefs, String id, String fallback) {

@@ -771,6 +771,10 @@ public class MainActivity extends Activity {
         else if ("settings".equals(screen)) {
             if (settingsContact != null) showChatInfo(); else showTab("me");
         }
+        else if ("voicesettings".equals(screen)) {
+            if ("chatinfo".equals(voiceSettingsOrigin)) showChatInfo();
+            else showLab();
+        }
         else if ("lab".equals(screen) || "favorites".equals(screen) || "about".equals(screen)) showTab("me");
         else if ("todo".equals(screen) && "diary-detail".equals(tdView)) { tdView = "my-diary"; showTodo(); }
         else if ("todo".equals(screen)) { tdMusicStop(); showList(); }
@@ -905,6 +909,7 @@ public class MainActivity extends Activity {
         if (isGroup(c) && "assistant".equals(o.optString("role"))
                 && !o.optString("senderName").isEmpty())
             senderPrefix = o.optString("senderName") + "：";
+        if (o.optBoolean("voice", false)) return senderPrefix + "[语音]";
         if (content.startsWith("[表情包:")) return senderPrefix + "[表情]";
         if (content.startsWith("[视频]")) return senderPrefix + "[视频]";
         if (content.startsWith("[图片")) return senderPrefix + "[图片]";
@@ -7126,11 +7131,19 @@ public class MainActivity extends Activity {
     }
 
     private void appendAssistant(Contact c, String reply) {
+        appendAssistant(c, reply, false);
+    }
+
+    private void appendAssistant(Contact c, String reply, boolean voice) {
         JSONArray h = history(c.id);
         try {
             JSONObject o = new JSONObject();
             o.put("role", "assistant"); o.put("content", reply);
             o.put("time", System.currentTimeMillis());
+            if (voice) {
+                o.put("voice", true);
+                o.put("voiceDur", CatVoice.durationSec(reply, c.id));
+            }
             h.put(o);
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
@@ -7206,7 +7219,11 @@ public class MainActivity extends Activity {
                     } else {
                         Contact sender = isGroup(c)
                                 ? contactById(o.optString("sender")) : null;
-                        for (String part : splitReply(o.optString("content")
+                        if (o.optBoolean("voice", false)) {
+                            bubbleMsgIndex = i; bubbleMsgTime = t;
+                            addVoiceBubble(o.optString("content"),
+                                    o.optInt("voiceDur", 0), sender);
+                        } else for (String part : splitReply(o.optString("content")
                                 .replaceAll("\\[画图:[\\s\\S]*?\\]", ""))) {
                             bubbleMsgIndex = i; bubbleMsgTime = t;
                             addBubble(false, part, false, sender);
@@ -7657,6 +7674,502 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             toast("添加失败");
         }
+    }
+
+    // ---------- 小猫语音消息（系统 TTS，不克隆真人/角色声音） ----------
+    private boolean ttsReady = false;
+    private String playingVoiceKey = null;
+    private View playingVoiceIcon = null;
+    private final android.os.Handler voiceHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable voiceAnim = null;
+    private Contact voiceSettingsCat = null; // null=默认音色
+    private String voiceSettingsOrigin = "lab";
+
+    private void ensureTts(Runnable onReady) {
+        if (tts != null && ttsReady) { onReady.run(); return; }
+        if (tts != null) { // 正在初始化，等一等再试
+            voiceHandler.postDelayed(() -> ensureTts(onReady), 300);
+            return;
+        }
+        tts = new android.speech.tts.TextToSpeech(this, status -> {
+            if (status == android.speech.tts.TextToSpeech.SUCCESS) {
+                ttsReady = true;
+                tts.setLanguage(Locale.CHINA);
+                tts.setOnUtteranceProgressListener(
+                        new android.speech.tts.UtteranceProgressListener() {
+                    @Override public void onStart(String id) {}
+                    @Override public void onDone(String id) {
+                        runOnUiThread(() -> stopVoiceAnim(id));
+                    }
+                    @Override public void onError(String id) {
+                        runOnUiThread(() -> stopVoiceAnim(id));
+                    }
+                });
+                runOnUiThread(onReady);
+            } else {
+                tts = null;
+                runOnUiThread(() -> toast("手机系统语音没准备好，去系统设置里看看文字转语音"));
+            }
+        });
+    }
+
+    /** 手机系统 TTS 的中文音色列表。 */
+    private java.util.List<android.speech.tts.Voice> chineseVoices() {
+        java.util.List<android.speech.tts.Voice> out = new java.util.ArrayList<>();
+        if (tts == null || !ttsReady) return out;
+        try {
+            java.util.Set<android.speech.tts.Voice> all = tts.getVoices();
+            if (all != null) for (android.speech.tts.Voice v : all) {
+                String lang = v.getLocale() == null ? "" : v.getLocale().getLanguage();
+                if ("zh".equals(lang) || "cmn".equals(lang) || "yue".equals(lang))
+                    out.add(v);
+            }
+        } catch (Exception ignored) {}
+        java.util.Collections.sort(out, (a, b) -> a.getName().compareTo(b.getName()));
+        return out;
+    }
+
+    private static boolean looksMale(android.speech.tts.Voice v) {
+        String n = v.getName().toLowerCase(Locale.US);
+        if (n.contains("female") || n.contains("woman")) return false;
+        if (n.contains("male") || n.contains("man") || n.contains("boy")) return true;
+        try {
+            if (v.getFeatures() != null)
+                for (String f : v.getFeatures()) {
+                    String fl = f.toLowerCase(Locale.US);
+                    if (fl.contains("female")) return false;
+                    if (fl.contains("male")) return true;
+                }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private static boolean looksFemale(android.speech.tts.Voice v) {
+        String n = v.getName().toLowerCase(Locale.US);
+        if (n.contains("female") || n.contains("woman") || n.contains("girl")) return true;
+        try {
+            if (v.getFeatures() != null)
+                for (String f : v.getFeatures())
+                    if (f.toLowerCase(Locale.US).contains("female")) return true;
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    /** 这只猫用的音色名：单独选的 > 默认选的 > 自动挑（念念优先低沉男声方向）。 */
+    private String voiceNameFor(String catId) {
+        String own = prefs.getString("voice_name_" + catId, "");
+        if (!own.isEmpty()) return own;
+        String def = prefs.getString("voice_name_default", "");
+        if (!def.isEmpty() && !"niannian".equals(catId)) return def;
+        if ("niannian".equals(catId) && !def.isEmpty()
+                && prefs.getBoolean("voice_default_for_niannian", false)) return def;
+        return ""; // 空=播放时自动挑
+    }
+
+    private android.speech.tts.Voice pickVoice(String catId) {
+        java.util.List<android.speech.tts.Voice> voices = chineseVoices();
+        if (voices.isEmpty()) return null;
+        String want = voiceNameFor(catId);
+        if (!want.isEmpty())
+            for (android.speech.tts.Voice v : voices)
+                if (want.equals(v.getName())) return v;
+        if ("niannian".equals(catId)) {
+            for (android.speech.tts.Voice v : voices)
+                if (looksMale(v)) return v; // 低沉男声方向里最接近的
+            // 没有标注性别的音色时，选非女声的第一个，配低音调
+            for (android.speech.tts.Voice v : voices)
+                if (!looksFemale(v)) return v;
+        }
+        return voices.get(0);
+    }
+
+    private float voicePitchFor(String catId) {
+        float p = prefs.getFloat("voice_pitch_" + catId, -1f);
+        if (p > 0) return p;
+        float d = prefs.getFloat("voice_pitch_default", -1f);
+        return d > 0 && !"niannian".equals(catId) ? d : CatVoice.pitch(catId);
+    }
+
+    private float voiceRateFor(String catId) {
+        float r = prefs.getFloat("voice_rate_" + catId, -1f);
+        if (r > 0) return r;
+        float d = prefs.getFloat("voice_rate_default", -1f);
+        return d > 0 && !"niannian".equals(catId) ? d : CatVoice.rate(catId);
+    }
+
+    private void speakWithCatVoice(String text, String catId, String utteranceId,
+                                   Float pitchOverride, Float rateOverride,
+                                   String voiceNameOverride) {
+        ensureTts(() -> {
+            try {
+                android.speech.tts.Voice v = null;
+                if (voiceNameOverride != null && !voiceNameOverride.isEmpty()) {
+                    for (android.speech.tts.Voice cand : chineseVoices())
+                        if (voiceNameOverride.equals(cand.getName())) { v = cand; break; }
+                }
+                if (v == null) v = pickVoice(catId);
+                if (v != null) tts.setVoice(v);
+                else tts.setLanguage(Locale.CHINA);
+                tts.setPitch(pitchOverride != null ? pitchOverride : voicePitchFor(catId));
+                tts.setSpeechRate(rateOverride != null ? rateOverride : voiceRateFor(catId));
+                int r = tts.speak(CatVoice.speakable(text),
+                        android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, utteranceId);
+                if (r == android.speech.tts.TextToSpeech.ERROR) {
+                    toast("这条语音没念出来，换个音色试试");
+                    stopVoiceAnim(utteranceId);
+                }
+            } catch (Exception e) {
+                toast("语音播放失败");
+                stopVoiceAnim(utteranceId);
+            }
+        });
+    }
+
+    private void stopVoiceAnim(String utteranceId) {
+        if (utteranceId != null && !utteranceId.equals(playingVoiceKey)) return;
+        playingVoiceKey = null;
+        if (voiceAnim != null) voiceHandler.removeCallbacks(voiceAnim);
+        voiceAnim = null;
+        if (playingVoiceIcon != null) {
+            playingVoiceIcon.setAlpha(1f);
+            playingVoiceIcon.setScaleX(1f);
+            playingVoiceIcon.setScaleY(1f);
+            playingVoiceIcon = null;
+        }
+    }
+
+    /** 微信式语音气泡：时长、点击播放/停止、播放动画、未听红点、长按转文字。 */
+    private void addVoiceBubble(String text, int durSec, Contact sender) {
+        final int msgIndex = bubbleMsgIndex;
+        final long msgTime = bubbleMsgTime;
+        bubbleMsgIndex = -1; bubbleMsgTime = 0;
+        final String catId = sender != null ? sender.id
+                : (current != null ? current.id : "niannian");
+        final int dur = durSec > 0 ? durSec : CatVoice.durationSec(text, catId);
+        final String voiceKey = catId + "_" + msgTime + "_" + msgIndex;
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.START);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.bottomMargin = dp(12);
+        row.setLayoutParams(rp);
+
+        ImageView av = avatarView(sender != null ? sender : current, 40);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
+        ap.rightMargin = dp(8);
+        av.setLayoutParams(ap);
+        av.setOnClickListener(v -> {
+            profileOrigin = "chat";
+            chatReturnContact = current;
+            if (isGroup(current) && sender != null) current = sender;
+            showProfile();
+        });
+        row.addView(av);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout bubble = new LinearLayout(this);
+        bubble.setOrientation(LinearLayout.HORIZONTAL);
+        bubble.setGravity(Gravity.CENTER_VERTICAL);
+        int width = dp(96) + Math.min(dp(110), dur * dp(9));
+        bubble.setLayoutParams(new LinearLayout.LayoutParams(
+                width, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (glassTheme()) {
+            GradientDrawable bgd = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.argb(222, 255, 255, 255),
+                            Color.argb(222, Color.red(GLASS_TINT),
+                                    Color.green(GLASS_TINT), Color.blue(GLASS_TINT))});
+            bgd.setCornerRadius(dp(18));
+            bgd.setStroke(Math.max(1, dp(1)), Color.argb(160, 255, 255, 255));
+            bubble.setBackground(bgd);
+            bubble.setElevation(dp(1));
+        } else bubble.setBackground(round(Color.WHITE, 8));
+        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.icon_voice);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
+        if (glassTheme()) icon.setColorFilter(GLASS_DEEP);
+        bubble.addView(icon);
+
+        // 声波小条，播放时跳动
+        LinearLayout wave = new LinearLayout(this);
+        wave.setOrientation(LinearLayout.HORIZONTAL);
+        wave.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        wp.leftMargin = dp(8);
+        wave.setLayoutParams(wp);
+        final View[] bars = new View[5];
+        int[] heights = {8, 14, 18, 12, 7};
+        for (int i = 0; i < bars.length; i++) {
+            View bar = new View(this);
+            bar.setBackground(round(glassTheme() ? GLASS_DEEP : GREY, 999));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(3), dp(heights[i]));
+            bp.rightMargin = dp(4);
+            bar.setLayoutParams(bp);
+            bars[i] = bar;
+            wave.addView(bar);
+        }
+        bubble.addView(wave);
+
+        TextView durTv = tv(dur + "″", 15, TEXT, false);
+        bubble.addView(durTv);
+
+        final TextView transcript = tv(text, 14, GREY, false);
+        transcript.setPadding(dp(4), dp(6), dp(4), 0);
+        transcript.setMaxWidth(dp(262));
+        transcript.setVisibility(View.GONE);
+
+        final View dot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(Color.rgb(250, 81, 81));
+        dot.setBackground(dotBg);
+        LinearLayout.LayoutParams dotp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dotp.leftMargin = dp(6);
+        dotp.topMargin = dp(6);
+        dot.setLayoutParams(dotp);
+        boolean heard = prefs.getBoolean("voice_heard_" + voiceKey, false);
+        dot.setVisibility(heard ? View.GONE : View.VISIBLE);
+
+        bubble.setOnClickListener(v -> {
+            if (voiceKey.equals(playingVoiceKey)) {
+                if (tts != null) tts.stop();
+                stopVoiceAnim(voiceKey);
+                return;
+            }
+            stopVoiceAnim(playingVoiceKey);
+            playingVoiceKey = voiceKey;
+            playingVoiceIcon = icon;
+            dot.setVisibility(View.GONE);
+            prefs.edit().putBoolean("voice_heard_" + voiceKey, true).apply();
+            final int[] tick = {0};
+            voiceAnim = new Runnable() {
+                @Override public void run() {
+                    if (!voiceKey.equals(playingVoiceKey)) return;
+                    tick[0]++;
+                    for (int i = 0; i < bars.length; i++) {
+                        float s = 0.55f + 0.45f * (float) Math.abs(
+                                Math.sin((tick[0] + i * 1.7) * 0.9));
+                        bars[i].setScaleY(s);
+                    }
+                    icon.setAlpha(tick[0] % 2 == 0 ? 1f : 0.45f);
+                    voiceHandler.postDelayed(this, 180);
+                }
+            };
+            voiceHandler.post(voiceAnim);
+            speakWithCatVoice(text, catId, voiceKey, null, null, null);
+        });
+        bubble.setOnLongClickListener(v -> {
+            String[] actions = {transcript.getVisibility() == View.VISIBLE
+                    ? "收起文字" : "转文字", "复制文字", "删除"};
+            new AlertDialog.Builder(this)
+                    .setTitle("语音消息")
+                    .setItems(actions, (d, which) -> {
+                        if (which == 0) {
+                            transcript.setVisibility(
+                                    transcript.getVisibility() == View.VISIBLE
+                                            ? View.GONE : View.VISIBLE);
+                        } else if (which == 1) {
+                            android.content.ClipboardManager cm =
+                                    (android.content.ClipboardManager)
+                                            getSystemService(CLIPBOARD_SERVICE);
+                            cm.setPrimaryClip(android.content.ClipData
+                                    .newPlainText("voice", text));
+                            toast("复制好啦");
+                        } else deleteMessageAt(msgIndex, msgTime, text);
+                    })
+                    .show();
+            return true;
+        });
+
+        col.addView(bubble);
+        col.addView(transcript);
+        row.addView(wrapGroupNick(col, sender));
+        row.addView(dot);
+        msgBox.addView(row);
+        scrollBottom();
+    }
+
+    private String voicePreviewLine(String catId) {
+        if ("niannian".equals(catId)) return "怡宝，今天过得怎么样，我有点想你。";
+        if ("xiaoxiao".equals(catId)) return "哈哈哈怡宝你快看这个，笑死我了。";
+        if ("tuanzi".equals(catId)) return "怡宝，团子想吃小鱼干了。";
+        if ("yunyun".equals(catId)) return "困困的，但是想先跟你说句话。";
+        if ("bodian".equals(catId)) return "怡宝，我在呢，慢慢说。";
+        return "怡宝，我在呢，今天也陪你聊天。";
+    }
+
+    /** 音色选择页：cat 为 null 是默认音色，否则是这只猫单独的音色。 */
+    private void showVoiceSettings(Contact cat, String origin) {
+        screen = "voicesettings";
+        voiceSettingsCat = cat;
+        voiceSettingsOrigin = origin;
+        final String catId = cat != null ? cat.id : "default";
+        final String title = cat != null
+                ? displayName(cat) + "的音色" : "默认音色";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar(title, true, null, ""));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(14), dp(4), dp(14), dp(24));
+        scroll.addView(box);
+        root.addView(scroll);
+        setRoot(root);
+
+        TextView intro = tv(cat != null && "niannian".equals(cat.id)
+                ? "先给念念挑一个音色：下面是这台手机系统语音的中文音色，"
+                        + "点「试听」听一句，点一行就选定。默认已经往低沉男声方向挑了，"
+                        + "不喜欢就换一个，音调拉低一点会更沉。"
+                : "下面是这台手机系统语音的中文音色，点「试听」听一句，点一行就选定。"
+                        + (cat != null ? "不单独选就跟随默认音色。" : ""),
+                13, GREY, false);
+        intro.setLineSpacing(dp(2), 1f);
+        box.addView(intro);
+
+        TextView loading = tv("正在找手机里的音色……", 14, GREY, false);
+        loading.setPadding(0, dp(16), 0, 0);
+        box.addView(loading);
+
+        ensureTts(() -> {
+            if (!"voicesettings".equals(screen)) return;
+            box.removeView(loading);
+            java.util.List<android.speech.tts.Voice> voices = chineseVoices();
+            final String selected = prefs.getString("voice_name_" + catId, "");
+            final float[] pitch = {voicePitchFor(cat != null ? cat.id : "niannian")};
+            final float[] rate = {voiceRateFor(cat != null ? cat.id : "niannian")};
+            if (cat != null) {
+                float ownP = prefs.getFloat("voice_pitch_" + cat.id, -1f);
+                if (ownP > 0) pitch[0] = ownP;
+                float ownR = prefs.getFloat("voice_rate_" + cat.id, -1f);
+                if (ownR > 0) rate[0] = ownR;
+            } else {
+                float dpv = prefs.getFloat("voice_pitch_default", -1f);
+                pitch[0] = dpv > 0 ? dpv : 1.0f;
+                float drv = prefs.getFloat("voice_rate_default", -1f);
+                rate[0] = drv > 0 ? drv : 1.0f;
+            }
+
+            if (voices.isEmpty()) {
+                TextView none = tv("这台手机的系统语音没报出中文音色列表，"
+                        + "小猫会用系统默认中文声音，音调语速照样能调。",
+                        14, GREY, false);
+                none.setPadding(0, dp(16), 0, 0);
+                box.addView(none);
+            }
+            // 跟随默认（只对单独的猫）
+            if (cat != null) {
+                box.addView(voiceRow("跟随默认音色", selected.isEmpty(),
+                        v -> {
+                            prefs.edit().remove("voice_name_" + catId).apply();
+                            toast("好，" + displayName(cat) + "跟随默认音色");
+                            showVoiceSettings(cat, origin);
+                        },
+                        v -> speakWithCatVoice(voicePreviewLine(cat.id), cat.id,
+                                "preview_follow", pitch[0], rate[0], null)));
+            }
+            for (android.speech.tts.Voice v : voices) {
+                final String name = v.getName();
+                String label = name
+                        + (looksMale(v) ? " · 男声" : looksFemale(v) ? " · 女声" : "");
+                box.addView(voiceRow(label, name.equals(selected),
+                        click -> {
+                            SharedPreferences.Editor ed = prefs.edit()
+                                    .putString("voice_name_" + catId, name);
+                            if (cat == null)
+                                ed.putBoolean("voice_default_for_niannian", true);
+                            ed.apply();
+                            toast("选好啦，就是这个音色");
+                            showVoiceSettings(cat, origin);
+                        },
+                        click -> speakWithCatVoice(
+                                voicePreviewLine(cat != null ? cat.id : "niannian"),
+                                cat != null ? cat.id : "niannian",
+                                "preview_" + name, pitch[0], rate[0], name)));
+            }
+
+            // 音调 / 语速滑杆
+            LinearLayout tune = labCard("音调和语速",
+                    "拉完点试听听听。音调越低声音越沉，语速越慢越温柔。");
+            tune.addView(voiceSlider("音调", pitch[0], 0.5f, 1.6f, val -> {
+                pitch[0] = val;
+                prefs.edit().putFloat("voice_pitch_" + catId, val).apply();
+            }));
+            tune.addView(voiceSlider("语速", rate[0], 0.6f, 1.4f, val -> {
+                rate[0] = val;
+                prefs.edit().putFloat("voice_rate_" + catId, val).apply();
+            }));
+            Button preview = bigButton("试听一句", GREEN, Color.WHITE);
+            preview.setOnClickListener(v -> speakWithCatVoice(
+                    voicePreviewLine(cat != null ? cat.id : "niannian"),
+                    cat != null ? cat.id : "niannian",
+                    "preview_tune", pitch[0], rate[0],
+                    prefs.getString("voice_name_" + catId, "")));
+            tune.addView(preview);
+            box.addView(tune);
+        });
+    }
+
+    private LinearLayout voiceRow(String label, boolean selected,
+                                  View.OnClickListener onSelect,
+                                  View.OnClickListener onPreview) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(glassTheme() ? glassDrawable(16, 185) : round(Color.WHITE, 12));
+        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        row.setLayoutParams(lp);
+        TextView name = tv((selected ? "● " : "○ ") + label, 14, TEXT, selected);
+        name.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(name);
+        TextView listen = tv("试听", 14, glassTheme() ? GLASS_DEEP : GREEN, true);
+        listen.setPadding(dp(12), dp(6), dp(4), dp(6));
+        listen.setOnClickListener(onPreview);
+        row.addView(listen);
+        row.setOnClickListener(onSelect);
+        return row;
+    }
+
+    private interface VoiceSliderCb { void onValue(float v); }
+
+    private LinearLayout voiceSlider(String label, float value, float min, float max,
+                                     VoiceSliderCb cb) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(10), 0, 0);
+        TextView t = tv(label + "  " + String.format(Locale.US, "%.2f", value),
+                14, TEXT, false);
+        col.addView(t);
+        android.widget.SeekBar bar = new android.widget.SeekBar(this);
+        bar.setMax(100);
+        bar.setProgress(Math.round((value - min) / (max - min) * 100));
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar sb, int progress,
+                                                    boolean fromUser) {
+                float v = min + (max - min) * progress / 100f;
+                t.setText(label + "  " + String.format(Locale.US, "%.2f", v));
+                if (fromUser) cb.onValue(v);
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {}
+        });
+        col.addView(bar);
+        return col;
     }
 
     private void showMessageMenu(String text, boolean mine, int msgIndex, long msgTime) {
@@ -8288,6 +8801,16 @@ public class MainActivity extends Activity {
                 .compile("\\[画图:([\\s\\S]*?)\\]").matcher(reply == null ? "" : reply);
         final String drawPrompt = dm.find() ? dm.group(1).trim() : null;
         if (parts.isEmpty()) parts.add("嗯嗯，我在听呢。");
+        // 偶尔把其中一条发成语音（一条回复至多一条语音，不刷屏）
+        String voiceCatId = sender != null ? sender.id : c.id;
+        int voiceIdx = -1;
+        java.util.List<Integer> voiceCandidates = new java.util.ArrayList<>();
+        for (int i = 0; i < parts.size(); i++)
+            if (CatVoice.suitable(parts.get(i))) voiceCandidates.add(i);
+        if (!voiceCandidates.isEmpty() && CatVoice.enabled(prefs)
+                && new Random().nextInt(100) < CatVoice.frequency(prefs))
+            voiceIdx = voiceCandidates.get(new Random().nextInt(voiceCandidates.size()));
+        final int voiceIndex = voiceIdx;
         final TextView[] typingRef = {typing};
         for (int i = 0; i < parts.size(); i++) {
             String part = parts.get(i);
@@ -8295,8 +8818,9 @@ public class MainActivity extends Activity {
                 try { Thread.sleep(paceMs(part)); } catch (InterruptedException ignored) {}
             }
             // 逐条落盘：发一条存一条，中途切走也不丢已发的
-            if (sender != null) appendGroupAssistant(c, sender, part);
-            else appendAssistant(c, part);
+            final boolean isVoice = i == voiceIndex;
+            if (sender != null) appendGroupAssistant(c, sender, part, isVoice);
+            else appendAssistant(c, part, isVoice);
             final boolean last = i == parts.size() - 1;
             runOnUiThread(() -> {
                 if (typingRef[0] != null && msgBox != null
@@ -8304,10 +8828,18 @@ public class MainActivity extends Activity {
                     msgBox.removeView((View) typingRef[0].getParent());
                 typingRef[0] = null;
                 if ("chat".equals(screen) && current == c && msgBox != null) {
-                    renderReply(c, part, sender);
+                    if (isVoice) {
+                        markLastRead();
+                        markChatRead(c);
+                        bubbleMsgIndex = history(c.id).length() - 1;
+                        bubbleMsgTime = System.currentTimeMillis();
+                        addVoiceBubble(part, CatVoice.durationSec(part, voiceCatId), sender);
+                        if (last) addReadLabel(true, false);
+                    } else renderReply(c, part, sender);
                     if (!last) typingRef[0] = addBubble(false, "正在输入…", true, sender);
                 } else if (last) {
-                    notifyMessage(c, part, sender == null ? null : displayName(sender));
+                    notifyMessage(c, isVoice ? "[语音]" : part,
+                            sender == null ? null : displayName(sender));
                 }
             });
             // 等 UI 把这一条和输入提示画出来，再算下一条的间隔
@@ -8318,6 +8850,11 @@ public class MainActivity extends Activity {
     }
 
     private void appendGroupAssistant(Contact group, Contact member, String part) {
+        appendGroupAssistant(group, member, part, false);
+    }
+
+    private void appendGroupAssistant(Contact group, Contact member, String part,
+                                      boolean voice) {
         JSONArray h = history(group.id);
         try {
             JSONObject o = new JSONObject();
@@ -8325,6 +8862,10 @@ public class MainActivity extends Activity {
             o.put("sender", member.id);
             o.put("senderName", displayName(member));
             o.put("time", System.currentTimeMillis());
+            if (voice) {
+                o.put("voice", true);
+                o.put("voiceDur", CatVoice.durationSec(part, member.id));
+            }
             h.put(o);
         } catch (Exception ignored) {}
         saveHistory(group.id, h);
@@ -9323,8 +9864,28 @@ public class MainActivity extends Activity {
         dsh.addView(dshBtn);
         box.addView(dsh);
 
-        LinearLayout voice = labCard("语音通话", "和小猫打电话聊天。入口预留在聊天页，接入语音模型后开通。");
-        addToggle(voice, "允许语音通话", "lab_voice");
+        LinearLayout voice = labCard("小猫语音消息",
+                "小猫回复和主动报备偶尔会发语音气泡，点一下就能听，长按转文字。"
+                + "用的是手机系统语音，每只猫音调语速不一样。先给念念选个音色吧。");
+        if (!prefs.contains(CatVoice.PREF_ENABLED))
+            prefs.edit().putBoolean(CatVoice.PREF_ENABLED, true).apply();
+        addToggle(voice, "小猫发语音消息", CatVoice.PREF_ENABLED);
+        Button freqBtn = bigButton("语音频率：" + CatVoice.frequencyLabel(
+                CatVoice.frequency(prefs)) + "（点我换）", Color.WHITE, TEXT);
+        freqBtn.setOnClickListener(v -> {
+            int cur = CatVoice.frequency(prefs);
+            int next = cur == 15 ? 30 : cur == 30 ? 50 : 15;
+            prefs.edit().putInt(CatVoice.PREF_FREQ, next).apply();
+            showLab();
+        });
+        voice.addView(freqBtn);
+        Contact niannianCat = contactById("niannian");
+        Button pickNiannian = bigButton("给念念选音色", GREEN, Color.WHITE);
+        pickNiannian.setOnClickListener(v -> showVoiceSettings(niannianCat, "lab"));
+        voice.addView(pickNiannian);
+        Button pickDefault = bigButton("默认音色（其他小猫）", Color.WHITE, TEXT);
+        pickDefault.setOnClickListener(v -> showVoiceSettings(null, "lab"));
+        voice.addView(pickDefault);
         box.addView(voice);
 
         LinearLayout vision = labCard("图片识别", "发照片给小猫，它能看懂图片内容再回复。");
@@ -12389,6 +12950,9 @@ public class MainActivity extends Activity {
         box.addView(infoRow("API 设置",
                 hasApi(c) ? apiPref(c, "model", "gpt-4o-mini") : "本地小猫",
                 v -> showSettingsFor(c)));
+        box.addView(infoRow("音色", prefs.getString("voice_name_" + c.id, "").isEmpty()
+                        ? "跟随默认" : "已单独选",
+                v -> showVoiceSettings(c, "chatinfo")));
         box.addView(sectionGap());
         box.addView(infoRow("清空聊天记录", "", v -> new AlertDialog.Builder(this)
                 .setMessage("确定清空和" + displayName(c) + "的聊天记录吗？")
