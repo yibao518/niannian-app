@@ -1,1 +1,1 @@
-{"versionCode": 120, "versionName": "7.59", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.59：塔罗计划到点没打开 App 也直接发消息并弹通知（带猫名和内容预览，点通知进聊天），不再顺延取消，白天仍避上课。内容按牌面基调定方向，结合刚聊的上下文、你的作息作业喜好和当时情境，不剧透牌名。记录和进度不丢。"}
+{"versionCode": 121, "versionName": "7.60", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.60：用量页修好了——每只小猫单独配置的 Gemini/DeepSeek 等渠道也算已配置，并显示哪只猫在用，不再误报未配置。含 v7.59：塔罗计划到点没打开 App 也发消息弹通知，内容结合上下文和牌面基调。记录和进度不丢。"}
