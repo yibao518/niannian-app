@@ -910,6 +910,8 @@ public class MainActivity extends Activity {
     }
 
     private String lastMessage(Contact c) {
+        String draft = prefs.getString("draft_" + c.id, "").trim();
+        if (!draft.isEmpty()) return "[草稿] " + draft;
         JSONArray h = history(c.id);
         if (h.length() == 0) return c.last;
         JSONObject o = h.optJSONObject(h.length() - 1);
@@ -1007,7 +1009,7 @@ public class MainActivity extends Activity {
 
             TextView search = tv("搜索", 14, GREY, false);
             search.setGravity(Gravity.CENTER);
-            search.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 6));
+            search.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 18));
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
             sp.setMargins(dp(14), dp(2), dp(14), dp(8));
@@ -1032,7 +1034,7 @@ public class MainActivity extends Activity {
             root.addView(topBar("通讯录", false, v -> showPlusMenu(v), "＋"));
             TextView csearch = tv("搜索", 14, GREY, false);
             csearch.setGravity(Gravity.CENTER);
-            csearch.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 6));
+            csearch.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 18));
             LinearLayout.LayoutParams csp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
             csp.setMargins(dp(14), dp(2), dp(14), dp(8));
@@ -1153,7 +1155,7 @@ public class MainActivity extends Activity {
 
             box.addView(menuRow("主题", themeName(),
                     v -> showThemePicker()));
-            box.addView(menuRow("API 设置", hasApi() ? "已接入 · " + apiPref(current, "model", "") : "还没接入，点这里填",
+            box.addView(menuRow("API 设置", "local".equals(providerFor(null)) ? "本地小猫" : hasApi(null) ? "已接入 · " + currentModelLabel(null) : currentModelLabel(null),
                     v -> showSettings()));
             box.addView(menuRow("用量", "每个渠道还剩多少", v -> showUsage()));
             box.addView(menuRow("我的收藏", "长按消息收藏", v -> showFavorites()));
@@ -1189,10 +1191,60 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(pageBackground());
         root.addView(topBar("关于念念", true, null, ""));
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(24), dp(20), dp(24));
         box.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -2393,7 +2445,7 @@ public class MainActivity extends Activity {
         if (tdEditId == id) return tdTaskEdit(t);
         boolean done = t.optBoolean("done");
         boolean overdue = !done && tdStr(t, "date").compareTo(today) < 0;
-        LinearLayout card = tdCard(16, 3);
+        LinearLayout card = tdCard(20, 3);
         card.setPadding(dp(12), dp(12), dp(12) + dp(3), dp(12) + dp(3)); // p-3
         ((LinearLayout.LayoutParams) card.getLayoutParams()).bottomMargin = dp(10); // gap-2.5
         card.setAlpha(done ? 0.7f : 1f);
@@ -2429,7 +2481,7 @@ public class MainActivity extends Activity {
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView title = tdText(tdStr(t, "title"), 15, done ? TD_DIM : TD_INK, false, 24);
+        TextView title = tdText(tdStr(t, "title"), 16, done ? TD_DIM : TD_INK, false, 24);
         if (done) title.setPaintFlags(title.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         mid.addView(title);
         if (!tdStr(t, "note").isEmpty()) {
@@ -4959,7 +5011,7 @@ public class MainActivity extends Activity {
         t.setSingleLine(true);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.addView(t);
-        TextView subTv = tv(sub, 13, GREY, false);
+        TextView subTv = tv(sub, 14, GREY, false);
         subTv.setSingleLine(true);
         row.addView(subTv);
         row.addView(tv("  ›", 18, GREY, false));
@@ -5058,7 +5110,7 @@ public class MainActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setVisibility(View.INVISIBLE);
-        FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(dp(216),
+        FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(dp(192),
                 ViewGroup.LayoutParams.MATCH_PARENT);
         ap.gravity = Gravity.END;
         // 与玻璃卡内缩对齐（右12/上下3），滑开后按钮正好落在卡片区域内
@@ -5079,7 +5131,7 @@ public class MainActivity extends Activity {
         int[] colors = {markColor, hideColor, deleteColor};
         for (int i = 0; i < labels.length; i++) {
             final String label = labels[i];
-            TextView btn = tv(label, 14, Color.WHITE, false);
+            TextView btn = tv(label, 13, Color.WHITE, false);
             btn.setGravity(Gravity.CENTER);
             btn.setBackground(round(colors[i], 12));
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0,
@@ -5129,8 +5181,8 @@ public class MainActivity extends Activity {
                         if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
                     }
                     if (dragging[0]) {
-                        float base = openSwipeContent == content ? -dp(216) : 0;
-                        content.setTranslationX(Math.max(-dp(216), Math.min(0, base + dx)));
+                        float base = openSwipeContent == content ? -dp(192) : 0;
+                        content.setTranslationX(Math.max(-dp(192), Math.min(0, base + dx)));
                         return true;
                     }
                     break;
@@ -5140,7 +5192,7 @@ public class MainActivity extends Activity {
                     if (dragging[0]) {
                         boolean open = content.getTranslationX() < -dp(70);
                         if (open) {
-                            content.animate().translationX(-dp(216)).setDuration(160).start();
+                            content.animate().translationX(-dp(192)).setDuration(160).start();
                             openSwipeContent = content; openSwipeActions = actions;
                         } else {
                             content.animate().translationX(0).setDuration(160)
@@ -5215,7 +5267,7 @@ public class MainActivity extends Activity {
         kw.setHint("搜索");
         kw.setTextSize(16);
         kw.setSingleLine(true);
-        kw.setBackground(glassTheme() ? glassDrawable(18, 215) : round(Color.WHITE, 6));
+        kw.setBackground(glassTheme() ? glassDrawable(18, 215) : round(Color.WHITE, 18));
         kw.setPadding(dp(14), dp(8), dp(14), dp(8));
         kw.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.addView(kw);
@@ -5295,7 +5347,10 @@ public class MainActivity extends Activity {
         kw.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence cs, int a, int b, int c) {}
             public void onTextChanged(CharSequence cs, int a, int b, int c) { render.run(); }
-            public void afterTextChanged(Editable e) {}
+            public void afterTextChanged(Editable e) {
+                if (current != null)
+                    prefs.edit().putString("draft_" + current.id, e.toString()).apply();
+            }
         });
         render.run();
         setRoot(root);
@@ -5313,7 +5368,7 @@ public class MainActivity extends Activity {
             tabs.setBackground(new InsetDrawable(glassDrawable(26, 215), dp(14), dp(4), dp(14), dp(8)));
             tabs.setElevation(dp(6));
         } else tabs.setBackground(themed() ? topBackground() : new ColorDrawable(Color.rgb(247,247,247)));
-        tabs.setPadding(0, dp(5), 0, dp(7));
+        tabs.setPadding(0, dp(4), 0, dp(6));
         String[][] items = {{"wechat", "chat", "微信"}, {"contacts", "contacts", "通讯录"},
                 {"discover", "discover", "发现"}, {"me", "me", "我"}};
         for (String[] item : items) {
@@ -5333,7 +5388,7 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(26), dp(26));
             ip.gravity = Gravity.CENTER_HORIZONTAL;
             icon.setLayoutParams(ip);
-            TextView label = tv(item[2], 12, color, selected);
+            TextView label = tv(item[2], 11, color, selected);
             label.setGravity(Gravity.CENTER);
             FrameLayout iconWrap = new FrameLayout(this);
             LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(34), dp(30));
@@ -5498,10 +5553,10 @@ public class MainActivity extends Activity {
         row.setPadding(dp(glassTheme() ? 26 : 14), dp(9), dp(glassTheme() ? 26 : 14), dp(9));
         TextView iconView = tv(icon, 20, Color.WHITE, true);
         iconView.setGravity(Gravity.CENTER);
-        iconView.setBackground(round(TEXT, 6));
-        iconView.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        iconView.setBackground(round(TEXT, 12));
+        iconView.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
         row.addView(iconView);
-        TextView t = tv(title, 16, TEXT, false);
+        TextView t = tv(title, 17, TEXT, false);
         t.setPadding(dp(14), 0, 0, 0);
         row.addView(t);
         row.setOnClickListener(v -> {
@@ -5560,8 +5615,8 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         if (glassTheme()) { row.setBackground(glassInset(16, 200, 12, 3)); row.setElevation(dp(2)); }
         row.setPadding(dp(glassTheme() ? 26 : 14), dp(8), dp(glassTheme() ? 26 : 14), dp(8));
-        row.addView(avatarView(c, 44));
-        TextView t = tv(displayName(c), 16, TEXT, false);
+        row.addView(avatarView(c, 48));
+        TextView t = tv(displayName(c), 17, TEXT, false);
         t.setPadding(dp(14), 0, 0, 0);
         row.addView(t);
         row.setOnClickListener(v -> {
@@ -6140,30 +6195,143 @@ public class MainActivity extends Activity {
 
         java.util.List<String> tabs = new java.util.ArrayList<>();
         tabs.add("🔍"); tabs.add("😀"); tabs.add("♡");
-        tabs.add("我的"); // 后面按长相套系分组（catalog.json），不按情绪文字分
+        // 不再单设「我的」：那几张大眼猫已并入大眼灰猫套系，我乖乖的并入森贝儿Milo
         try {
             java.util.Iterator<String> keys = stickerCatalog().keys();
             while (keys.hasNext()) tabs.add(keys.next());
+        } catch (Exception ignored) {}
+        // 套系顺序：长按拖拽排的顺序持久保存，新套系自动排到后面
+        try {
+            String saved = prefs.getString("sticker_tab_order", "");
+            if (saved != null && !saved.isEmpty()) {
+                java.util.List<String> rest = new java.util.ArrayList<>(tabs.subList(3, tabs.size()));
+                java.util.List<String> ordered = new java.util.ArrayList<>();
+                for (String name : saved.split("\n"))
+                    if (!ordered.contains(name) && rest.remove(name)) ordered.add(name);
+                ordered.addAll(rest);
+                tabs.subList(3, tabs.size()).clear();
+                tabs.addAll(ordered);
+            }
         } catch (Exception ignored) {}
 
         HorizontalScrollView tabScroll = new HorizontalScrollView(this);
         tabScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setGravity(Gravity.CENTER_VERTICAL);
         tabScroll.addView(tabRow);
         panel.addView(tabScroll);
 
         panel.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                // 点空白处（没命中表情格子）时事件直接落到这里，
+                // 同样要能左右划切套系，不能只靠 intercept。
+                if (!swipeLocked[0]) {
+                    if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                        swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                        swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        float dx0 = e.getRawX() - swipeDown[0];
+                        float dy0 = e.getRawY() - swipeDown[1];
+                        if (Math.abs(dx0) > dp(6) && Math.abs(dx0) > Math.abs(dy0) * 1.05f) {
+                            swipeLocked[0] = true;
+                        } else if (Math.abs(dy0) > dp(6)) {
+                            return super.onTouchEvent(e); // 竖滑交给滚动
+                        } else return true;
+                    } else return super.onTouchEvent(e);
+                }
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
+        scroll.setFillViewport(true);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(box);
         panel.addView(scroll);
 
         java.util.List<View> tabViews = new java.util.ArrayList<>();
+        // 选中标签明显化：深色胶囊底+白字加粗；未选中灰字无底。
+        // 不能用 LayerDrawable+InsetDrawable 做指示条：setBackground 会把
+        // inset 当 padding 应用，白字正好压在白条上看不见，标签还变大。
+        java.util.function.BiConsumer<View, Boolean> styleTab = (v, sel) -> {
+            v.setSelected(sel);
+            if (sel) {
+                GradientDrawable pill = new GradientDrawable();
+                pill.setColor(Color.rgb(38, 44, 52));
+                pill.setCornerRadius(dp(18));
+                v.setBackground(pill);
+                v.setPadding(dp(12), dp(7), dp(12), dp(7));
+                if (v instanceof ImageView) v.setPadding(dp(8), dp(6), dp(8), dp(6));
+                if (v instanceof TextView) {
+                    ((TextView) v).setTextColor(Color.WHITE);
+                    ((TextView) v).setTypeface(Typeface.DEFAULT_BOLD);
+                    ((TextView) v).setGravity(Gravity.CENTER);
+                }
+                if (v instanceof ImageView) ((ImageView) v).setColorFilter(Color.WHITE);
+            } else {
+                v.setBackgroundColor(Color.TRANSPARENT);
+                v.setPadding(dp(12), dp(7), dp(12), dp(7));
+                if (v instanceof ImageView) v.setPadding(dp(8), dp(6), dp(8), dp(6));
+                if (v instanceof TextView) {
+                    ((TextView) v).setTextColor(GREY);
+                    ((TextView) v).setTypeface(Typeface.DEFAULT);
+                    ((TextView) v).setGravity(Gravity.CENTER);
+                }
+                if (v instanceof ImageView) ((ImageView) v).clearColorFilter();
+            }
+        };
         for (String tab : tabs) {
             View t;
             int iconRes = "🔍".equals(tab) ? R.drawable.icon_stk_search
@@ -6172,25 +6340,197 @@ public class MainActivity extends Activity {
             if (iconRes != 0) {
                 ImageView iv = new ImageView(this);
                 iv.setImageResource(iconRes);
-                iv.setPadding(dp(12), dp(7), dp(12), dp(7));
-                iv.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(36)));
+                iv.setContentDescription("🔍".equals(tab) ? "表情搜索"
+                        : "😀".equals(tab) ? "表情" : "收藏");
+                iv.setPadding(dp(8), dp(6), dp(8), dp(6));
+                iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(44), dp(36));
+                ilp.gravity = Gravity.CENTER_VERTICAL;
+                iv.setLayoutParams(ilp);
                 t = iv;
             } else {
-                TextView tvv = tv(tab, 14, TEXT, false);
+                TextView tvv = tv(tab, 14, GREY, false);
                 tvv.setPadding(dp(12), dp(7), dp(12), dp(7));
+                tvv.setGravity(Gravity.CENTER);
+                tvv.setSingleLine(true);
+                tvv.setMaxWidth(dp(160));
+                tvv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+                tlp.gravity = Gravity.CENTER_VERTICAL;
+                tvv.setLayoutParams(tlp);
                 t = tvv;
             }
-            final View ft = t;
-            t.setOnClickListener(v -> {
-                for (View tv2 : tabViews) tv2.setBackgroundColor(Color.TRANSPARENT);
-                ft.setBackgroundColor(Color.WHITE);
-                showEmojiTab(c, box, tab);
-            });
             tabViews.add(t);
             tabRow.addView(t);
         }
-        tabViews.get(3).setBackgroundColor(Color.WHITE);
-        showEmojiTab(c, box, "我的");
+        final int[] curTab = curTabRef;
+        java.util.function.IntConsumer selectTab = idx -> {
+            if (idx < 0 || idx >= tabs.size()) return;
+            curTab[0] = idx;
+            for (int k = 0; k < tabViews.size(); k++) styleTab.accept(tabViews.get(k), k == idx);
+            final View ft2 = tabViews.get(idx);
+            // 选中标签自动滚动到标签栏正中间
+            tabScroll.post(() -> tabScroll.smoothScrollTo(Math.max(0,
+                    ft2.getLeft() + ft2.getWidth() / 2 - tabScroll.getWidth() / 2), 0));
+            showEmojiTab(c, box, tabs.get(idx));
+            scroll.scrollTo(0, 0);
+        };
+        selectTabRef[0] = selectTab;
+        for (int i = 0; i < tabViews.size(); i++) {
+            // 按当前下标选（拖拽排序后下标会变，不能用创建时捕获的）
+            tabViews.get(i).setOnClickListener(v -> selectTab.accept(tabViews.indexOf(v)));
+        }
+        // 长按套系拖拽排序：连续跟手，松手落到最近位置（前3个搜索/表情/收藏固定）
+        final View[] dragView = {null};
+        final float[] dragStartRawX = {0};
+        final float[] lastDownRawX = {0};
+        final int[] dragFrom = {-1};
+        final int[] dragTarget = {-1};
+        final java.util.List<Integer> dragLefts = new java.util.ArrayList<>();
+        final java.util.List<Integer> dragWidths = new java.util.ArrayList<>();
+        final int[] dragStartScroll = {0};
+        final float[] dragLastRawX = {0};
+        final Runnable[] edgeTask = {null};
+        for (int i = 3; i < tabViews.size(); i++) {
+            View tv3 = tabViews.get(i);
+            // 手动长按判定：按下先禁止父容器拦截，否则横向滚动容器抢走 MOVE，
+            // 长按永远触发不了（真机拖不动的根因）。移动超阈值且未触发长按时
+            // 取消计时并放行父容器滚动；触发后全程跟手拖。
+            final float[] downRaw = {0, 0};
+            final float[] lastRawX = {0};
+            final boolean[] longFired = {false};
+            final Runnable[] longTask = {null};
+            tv3.setOnTouchListener((v, e) -> {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: {
+                        downRaw[0] = e.getRawX(); downRaw[1] = e.getRawY();
+                        lastRawX[0] = e.getRawX(); longFired[0] = false;
+                        tabScroll.requestDisallowInterceptTouchEvent(true);
+                        longTask[0] = () -> {
+                            longFired[0] = true;
+                            dragView[0] = v;
+                            dragStartRawX[0] = lastRawX[0]; dragLastRawX[0] = lastRawX[0];
+                            dragStartScroll[0] = tabScroll.getScrollX();
+                            dragFrom[0] = tabViews.indexOf(v);
+                            dragTarget[0] = dragFrom[0];
+                            dragLefts.clear(); dragWidths.clear();
+                            for (View tv4 : tabViews) {
+                                dragLefts.add(tv4.getLeft());
+                                dragWidths.add(tv4.getWidth());
+                            }
+                            v.setScaleX(1.18f); v.setScaleY(1.18f);
+                            v.setElevation(dp(6));
+                            styleTab.accept(v, true);
+                            try {
+                                android.os.Vibrator vib = (android.os.Vibrator) getSystemService(VIBRATOR_SERVICE);
+                                if (vib != null) vib.vibrate(30);
+                            } catch (Exception ignored) {}
+                            toast("拖到哪松手就放哪");
+                        };
+                        v.postDelayed(longTask[0], 350);
+                        return true;
+                    }
+                    case MotionEvent.ACTION_MOVE: {
+                        lastRawX[0] = e.getRawX();
+                        if (!longFired[0]) {
+                            if (Math.abs(e.getRawX() - downRaw[0]) > dp(10)
+                                    || Math.abs(e.getRawY() - downRaw[1]) > dp(10)) {
+                                if (longTask[0] != null) v.removeCallbacks(longTask[0]);
+                                tabScroll.requestDisallowInterceptTouchEvent(false);
+                            }
+                            return true;
+                        }
+                        if (dragView[0] != v) return true;
+                        dragLastRawX[0] = e.getRawX();
+                        float tx = e.getRawX() - dragStartRawX[0]
+                                + (tabScroll.getScrollX() - dragStartScroll[0]);
+                        v.setTranslationX(tx);
+                        float center = dragLefts.get(dragFrom[0]) + tx
+                                + dragWidths.get(dragFrom[0]) / 2f;
+                        int target = 3;
+                        for (int k = 3; k < tabViews.size(); k++) {
+                            if (k == dragFrom[0]) continue;
+                            if (center > dragLefts.get(k) + dragWidths.get(k) / 2f) target++;
+                        }
+                        target = Math.max(3, Math.min(tabViews.size() - 1, target));
+                        if (target != dragTarget[0]) {
+                            dragTarget[0] = target;
+                            for (int k = 3; k < tabViews.size(); k++) {
+                                if (k == dragFrom[0]) continue;
+                                float shift = 0;
+                                if (dragFrom[0] < target && k > dragFrom[0] && k <= target)
+                                    shift = -dragWidths.get(dragFrom[0]);
+                                else if (dragFrom[0] > target && k >= target && k < dragFrom[0])
+                                    shift = dragWidths.get(dragFrom[0]);
+                                tabViews.get(k).animate().translationX(shift).setDuration(130).start();
+                            }
+                        }
+                        // 边缘持续自动滚动：手指停在边缘也滚，滚动量补偿进
+                        // translationX，拖拽视图始终跟手不消失
+                        if (edgeTask[0] == null) {
+                            edgeTask[0] = new Runnable() {
+                                public void run() {
+                                    if (dragView[0] == null) { edgeTask[0] = null; return; }
+                                    int[] loc = new int[2];
+                                    tabScroll.getLocationOnScreen(loc);
+                                    int dx = 0;
+                                    if (dragLastRawX[0] < loc[0] + dp(52)) dx = -dp(10);
+                                    else if (dragLastRawX[0] > loc[0] + tabScroll.getWidth() - dp(52)) dx = dp(10);
+                                    if (dx != 0) {
+                                        int before = tabScroll.getScrollX();
+                                        tabScroll.scrollBy(dx, 0);
+                                        int moved = tabScroll.getScrollX() - before;
+                                        if (moved != 0 && dragView[0] != null)
+                                            dragView[0].setTranslationX(dragView[0].getTranslationX() + moved);
+                                    }
+                                    tabScroll.postDelayed(this, 16);
+                                }
+                            };
+                            tabScroll.post(edgeTask[0]);
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP: {
+                        if (longTask[0] != null) v.removeCallbacks(longTask[0]);
+                        tabScroll.requestDisallowInterceptTouchEvent(false);
+                        if (!longFired[0]) { v.performClick(); return true; }
+                        int from = dragFrom[0], to = dragTarget[0];
+                        dragView[0] = null; longFired[0] = false;
+                        for (View tv4 : tabViews) { tv4.animate().cancel(); tv4.setTranslationX(0); }
+                        v.setScaleX(1f); v.setScaleY(1f); v.setElevation(0);
+                        if (from >= 3 && to >= 3 && from != to) {
+                            String name = tabs.remove(from); tabs.add(to, name);
+                            tabViews.remove(from); tabViews.add(to, v);
+                            tabRow.removeView(v); tabRow.addView(v, to);
+                            if (curTab[0] == from) curTab[0] = to;
+                            else if (from < curTab[0] && to >= curTab[0]) curTab[0]--;
+                            else if (from > curTab[0] && to <= curTab[0]) curTab[0]++;
+                        }
+                        StringBuilder sb = new StringBuilder();
+                        for (int k = 3; k < tabs.size(); k++) {
+                            if (sb.length() > 0) sb.append("\n");
+                            sb.append(tabs.get(k));
+                        }
+                        prefs.edit().putString("sticker_tab_order", sb.toString()).apply();
+                        tabRow.requestLayout();
+                        selectTab.accept(tabViews.indexOf(v));
+                        return true;
+                    }
+                    case MotionEvent.ACTION_CANCEL: {
+                        if (longTask[0] != null) v.removeCallbacks(longTask[0]);
+                        tabScroll.requestDisallowInterceptTouchEvent(false);
+                        dragView[0] = null; longFired[0] = false;
+                        for (View tv4 : tabViews) { tv4.animate().cancel(); tv4.setTranslationX(0); }
+                        v.setScaleX(1f); v.setScaleY(1f); v.setElevation(0);
+                        selectTab.accept(curTab[0]); // 恢复当前套系高亮
+                        return true;
+                    }
+                }
+                return true;
+            });
+        }
+        selectTab.accept(3);
         return panel;
     }
 
@@ -6287,7 +6627,7 @@ public class MainActivity extends Activity {
         aliases.put("噜噜", new String[]{"水豚噜噜"});
         aliases.put("音符", new String[]{"音符布丁"});
         aliases.put("布丁", new String[]{"音符布丁"});
-        aliases.put("河马", new String[]{"小河马"});
+        aliases.put("河马", new String[]{"水豚噜噜"}); aliases.put("水豚", new String[]{"水豚噜噜"});
         try {
             JSONObject cat = stickerCatalog();
             java.util.Iterator<String> gkeys = cat.keys();
@@ -6653,35 +6993,72 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout stickerGrid(Contact c, String[][] items) {
+        // 微信式左对齐网格：6列固定格宽，最后一行靠左不拉伸、不居中；不加文字标签
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setGravity(Gravity.START);
+        int cols = 6;
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int cellW = (screenW - dp(24)) / cols;
         LinearLayout row = null;
         for (int i = 0; i < items.length; i++) {
-            if (i % 5 == 0) {
+            if (i % cols == 0) {
                 row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.START);
                 grid.addView(row);
             }
             String name = items[i][0];
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER);
-            cell.setLayoutParams(new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            cell.setLayoutParams(new LinearLayout.LayoutParams(cellW, cellW));
             ImageView img = new ImageView(this);
             loadSticker(img, name);
-            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(58), dp(58));
-            ip.setMargins(dp(3), dp(3), dp(3), dp(1));
-            img.setLayoutParams(ip);
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            int imgSize = cellW - dp(10);
+            img.setLayoutParams(new LinearLayout.LayoutParams(imgSize, imgSize));
             cell.addView(img);
-            TextView label = tv(name, 12, GREY, false);
-            label.setGravity(Gravity.CENTER);
-            cell.addView(label);
             cell.setOnClickListener(v -> sendSticker(c, name));
+            cell.setOnLongClickListener(v -> { previewSticker(c, name); return true; });
+            cell.setOnTouchListener((v, e) -> {
+                if (e.getAction() == android.view.MotionEvent.ACTION_DOWN)
+                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start();
+                else if (e.getAction() == android.view.MotionEvent.ACTION_UP
+                        || e.getAction() == android.view.MotionEvent.ACTION_CANCEL)
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+                return false;
+            });
             row.addView(cell);
         }
         return grid;
+    }
+
+    /** 长按表情放大预览（微信式）：大图会动，点发送直接发，点外面关。 */
+    private void previewSticker(Contact c, String name) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(20), dp(16), dp(20), dp(8));
+        ImageView img = new ImageView(this);
+        if (!loadSticker(img, name)) {
+            String uri = customStickerUri(name);
+            if (uri != null) loadUriImage(img, uri);
+        }
+        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setLayoutParams(new LinearLayout.LayoutParams(dp(220), dp(220)));
+        box.addView(img);
+        TextView label = tv(name, 13, GREY, false);
+        label.setGravity(Gravity.CENTER);
+        label.setPadding(0, dp(8), 0, 0);
+        box.addView(label);
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setView(box)
+                .setPositiveButton(c != null ? "发送" : "好", (d, w) -> { if (c != null) sendSticker(c, name); })
+                .setNegativeButton(c != null ? "关闭" : null, null)
+                .create();
+        dlg.show();
+        img.setOnClickListener(v -> { dlg.dismiss(); if (c != null) sendSticker(c, name); });
     }
 
     private void sendSticker(Contact c, String name) {
@@ -7339,10 +7716,60 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(pageBackground());
         root.addView(topBar("添加朋友", true, null, ""));
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         TextView search = tv("微信号/手机号", 15, GREY, false);
         search.setGravity(Gravity.CENTER);
@@ -7513,13 +7940,33 @@ public class MainActivity extends Activity {
                 true, v -> showChatInfo(), "···"));
 
         msgScroll = new ScrollView(this);
-        msgScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        msgScroll.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         msgBox = new LinearLayout(this);
         msgBox.setOrientation(LinearLayout.VERTICAL);
-        msgBox.setPadding(dp(10), dp(10), dp(10), dp(10));
+        msgBox.setPadding(dp(12), dp(12), dp(12), dp(12));
         msgScroll.addView(msgBox);
-        root.addView(msgScroll);
+        // 学 Telegram/WhatsApp：往上翻看旧消息时右下角出「回到底部」钮
+        FrameLayout msgFrame = new FrameLayout(this);
+        msgFrame.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        msgFrame.addView(msgScroll);
+        TextView toBottom = tv("↓", 20, TEXT, true);
+        toBottom.setGravity(Gravity.CENTER);
+        toBottom.setBackground(glassTheme() ? glassDrawable(22, 225) : round(Color.WHITE, 22));
+        toBottom.setElevation(dp(4));
+        FrameLayout.LayoutParams tbp = new FrameLayout.LayoutParams(dp(44), dp(44),
+                Gravity.BOTTOM | Gravity.END);
+        tbp.rightMargin = dp(14); tbp.bottomMargin = dp(14);
+        toBottom.setLayoutParams(tbp);
+        toBottom.setVisibility(View.GONE);
+        toBottom.setOnClickListener(v -> scrollBottom());
+        msgFrame.addView(toBottom);
+        msgScroll.setOnScrollChangeListener((v, x, y, ox, oy) -> {
+            int max = Math.max(0, msgBox.getHeight() - msgScroll.getHeight());
+            toBottom.setVisibility(max - y > dp(320) ? View.VISIBLE : View.GONE);
+        });
+        root.addView(msgFrame);
 
         JSONArray h = history(c.id);
         int locateChild = -1;
@@ -7587,13 +8034,16 @@ public class MainActivity extends Activity {
 
         input = new EditText(this);
         input.setHint("");
-        input.setTextSize(16);
+        input.setTextSize(15);
         input.setBackground(glassTheme() ? glassDrawable(22, 215) : round(Color.WHITE, 6));
         if (glassTheme()) input.setTextColor(TEXT);
-        input.setPadding(dp(14), dp(9), dp(14), dp(9));
+        input.setPadding(dp(12), dp(8), dp(12), dp(8));
         input.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         inputBar.addView(input);
         input.setOnClickListener(v -> { if (emojiPanelOpen || plusPanelOpen) closeChatPanels(); });
+        // 学微信/Telegram：每个聊天单独存草稿，退出再进来还在
+        String draft = prefs.getString("draft_" + c.id, "");
+        if (!draft.isEmpty()) { input.setText(draft); input.setSelection(draft.length()); }
 
 
         ImageView emoji = new ImageView(this);
@@ -7669,14 +8119,23 @@ public class MainActivity extends Activity {
     }
 
     private void scrollBottom() {
-        if (msgScroll != null) msgScroll.post(() -> msgScroll.fullScroll(View.FOCUS_DOWN));
+        if (msgScroll == null) return;
+        // 点开聊天直接回最底部：图片/气泡布局完成前 post 可能滚不到底，
+        // 布局后再补滚两次，按内容高度算最大值直接落底（不用动画滑）。
+        Runnable go = () -> {
+            if (msgScroll != null && msgBox != null)
+                msgScroll.scrollTo(0, Math.max(0,
+                        msgBox.getHeight() - msgScroll.getHeight()));
+        };
+        msgScroll.post(go);
+        msgScroll.postDelayed(go, 90); // 只补一次，不抢用户上滑
     }
 
 
     private TextView lastReadLabel;
     private void addTimeLabel(long t) {
         if (t <= 0) return;
-        TextView label = tv(formatMsgTime(t), 12, GREY, false);
+        TextView label = tv(formatMsgTime(t), 11, GREY, false);
         label.setGravity(Gravity.CENTER);
         label.setPadding(0, dp(2), 0, dp(10));
         msgBox.addView(label);
@@ -7689,7 +8148,7 @@ public class MainActivity extends Activity {
                 && a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR);
     }
     private void addSystemLabel(String text) {
-        TextView label = tv(text, 12, GREY, false);
+        TextView label = tv(text, 11, GREY, false);
         label.setGravity(Gravity.CENTER);
         label.setPadding(dp(30), dp(2), dp(30), dp(12));
         msgBox.addView(label);
@@ -7738,7 +8197,7 @@ public class MainActivity extends Activity {
         row.setGravity(mine ? Gravity.END : Gravity.START);
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.bottomMargin = dp(12);
+        rp.bottomMargin = dp(8);
         row.setLayoutParams(rp);
 
         if (text != null && text.startsWith("[表情包:") && text.endsWith("]")) {
@@ -7750,6 +8209,7 @@ public class MainActivity extends Activity {
             }
             img.setScaleType(ImageView.ScaleType.FIT_CENTER);
             img.setLayoutParams(new LinearLayout.LayoutParams(dp(110), dp(110)));
+            img.setOnClickListener(v -> previewSticker(null, name));
             img.setOnLongClickListener(v -> { showMessageMenu(text, mine, msgIndex, msgTime); return true; });
             if (mine) {
                 row.addView(img);
@@ -7858,18 +8318,52 @@ public class MainActivity extends Activity {
                                      Color.argb(232, Color.red(GLASS_BUBBLE_BOT), Color.green(GLASS_BUBBLE_BOT), Color.blue(GLASS_BUBBLE_BOT))}
                          : new int[]{Color.argb(222, 255, 255, 255),
                                      Color.argb(222, Color.red(GLASS_TINT), Color.green(GLASS_TINT), Color.blue(GLASS_TINT))});
-            bgd.setCornerRadius(dp(18));
+            bgd.setCornerRadius(dp(14));
             bgd.setStroke(Math.max(1, dp(1)), Color.argb(160, 255, 255, 255));
             bubble.setBackground(bgd);
             bubble.setElevation(dp(1));
         } else bubble.setBackground(round(mine ? BUBBLE_ME : Color.WHITE, 8));
-        bubble.setPadding(dp(14), dp(9), dp(14), dp(9));
+        bubble.setPadding(dp(12), dp(8), dp(12), dp(8));
         bubble.setLineSpacing(0, 1.15f);
         bubble.setMaxWidth(dp(262));
         if (typing) bubble.setTextColor(GREY);
 
+        View bubbleView = bubble;
+        if (!typing && current != null && text != null) {
+            // 学 WhatsApp/Telegram：双击气泡贴爱心，再双击取消，关掉重开还在
+            final String reactKey = "react_" + current.id + "_" + msgTime + "_" + text.hashCode();
+            FrameLayout wrap = new FrameLayout(this);
+            wrap.setClipChildren(false); wrap.setClipToPadding(false);
+            wrap.addView(bubble);
+            TextView heart = tv("❤️", 13, TEXT, false);
+            heart.setGravity(Gravity.CENTER);
+            heart.setBackground(round(Color.WHITE, 999));
+            heart.setElevation(dp(2));
+            FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(dp(24), dp(24),
+                    Gravity.BOTTOM | (mine ? Gravity.START : Gravity.END));
+            hp.bottomMargin = -dp(8);
+            if (mine) hp.leftMargin = -dp(6); else hp.rightMargin = -dp(6);
+            heart.setLayoutParams(hp);
+            heart.setVisibility(prefs.getBoolean(reactKey, false) ? View.VISIBLE : View.GONE);
+            wrap.addView(heart);
+            final long[] lastTap = {0};
+            bubble.setOnClickListener(v -> {
+                long now = System.currentTimeMillis();
+                if (now - lastTap[0] < 320) {
+                    boolean on = !prefs.getBoolean(reactKey, false);
+                    prefs.edit().putBoolean(reactKey, on).apply();
+                    heart.setVisibility(on ? View.VISIBLE : View.GONE);
+                    if (on) {
+                        heart.setScaleX(0.4f); heart.setScaleY(0.4f);
+                        heart.animate().scaleX(1f).scaleY(1f).setDuration(180).start();
+                    }
+                    lastTap[0] = 0;
+                } else lastTap[0] = now;
+            });
+            bubbleView = wrap;
+        }
         if (mine) {
-            row.addView(bubble);
+            row.addView(bubbleView);
             ImageView av = avatarView(R.drawable.avatar_yibao, 40);
             LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
             ap.leftMargin = dp(8);
@@ -7888,7 +8382,7 @@ public class MainActivity extends Activity {
                 showProfile();
             });
             row.addView(av);
-            row.addView(wrapGroupNick(bubble, sender));
+            row.addView(wrapGroupNick(bubbleView, sender));
         }
         msgBox.addView(row);
         scrollBottom();
@@ -8688,10 +9182,60 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(pageBackground());
         root.addView(topBar(title, true, null, ""));
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(14), dp(4), dp(14), dp(24));
         scroll.addView(box);
@@ -9054,12 +9598,14 @@ public class MainActivity extends Activity {
                                 String path;
                                 if (text.startsWith("[表情包:")) {
                                     String name = text.substring(5, text.length() - 1).trim();
-                                    java.io.InputStream in;
-                                    try {
-                                        in = getAssets().open("stickers/" + name + ".gif");
-                                    } catch (Exception e) {
-                                        in = getAssets().open("stickers/" + name + ".jpg");
+                                    java.io.InputStream in = null;
+                                    for (String ext : new String[]{".webp", ".gif", ".jpg"}) {
+                                        try {
+                                            in = getAssets().open("stickers/" + name + ext);
+                                            break;
+                                        } catch (Exception ignored) {}
                                     }
+                                    if (in == null) throw new Exception("表情不存在");
                                     java.io.ByteArrayOutputStream bos =
                                             new java.io.ByteArrayOutputStream();
                                     byte[] buf = new byte[8192]; int n;
@@ -9294,10 +9840,60 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(pageBackground());
         root.addView(topBar("我的收藏", true, null, ""));
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(10), dp(16), dp(24));
         try {
@@ -9506,7 +10102,7 @@ public class MainActivity extends Activity {
                 + "\n怡宝 @你时要正面回应她 @你的内容。";
         if (topic != null)
             persona += CatPersona.groupTopicPrompt(topic, transcript, prevName, prevText);
-        persona += stickerInstruction();
+        persona += stickerInstruction(member);
         persona += LinkShare.personaNote(linkNote);
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
                 previousMessageTime(history));
@@ -10162,6 +10758,22 @@ public class MainActivity extends Activity {
     }
 
 
+
+    /** 当前实际使用模型：按实际通道取，不读无关通道的残留模型名。 */
+    private String currentModelLabel(Contact c) {
+        String provider = providerFor(c);
+        if ("local".equals(provider)) return "本地小猫";
+        if ("chatgpt".equals(provider)) {
+            if (!chatGpt().connected()) return "ChatGPT 未连接";
+            String m = c == null ? "" : prefs.getString("siwc_model_" + c.id, "");
+            if (m == null || m.trim().isEmpty()) m = chatGpt().model();
+            return m == null || m.trim().isEmpty() ? "ChatGPT Plus" : m.trim();
+        }
+        if (apiPref(c, "api_key", "").trim().isEmpty()) return "还没接入，点这里填";
+        String m = apiPref(c, "model", "");
+        return m == null || m.trim().isEmpty() ? "API Key" : m.trim();
+    }
+
     // ---------- 一键断开 wochar 中转站 ----------
     private static boolean isWocharBase(String base) {
         return base != null && base.toLowerCase(java.util.Locale.US).contains("wochar.cn");
@@ -10241,6 +10853,21 @@ public class MainActivity extends Activity {
         return "断干净啦：wochar 的地址、Key、模型和用量记录都清掉了，"
                 + (affected.isEmpty() ? "" : affected.size() + " 只小猫已切回 " + where + "，")
                 + "聊天记录、人设和记忆都没动。";
+    }
+
+    /** 是否还有 wochar 残留配置（地址/独有模型/用量渠道）。没有就不显示断开按钮。 */
+    private boolean hasWocharResidue() {
+        for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+            String k = e.getKey();
+            if (!(e.getValue() instanceof String)) continue;
+            String val = (String) e.getValue();
+            if (k.startsWith("base_url") && isWocharBase(val)) return true;
+            if (k.startsWith("model") && isWocharOnlyModel(val)) return true;
+        }
+        UsageTracker.init(this);
+        for (String id : UsageTracker.recordedIds())
+            if (id.toLowerCase(java.util.Locale.US).contains("wochar")) return true;
+        return false;
     }
 
     private void confirmDisconnectWochar(Runnable after) {
@@ -10371,7 +10998,7 @@ public class MainActivity extends Activity {
         e.setText(value);
         e.setHint(hint);
         e.setTextSize(15);
-        e.setBackground(glassTheme() ? glassDrawable(16, 200) : round(Color.WHITE, 8));
+        e.setBackground(glassTheme() ? glassDrawable(16, 200) : round(Color.WHITE, 12));
         e.setPadding(dp(12), dp(10), dp(12), dp(10));
         e.setSingleLine(!multi);
         if (multi) { e.setMinLines(3); e.setGravity(Gravity.TOP); }
@@ -10431,10 +11058,60 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(pageBackground());
         root.addView(topBar("用量", true, v -> showUsage(), "↻"));
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(14), dp(10), dp(14), dp(24));
         scroll.addView(box);
@@ -10679,10 +11356,60 @@ public class MainActivity extends Activity {
         root.addView(topBar(target == null ? "API 设置" : displayName(target) + " · API 设置",
                 true, null, ""));
 
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(10), dp(16), dp(24));
 
@@ -10712,7 +11439,7 @@ public class MainActivity extends Activity {
         ChatGptAuth auth = chatGpt();
         TextView siwcStatus = tv(auth.connected()
                 ? "已连接：" + auth.email() + "\nChatGPT 套餐额度已启用"
-                        + (auth.model().isEmpty() ? "" : "\n模型：" + auth.model())
+                        + "\n模型：" + currentModelLabel(target)
                 : "用你的 ChatGPT Plus/Pro 账号登录，就能用套餐额度聊天，不用填 API Key。授权在系统浏览器里完成，令牌只存在这台手机里。",
                 14, GREY, false);
         siwcStatus.setLineSpacing(dp(3), 1f);
@@ -10897,7 +11624,7 @@ public class MainActivity extends Activity {
             Button b = new Button(this);
             b.setText(p[1]);
             b.setTextSize(14);
-            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(42), 1);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(48), 1);
             bp.rightMargin = dp(8);
             b.setLayoutParams(bp);
             b.setOnClickListener(v -> {
@@ -11192,11 +11919,17 @@ public class MainActivity extends Activity {
         });
         apiSection.addView(clearKey);
 
-        Button disconnectRelay = bigButton("断开中转站（wochar）", Color.WHITE,
-                Color.rgb(250, 81, 81));
-        disconnectRelay.setOnClickListener(v ->
-                confirmDisconnectWochar(() -> showSettingsFor(target)));
-        box.addView(disconnectRelay);
+        if (hasWocharResidue()) {
+            Button disconnectRelay = bigButton("断开连接（wochar）", Color.WHITE,
+                    Color.rgb(250, 81, 81));
+            disconnectRelay.setOnClickListener(v ->
+                    confirmDisconnectWochar(() -> showSettingsFor(target)));
+            box.addView(disconnectRelay);
+        } else {
+            TextView relayClean = tv("断开连接：已断开，没有 wochar 残留配置。", 13, GREY, false);
+            relayClean.setPadding(0, dp(10), 0, 0);
+            box.addView(relayClean);
+        }
 
         // Muse 中继入口暂时隐藏（部署搁置中，代码保留不启用）
         if (false && target == null) {
@@ -11319,23 +12052,78 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(pageBackground());
         root.addView(topBar("实验室 · 预留功能", true, null, ""));
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(14), dp(4), dp(14), dp(24));
         TextView intro = tv("这里是给以后留的口子，开关会先记下来，功能接通后直接生效。", 13, GREY, false);
         box.addView(intro);
 
-        LinearLayout relayCard = labCard("断开中转站",
-                "一键清掉 api.wochar.cn 的地址、Key、模型和用量记录，相关小猫切回 "
-                + "ChatGPT Plus 或本地。聊天记录、人设、记忆不删。");
-        Button disconnectRelayLab = bigButton("断开中转站（wochar）", Color.WHITE,
-                Color.rgb(250, 81, 81));
-        disconnectRelayLab.setOnClickListener(v ->
-                confirmDisconnectWochar(() -> showLab()));
-        relayCard.addView(disconnectRelayLab);
+        boolean wocharLeft = hasWocharResidue();
+        LinearLayout relayCard = labCard("断开连接",
+                wocharLeft
+                        ? "检测到还有 wochar 残留配置，一键清掉地址、Key、模型和用量记录，"
+                                + "相关小猫切回 ChatGPT Plus 或本地。聊天记录、人设、记忆不删。"
+                        : "已断开，没有 wochar 残留配置（地址、Key、模型、用量记录都查过）。");
+        if (wocharLeft) {
+            Button disconnectRelayLab = bigButton("断开连接（wochar）", Color.WHITE,
+                    Color.rgb(250, 81, 81));
+            disconnectRelayLab.setOnClickListener(v ->
+                    confirmDisconnectWochar(() -> showLab()));
+            relayCard.addView(disconnectRelayLab);
+        }
         box.addView(relayCard);
 
         LinearLayout dsh = labCard("DSH 角色迁移",
@@ -11803,7 +12591,7 @@ public class MainActivity extends Activity {
         persona += "\n回复像真人发微信一样分气泡：每句话单独一行，或者用 ||| 分隔，一次最多 4 个气泡，不要写成一大段。";
         persona += "\n你能发语音消息：怡宝让你发语音、想听你声音时，App 会把你这条回复念成语音条发给她（念念是她选定的 B 版音色）。绝对不要说发不了语音、只能打字。语音台词要像真人随口说：最多两句、每句 8 到 15 个字，一句一个意思，用句号断开留气口；口语短句，不要书面连接词、不要括号旁白、不要儿化词（不说一会儿/这儿/歇会儿）、不要说咋样；语气词嗯诶最多一个，不要把想字说得很重，不要朗读腔。";
         persona += "\n你有画笔：怡宝让你画图、或你想发图片时，单独一行写 [画图:详细的英文画面描述]，App 会真的画出来发给她。不要说你不能画图。";
-        persona += stickerInstruction();
+        persona += stickerInstruction(c);
         persona += LinkShare.personaNote(linkNote);
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
                 previousMessageTime(history));
@@ -12023,22 +12811,27 @@ public class MainActivity extends Activity {
         int res = stickerRes(name);
         if (res != 0) { img.setImageResource(res); return true; }
         if (android.os.Build.VERSION.SDK_INT >= 28) {
+            // 表情资产已压缩为 WebP（动图为动态 WebP，仍会动）；gif 为旧资产兜底
+            for (String ext : new String[]{".webp", ".gif"}) {
+                try {
+                    android.graphics.ImageDecoder.Source src = android.graphics.ImageDecoder
+                            .createSource(getAssets(), "stickers/" + name + ext);
+                    android.graphics.drawable.Drawable d =
+                            android.graphics.ImageDecoder.decodeDrawable(src);
+                    img.setImageDrawable(d);
+                    if (d instanceof android.graphics.drawable.Animatable)
+                        ((android.graphics.drawable.Animatable) d).start();
+                    return true;
+                } catch (Exception ignored) {}
+            }
+        }
+        for (String ext : new String[]{".webp", ".jpg"}) {
             try {
-                android.graphics.ImageDecoder.Source src = android.graphics.ImageDecoder
-                        .createSource(getAssets(), "stickers/" + name + ".gif");
-                android.graphics.drawable.Drawable d =
-                        android.graphics.ImageDecoder.decodeDrawable(src);
-                img.setImageDrawable(d);
-                if (d instanceof android.graphics.drawable.Animatable)
-                    ((android.graphics.drawable.Animatable) d).start();
-                return true;
+                java.io.InputStream in = getAssets().open("stickers/" + name + ext);
+                Bitmap bmp = BitmapFactory.decodeStream(in); in.close();
+                if (bmp != null) { img.setImageBitmap(bmp); return true; }
             } catch (Exception ignored) {}
         }
-        try {
-            java.io.InputStream in = getAssets().open("stickers/" + name + ".jpg");
-            Bitmap bmp = BitmapFactory.decodeStream(in); in.close();
-            if (bmp != null) { img.setImageBitmap(bmp); return true; }
-        } catch (Exception ignored) {}
         return false;
     }
 
@@ -12052,15 +12845,16 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private String stickerInstruction() {
-        StringBuilder sb = new StringBuilder(
-            "\n你有一个表情包库，合适的时候可以发一个表情包：单独一行写 [表情包:名字]，前后空一行。可用：我乖乖的、抱爱心、拍拍、星星眼、心动、盯；还有按情绪分类的库，名字是分类加数字：卖萌1-42、委屈1-20、抽象1-23、开心1-15、无语1-14、困1-14、想你1-7、摸头1-6、傲娇1-3、生气1-3。按当下情绪选分类，数字随便挑一个；还有新套系这狗3-01至这狗3-24、开开-01至开开-16、水豚噜噜-01至水豚噜噜-20（动图）、这狗24-01至这狗24-24、音符布丁-01至音符布丁-16，名字要写全带横杠和两位数");
+    private String stickerInstruction(Contact c) {
+        StringBuilder sb = new StringBuilder(CatPersona.stickerInstruction(
+                CatPersona.trait(c.id, c.name, c.persona, ownExtra(c))));
         try {
             int n = new JSONArray(prefs.getString("custom_emojis", "[]")).length();
-            for (int i = 1; i <= n; i++) sb.append("、自定义").append(i);
+            if (n > 0) {
+                sb.append("怡宝自定义的也能用：");
+                for (int i = 1; i <= n; i++) sb.append("自定义").append(i).append(i < n ? "、" : "。");
+            }
         } catch (Exception ignored) {}
-        sb.append("。大约每三四轮最多发一个，情绪对得上才发，不要每条都发，不要解释表情包。")
-          .append("标记必须单独一行，绝不和正文挤在同一行；自称只用「我」，不要用 nn 或任何缩写占位符。");
         return sb.toString();
     }
 
@@ -12225,13 +13019,13 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         if (glassTheme()) { row.setBackground(glassInset(16, 200, 14, 3)); row.setElevation(dp(2)); }
         else row.setBackgroundColor(cardColor());
-        row.setPadding(dp(glassTheme() ? 28 : 16), dp(13), dp(glassTheme() ? 28 : 16), dp(13));
+        row.setPadding(dp(glassTheme() ? 28 : 16), dp(16), dp(glassTheme() ? 28 : 16), dp(16));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
         if (glassTheme()) icon.setColorFilter(GLASS_DEEP);
-        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(26)));
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
         row.addView(icon);
-        TextView t = tv(title, 16, TEXT, false);
+        TextView t = tv(title, 17, TEXT, false);
         t.setPadding(dp(14), 0, 0, 0);
         row.addView(t);
         if (badgeCount > 0) {
@@ -12258,13 +13052,13 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         if (glassTheme()) { row.setBackground(glassInset(16, 200, 14, 3)); row.setElevation(dp(2)); }
         else row.setBackgroundColor(cardColor());
-        row.setPadding(dp(glassTheme() ? 28 : 16), dp(13), dp(glassTheme() ? 28 : 16), dp(13));
+        row.setPadding(dp(glassTheme() ? 28 : 16), dp(16), dp(glassTheme() ? 28 : 16), dp(16));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
         if (glassTheme()) icon.setColorFilter(GLASS_DEEP);
-        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(26)));
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
         row.addView(icon);
-        TextView t = tv(title, 16, TEXT, false);
+        TextView t = tv(title, 17, TEXT, false);
         t.setPadding(dp(14), 0, 0, 0);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.addView(t);
@@ -12584,7 +13378,7 @@ public class MainActivity extends Activity {
         post.setPadding(dp(16), dp(16), dp(16), dp(16));
         // 头像实时用联系人当前头像（她换过头像就显示新头像），不读帖子存的旧资源
         Contact author = contactById(authorId);
-        ImageView postAvatar = author == null ? avatarView(avatarRes, 44) : avatarView(author, 44);
+        ImageView postAvatar = author == null ? avatarView(avatarRes, 48) : avatarView(author, 48);
         if (author != null && !isGroup(author))
             postAvatar.setOnClickListener(v -> openProfileFromMoments(author));
         post.addView(postAvatar);
@@ -12717,7 +13511,7 @@ public class MainActivity extends Activity {
         TextView more = tv("··", 18, Color.rgb(70, 80, 95), true);
         more.setGravity(Gravity.CENTER);
         more.setBackground(glassTheme() ? glassDrawable(10, 185) : round(Color.rgb(247, 247, 247), 6));
-        more.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(26)));
+        more.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(40)));
         more.setOnClickListener(v -> {
             PopupMenu menu = new PopupMenu(this, v);
             menu.getMenu().add(liked ? "取消赞" : "赞");
@@ -13197,10 +13991,60 @@ public class MainActivity extends Activity {
         });
         bar.addView(allRead);
         root.addView(bar);
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         JSONArray arr = momentNotices();
         if (arr.length() == 0) {
@@ -13686,10 +14530,60 @@ public class MainActivity extends Activity {
         bar.addView(publish);
         root.addView(bar);
 
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(8), dp(20), dp(20));
 
@@ -13795,7 +14689,7 @@ public class MainActivity extends Activity {
         TextView t = tv(title, 16, TEXT, false);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.addView(t);
-        TextView val = tv(value, 15, GREY, false);
+        TextView val = tv(value, 16, GREY, false);
         row.addView(val);
         row.addView(tv("  ›", 18, GREY, false));
         row.setOnClickListener(click);
@@ -14516,12 +15410,12 @@ public class MainActivity extends Activity {
         LinearLayout person = new LinearLayout(this);
         person.setOrientation(LinearLayout.VERTICAL);
         person.setGravity(Gravity.CENTER_HORIZONTAL);
-        ImageView av = avatarView(c, 58);
-        av.setLayoutParams(new LinearLayout.LayoutParams(dp(58), dp(58)));
+        ImageView av = avatarView(c, 64);
+        av.setLayoutParams(new LinearLayout.LayoutParams(dp(64), dp(64)));
         person.addView(av);
-        TextView name = tv(displayName(c), 13, GREY, false);
+        TextView name = tv(displayName(c), 16, TEXT, false);
         name.setSingleLine(true);
-        name.setMaxWidth(dp(76));
+        name.setMaxWidth(dp(120));
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(6), 0, 0);
         person.addView(name);
@@ -14534,7 +15428,7 @@ public class MainActivity extends Activity {
         dashed.setCornerRadius(dp(8));
         dashed.setStroke(dp(1), GREY, dp(5), dp(4));
         add.setBackground(dashed);
-        LinearLayout.LayoutParams addp = new LinearLayout.LayoutParams(dp(58), dp(58));
+        LinearLayout.LayoutParams addp = new LinearLayout.LayoutParams(dp(64), dp(64));
         addp.leftMargin = dp(22);
         add.setLayoutParams(addp);
         add.setOnClickListener(v -> {
@@ -14564,7 +15458,7 @@ public class MainActivity extends Activity {
         box.addView(sectionGap());
         box.addView(infoRow("设置当前聊天背景", "", v -> pickChatBackground()));
         box.addView(infoRow("API 设置",
-                hasApi(c) ? apiPref(c, "model", "gpt-4o-mini") : "本地小猫",
+                currentModelLabel(c),
                 v -> showSettingsFor(c)));
         box.addView(infoRow("音色", prefs.getString("voice_name_" + c.id, "").isEmpty()
                         ? "跟随默认" : "已单独选",
@@ -14926,8 +15820,8 @@ public class MainActivity extends Activity {
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setBackgroundColor(cardColor());
         head.setPadding(dp(20), dp(16), dp(20), dp(24));
-        ImageView av = avatarView(c, 68);
-        av.setLayoutParams(new LinearLayout.LayoutParams(dp(68), dp(68)));
+        ImageView av = avatarView(c, 88);
+        av.setLayoutParams(new LinearLayout.LayoutParams(dp(88), dp(88)));
         av.setOnClickListener(v -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -14942,11 +15836,11 @@ public class MainActivity extends Activity {
         names.setOrientation(LinearLayout.VERTICAL);
         names.setPadding(dp(18), 0, 0, 0);
         names.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        names.addView(tv(displayName(c), 23, TEXT, true));
-        TextView nick = tv("昵称：" + c.name, 15, GREY, false);
+        names.addView(tv(displayName(c), 20, TEXT, true));
+        TextView nick = tv("昵称：" + c.name, 14, GREY, false);
         nick.setPadding(0, dp(8), 0, 0);
         names.addView(nick);
-        TextView wxid = tv("微信号：niannian_" + c.id, 15, GREY, false);
+        TextView wxid = tv("微信号：niannian_" + c.id, 14, GREY, false);
         wxid.setPadding(0, dp(4), 0, 0);
         names.addView(wxid);
         head.addView(names);
@@ -14966,11 +15860,11 @@ public class MainActivity extends Activity {
         LinearLayout tagRow = new LinearLayout(this);
         tagRow.setOrientation(LinearLayout.HORIZONTAL);
         tagRow.setBackgroundColor(cardColor());
-        tagRow.setPadding(dp(18), dp(6), dp(18), dp(16));
-        TextView tagLabel = tv("标签", 15, GREY, false);
+        tagRow.setPadding(dp(18), dp(17), dp(18), dp(17));
+        TextView tagLabel = tv("标签", 16, TEXT, false);
         tagLabel.setLayoutParams(new LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT));
         tagRow.addView(tagLabel);
-        tagRow.addView(tv(tag.isEmpty() ? "小猫朋友" : tag, 15, TEXT, false));
+        tagRow.addView(tv(tag.isEmpty() ? "小猫朋友" : tag, 16, TEXT, false));
         box.addView(tagRow);
         box.addView(sectionGap());
 
@@ -15191,6 +16085,30 @@ public class MainActivity extends Activity {
             R.drawable.game_px_candy, R.drawable.game_px_cake, R.drawable.game_px_moon,
             R.drawable.game_px_mushroom, R.drawable.game_px_planet, R.drawable.game_px_clover,
             R.drawable.game_px_gameboy};
+
+    // ===== 本周新关（2026-12-27 周日更新，共 5 关，机制各不同）=====
+    private static final String WEEKLY_ID = "20261227";
+    private static final String[] WEEKLY_NAMES = {
+            "翻翻乐 · 闪电偷看", "翻翻乐 · 连错洗牌", "2048 · 幸运四",
+            "叠叠乐 · 窄塔挑战", "扫雷 · 无旗之夜"};
+    private static final String[] WEEKLY_RULES = {
+            "只偷看 0.45 秒，75 秒内配完 10 对",
+            "连错两次，未配对的牌会被洗牌",
+            "新数字永远是 4，合成 512 通关",
+            "方块变窄开局，完美对齐长得更多，叠 14 层",
+            "不能插旗，12 颗雷靠记忆挖完"};
+
+    private String weeklyKey(int n) { return "weekly" + WEEKLY_ID + "_" + n; }
+
+    private void startWeekly(int n) {
+        switch (n) {
+            case 1: showMemoryGame(3, 1); break;
+            case 2: showMemoryGame(2, 2); break;
+            case 3: show2048Game(3, 3); break;
+            case 4: showStackGame(3, 4); break;
+            default: showMineGame(3, 5); break;
+        }
+    }
 
     // 游戏厅定版色板（DESIGN-NOTES 第十一节）：灰蓝网感。怡宝不喜欢偏黄白的
     // 奶油底，弃暖奶白+豆沙粉；灰蓝底60/半透明浅蓝白毛玻璃卡30/淡蓝点缀10，
@@ -15561,10 +16479,60 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(gameBg());
         root.addView(topBar("收集册", true, null, ""));
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(18), dp(20), dp(24));
         java.util.Set<Integer> coll = collectionSet();
@@ -15691,10 +16659,60 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(gameBg());
         root.addView(topBar("游戏", true, null, ""));
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(20), dp(20), dp(32));
 
@@ -15767,6 +16785,49 @@ public class MainActivity extends Activity {
         hero.setOnClickListener(v -> { gamePop(hero); showCollection(); });
         box.addView(hero);
 
+        // 本周新关区块（每周日更新 5 关）
+        LinearLayout wSec = new LinearLayout(this);
+        wSec.setOrientation(LinearLayout.HORIZONTAL);
+        wSec.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams wsp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wsp.topMargin = dp(26); wsp.bottomMargin = dp(14);
+        wSec.setLayoutParams(wsp);
+        wSec.addView(tv("本周新关", 17, GAME_INK, true));
+        View wLine = new View(this);
+        wLine.setBackgroundColor(GAME_LINE);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, dp(1), 1);
+        wlp.leftMargin = dp(12); wlp.rightMargin = dp(12);
+        wLine.setLayoutParams(wlp);
+        wSec.addView(wLine);
+        wSec.addView(tv("12月27日更新 · 5 关", 13, GAME_MUTED, false));
+        box.addView(wSec);
+        for (int n = 1; n <= 5; n++) {
+            final int wn = n;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(gameCard(GAME_GLASS, 20, GAME_LINE));
+            card.setPadding(dp(16), dp(13), dp(16), dp(13));
+            LinearLayout.LayoutParams wcp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            wcp.bottomMargin = dp(10);
+            card.setLayoutParams(wcp);
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            texts.addView(tv(WEEKLY_NAMES[n - 1] + "   "
+                    + starText(progStars(weeklyKey(n), 1)), 16, GAME_INK, true));
+            TextView rule = tv(WEEKLY_RULES[n - 1], 12, GAME_MUTED, false);
+            rule.setPadding(0, dp(3), 0, 0);
+            texts.addView(rule);
+            card.addView(texts);
+            card.addView(tv("去玩", 13, GAME_ACCENT_DEEP, true));
+            card.setOnClickListener(v -> { gamePop(card); startWeekly(wn); });
+            box.addView(card);
+        }
+
         // 区块标题行 + 细线
         LinearLayout secRow = new LinearLayout(this);
         secRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -15776,7 +16837,7 @@ public class MainActivity extends Activity {
         secp.topMargin = dp(26);
         secp.bottomMargin = dp(14);
         secRow.setLayoutParams(secp);
-        TextView secTitle = tv("全部游戏", 18, GAME_INK, true);
+        TextView secTitle = tv("全部游戏", 17, GAME_INK, true);
         secRow.addView(secTitle);
         View secLine = new View(this);
         secLine.setBackgroundColor(GAME_LINE);
@@ -15784,7 +16845,7 @@ public class MainActivity extends Activity {
         slp.leftMargin = dp(12); slp.rightMargin = dp(12);
         secLine.setLayoutParams(slp);
         secRow.addView(secLine);
-        secRow.addView(tv("点右边选关", 12, GAME_MUTED, false));
+        secRow.addView(tv("点右边选关", 13, GAME_MUTED, false));
         box.addView(secRow);
 
         box.addView(gameEntry(1, "memory", R.drawable.game_px_pxcat, "小猫翻翻乐",
@@ -15886,7 +16947,7 @@ public class MainActivity extends Activity {
         card.addView(texts);
 
         // 右边选关入口：直接写字，不用泛用闪光图标
-        TextView stageBtn = tv("选关", 13, GAME_ACCENT_DEEP, true);
+        TextView stageBtn = tv("选关", 14, GAME_ACCENT_DEEP, true);
         stageBtn.setGravity(Gravity.CENTER);
         stageBtn.setPadding(dp(14), dp(9), dp(14), dp(9));
         stageBtn.setBackground(gameCard(GAME_ACCENT_SOFT, 999, 0));
@@ -15967,10 +17028,60 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(gameBg());
         root.addView(topBar(gameDisplayName(game) + " · 选关", true, null, ""));
-        ScrollView scroll = new ScrollView(this);
+        // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
+        final float[] swipeDown = new float[2];
+        final float[] swipeLastX = {0};
+        final long[] swipeDownT = {0};
+        final boolean[] swipeLocked = {false};
+        final View[] swipeBox = {null};
+        final java.util.function.IntConsumer[] selectTabRef = {null};
+        final int[] curTabRef = {3};
+        ScrollView scroll = new ScrollView(this) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    swipeDown[0] = e.getRawX(); swipeDown[1] = e.getRawY();
+                    swipeLastX[0] = e.getRawX(); swipeDownT[0] = e.getEventTime();
+                    swipeLocked[0] = false;
+                } else if (e.getAction() == MotionEvent.ACTION_MOVE && !swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    float dy = e.getRawY() - swipeDown[1];
+                    // 阈值降到约10dp且横向占优就锁定，跟手不迟钝
+                    if (Math.abs(dx) > dp(6) && Math.abs(dx) > Math.abs(dy) * 1.05f) {
+                        swipeLocked[0] = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(e);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (swipeLocked[0]) {
+                    float dx = e.getRawX() - swipeDown[0];
+                    if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                        swipeLastX[0] = e.getRawX();
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(dx * 0.75f);
+                        return true;
+                    }
+                    if (e.getAction() == MotionEvent.ACTION_UP
+                            || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                        swipeLocked[0] = false;
+                        long dt = Math.max(1, e.getEventTime() - swipeDownT[0]);
+                        float vel = dx * 1000f / dt; // px/s，轻 flick 也能切
+                        if (swipeBox[0] != null) swipeBox[0].setTranslationX(0);
+                        if (selectTabRef[0] != null
+                                && (Math.abs(dx) > dp(24) || Math.abs(vel) > dp(300)))
+                            selectTabRef[0].accept(curTabRef[0] + (dx < 0 ? 1 : -1));
+                        return true;
+                    }
+                    return true;
+                }
+                return super.onTouchEvent(e);
+            }
+        };
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout box = new LinearLayout(this);
+        swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(18), dp(20), dp(24));
         int unlocked = progUnlocked(game);
@@ -16049,12 +17160,15 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 小猫翻翻乐 ----------
-    private void showMemoryGame(int stage) {
+    private void showMemoryGame(int stage) { showMemoryGame(stage, 0); }
+
+    private void showMemoryGame(int stage, final int weekly) {
         final int level = Math.max(1, stage);
         LinearLayout content = gameShell("小猫翻翻乐");
         final int token = gameToken;
-        final int cols = level == 1 ? 3 : 4;
-        final int rows = level == 1 ? 4 : (level == 2 ? 4 : 5);
+        final int cols = weekly > 0 ? 4 : (level == 1 ? 3 : 4);
+        final int rows = weekly == 1 ? 5 : weekly == 2 ? 4
+                : (level == 1 ? 4 : (level == 2 ? 4 : 5));
         final int pairs = cols * rows / 2;
         final int[] deck = CatGames.memoryDeck(pairs, gameRnd);
         final boolean[] faceUp = new boolean[deck.length];
@@ -16064,15 +17178,21 @@ public class MainActivity extends Activity {
         final long[] startAt = {0};
         final boolean[] locked = {true}, done = {false};
 
-        final int stepLimit = CatGames.memoryStepLimit(level, pairs);
-        LinearLayout timePill = gameStatPill("时间", "0 秒");
+        final int stepLimit = weekly == 1 ? 26 : weekly == 2 ? 22
+                : CatGames.memoryStepLimit(level, pairs);
+        final int timeLimit = weekly == 1 ? 75 : 0;
+        final int[] missStreak = {0};
+        LinearLayout timePill = gameStatPill(timeLimit > 0 ? "剩余时间" : "时间",
+                timeLimit > 0 ? timeLimit + " 秒" : "0 秒");
         LinearLayout stepPill = gameStatPill("步数上限", "0 / " + stepLimit);
         LinearLayout scorePill = gameStatPill("得分", "0");
-        int best = prefs.getInt("game_best_memory_stage_" + level,
-                prefs.getInt("game_best_memory_" + Math.min(level - 1, 2), 0));
+        final String bestKey = weekly > 0 ? "game_best_memory_weekly" + weekly
+                : "game_best_memory_stage_" + level;
+        int best = prefs.getInt(bestKey, weekly > 0 ? 0
+                : prefs.getInt("game_best_memory_" + Math.min(level - 1, 2), 0));
         LinearLayout bestPill = gameStatPill("本关最佳", best > 0 ? best + " 秒" : "—");
         gameStatRow(content, timePill, stepPill, scorePill, bestPill);
-        gameStageBar(content, "memory", level, idx -> showMemoryGame(idx));
+        if (weekly == 0) gameStageBar(content, "memory", level, idx -> showMemoryGame(idx));
 
         int board = gameBoardDp();
         int cell = (board - dp(8) * (cols - 1)) / cols;
@@ -16136,6 +17256,7 @@ public class MainActivity extends Activity {
                     final int a = first[0];
                     first[0] = -1;
                     if (deck[a] == deck[idx]) {
+                        missStreak[0] = 0;
                         matched[a] = matched[idx] = true;
                         matchedPairs[0]++;
                         combo[0]++;
@@ -16171,30 +17292,35 @@ public class MainActivity extends Activity {
                                 gameCelebrate("步数用完啦",
                                         "第 " + level + " 关上限 " + stepLimit + " 步，还差 "
                                                 + (pairs - matchedPairs[0]) + " 对\n就差一点点，再试一次",
-                                        "再试一次", () -> showMemoryGame(level));
+                                        "再试一次", () -> showMemoryGame(level, weekly));
                             }, 500);
                         } else if (matchedPairs[0] == pairs) {
                             done[0] = true;
                             int secs = (int) ((System.currentTimeMillis() - startAt[0]) / 1000);
-                            int oldBest = prefs.getInt("game_best_memory_stage_" + level, 0);
+                            int oldBest = prefs.getInt(bestKey, 0);
                             boolean record = oldBest == 0 || secs < oldBest;
-                            if (record) prefs.edit()
-                                    .putInt("game_best_memory_stage_" + level, secs).apply();
+                            if (record) prefs.edit().putInt(bestKey, secs).apply();
                             int starCount = steps[0] <= pairs + 4 ? 3
                                     : steps[0] <= stepLimit - 3 ? 2 : 1;
-                            int sticker = progClear("memory", level, starCount);
+                            int sticker = weekly > 0
+                                    ? progClear(weeklyKey(weekly), 1, starCount)
+                                    : progClear("memory", level, starCount);
                             gameHandler.postDelayed(() -> {
                                 if (token != gameToken) return;
-                                gameCelebrate("第 " + level + " 关通关 " + starText(starCount),
+                                gameCelebrate((weekly > 0 ? WEEKLY_NAMES[weekly - 1]
+                                                : "第 " + level + " 关") + "通关 " + starText(starCount),
                                         "用时 " + secs + " 秒 · " + steps[0] + " 步 · 得分 " + score[0]
                                                 + (record ? "\n新纪录！念念都看呆了" : "")
                                                 + (sticker >= 0 ? "\n掉落新贴纸「"
                                                         + GAME_STICKER_NAMES[sticker] + "」，已放进收集册" : ""),
-                                        "下一关", () -> showMemoryGame(level + 1));
+                                        weekly > 0 ? "再玩一次" : "下一关",
+                                        () -> { if (weekly > 0) showMemoryGame(level, weekly);
+                                                else showMemoryGame(level + 1); });
                             }, 450);
                         }
                     } else {
                         combo[0] = 0;
+                        missStreak[0]++;
                         locked[0] = true;
                         gameSay(say, new String[]{"不是一对哦，我可都记着呢",
                                 "嘿嘿，翻错啦", "这只刚才见过，在哪来着…"});
@@ -16203,6 +17329,16 @@ public class MainActivity extends Activity {
                             faceUp[a] = faceUp[idx] = false;
                             flipCard(cards[a], backs[a], fronts[a], false);
                             flipCard(cards[idx], backs[idx], fronts[idx], false);
+                            if (weekly == 2 && missStreak[0] >= 2
+                                    && matchedPairs[0] < pairs) {
+                                missStreak[0] = 0;
+                                CatGames.shuffleUnmatched(deck, matched, gameRnd);
+                                for (int i = 0; i < deck.length; i++)
+                                    fronts[i].setImageResource(GAME_MEMORY_FACES[
+                                            deck[i] % GAME_MEMORY_FACES.length]);
+                                say.setText("连错两次，剩下的牌被洗牌啦，重新记位置！");
+                                gameVibrate(60);
+                            }
                             if (steps[0] >= stepLimit && matchedPairs[0] < pairs) {
                                 done[0] = true;
                                 locked[0] = true;
@@ -16210,7 +17346,7 @@ public class MainActivity extends Activity {
                                 gameCelebrate("步数用完啦",
                                         "第 " + level + " 关上限 " + stepLimit + " 步，还差 "
                                                 + (pairs - matchedPairs[0]) + " 对\n记住位置再试一次，念念陪你",
-                                        "再试一次", () -> showMemoryGame(level));
+                                        "再试一次", () -> showMemoryGame(level, weekly));
                                 return;
                             }
                             locked[0] = false;
@@ -16234,11 +17370,12 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         brp.topMargin = dp(16);
         btnRow.setLayoutParams(brp);
-        btnRow.addView(gameBtn("重新洗牌", true, v -> showMemoryGame(level)));
+        btnRow.addView(gameBtn("重新洗牌", true, v -> showMemoryGame(level, weekly)));
         content.addView(btnRow);
 
         // 开局偷看 1 秒
-        say.setText("第 " + level + " 关：" + stepLimit + " 步内配完，先偷看记好位置哦");
+        say.setText(weekly > 0 ? WEEKLY_NAMES[weekly - 1] + "：" + WEEKLY_RULES[weekly - 1]
+                : "第 " + level + " 关：" + stepLimit + " 步内配完，先偷看记好位置哦");
         for (int i = 0; i < deck.length; i++) {
             backs[i].setVisibility(View.INVISIBLE);
             fronts[i].setVisibility(View.VISIBLE);
@@ -16256,12 +17393,28 @@ public class MainActivity extends Activity {
                 @Override public void run() {
                     if (token != gameToken || done[0]) return;
                     int secs = (int) ((System.currentTimeMillis() - startAt[0]) / 1000);
-                    gameSetStat(timePill, secs + " 秒");
+                    if (timeLimit > 0) {
+                        int remain = Math.max(0, timeLimit - secs);
+                        gameSetStat(timePill, remain + " 秒");
+                        if (remain == 15) say.setText("只剩 15 秒，闪电手速！");
+                        if (remain <= 0) {
+                            done[0] = true; locked[0] = true;
+                            gameVibrate(140);
+                            gameCelebrate("时间到啦",
+                                    "闪电偷看限时 " + timeLimit + " 秒，还差 "
+                                            + (pairs - matchedPairs[0]) + " 对\n记住位置再试一次",
+                                    "再试一次", () -> showMemoryGame(level, weekly));
+                            return;
+                        }
+                    } else {
+                        gameSetStat(timePill, secs + " 秒");
+                    }
                     gameHandler.postDelayed(this, 500);
                 }
             };
             gameHandler.postDelayed(tick, 500);
-        }, Math.max(350, 1200 - level * 120));
+        }, weekly == 1 ? 450 : weekly == 2 ? 900
+                : Math.max(350, 1200 - level * 120));
     }
 
     private TextView gameCatBarPlaceholder(LinearLayout content) {
@@ -16277,7 +17430,9 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 2048（纯数字） ----------
-    private void show2048Game(int stage) {
+    private void show2048Game(int stage) { show2048Game(stage, 0); }
+
+    private void show2048Game(int stage, final int weekly) {
         final int mergeStage = Math.max(1, stage);
         LinearLayout content = gameShell("2048");
         final int token = gameToken;
@@ -16285,18 +17440,25 @@ public class MainActivity extends Activity {
         final int[][] prevBoard = new int[4][4];
         final int[] score = {0}, prevScore = {0}, moves = {0};
         final boolean[] canUndo = {false}, won = {false}, over = {false};
-        CatGames.spawn2048(board, gameRnd);
-        CatGames.spawn2048(board, gameRnd);
+        if (weekly == 3) {
+            CatGames.spawn2048Lucky(board, gameRnd);
+            CatGames.spawn2048Lucky(board, gameRnd);
+        } else {
+            CatGames.spawn2048(board, gameRnd);
+            CatGames.spawn2048(board, gameRnd);
+        }
 
-        final int targetTile = CatGames.mergeTargetTile(mergeStage);
-        final int moveLimit = CatGames.mergeMoveLimit(mergeStage);
+        final int targetTile = weekly == 3 ? 512 : CatGames.mergeTargetTile(mergeStage);
+        final int moveLimit = weekly == 3 ? 260 : CatGames.mergeMoveLimit(mergeStage);
+        final String bestKey = weekly > 0 ? "game_best_merge_weekly" + weekly
+                : "game_best_merge_stage_" + mergeStage;
         LinearLayout scorePill = gameStatPill("得分", "0");
-        int best = prefs.getInt("game_best_merge_stage_" + mergeStage, 0);
+        int best = prefs.getInt(bestKey, 0);
         LinearLayout bestPill = gameStatPill("本关最佳", best > 0 ? String.valueOf(best) : "—");
         LinearLayout movePill = gameStatPill("步数上限", "0 / " + moveLimit);
         LinearLayout targetPill = gameStatPill("目标数字", String.valueOf(targetTile));
         gameStatRow(content, scorePill, movePill, targetPill, bestPill);
-        gameStageBar(content, "merge", mergeStage, idx -> show2048Game(idx));
+        if (weekly == 0) gameStageBar(content, "merge", mergeStage, idx -> show2048Game(idx));
 
         int boardPx = gameBoardDp();
         int cell = (boardPx - dp(16) - dp(8) * 3) / 4;
@@ -16333,7 +17495,8 @@ public class MainActivity extends Activity {
         }
         content.addView(boardView);
         TextView say = gameCatBar(content);
-        say.setText("第 " + mergeStage + " 关：" + moveLimit + " 步内合成 " + targetTile + " 就通关！");
+        say.setText(weekly > 0 ? WEEKLY_NAMES[weekly - 1] + "：" + WEEKLY_RULES[weekly - 1]
+                : "第 " + mergeStage + " 关：" + moveLimit + " 步内合成 " + targetTile + " 就通关！");
 
         final Runnable[] render = new Runnable[1];
         render[0] = () -> {
@@ -16380,7 +17543,8 @@ public class MainActivity extends Activity {
             canUndo[0] = true;
             moves[0]++;
             score[0] += r.gained;
-            CatGames.spawn2048(board, gameRnd);
+            if (weekly == 3) CatGames.spawn2048Lucky(board, gameRnd);
+            else CatGames.spawn2048(board, gameRnd);
             render[0].run();
             int merges = 0;
             for (int i = 0; i < 4; i++)
@@ -16392,8 +17556,8 @@ public class MainActivity extends Activity {
             if (r.gained > 0) gameVibrate(merges >= 2 ? 45 : 20);
             if (score[0] > prefs.getInt("game_best_2048", 0))
                 prefs.edit().putInt("game_best_2048", score[0]).apply();
-            if (score[0] > prefs.getInt("game_best_merge_stage_" + mergeStage, 0)) {
-                prefs.edit().putInt("game_best_merge_stage_" + mergeStage, score[0]).apply();
+            if (score[0] > prefs.getInt(bestKey, 0)) {
+                prefs.edit().putInt(bestKey, score[0]).apply();
                 gameSetStat(bestPill, String.valueOf(score[0]));
             }
             // 里程碑收集：出现过的数字都记下
@@ -16409,13 +17573,17 @@ public class MainActivity extends Activity {
                 won[0] = true;
                 int starCount = moves[0] <= moveLimit * 0.55 ? 3
                         : moves[0] <= moveLimit * 0.8 ? 2 : 1;
-                int sticker = progClear("merge", mergeStage, starCount);
-                gameCelebrate("第 " + mergeStage + " 关通关 " + starText(starCount),
+                int sticker = weekly > 0 ? progClear(weeklyKey(weekly), 1, starCount)
+                        : progClear("merge", mergeStage, starCount);
+                gameCelebrate((weekly > 0 ? WEEKLY_NAMES[weekly - 1]
+                                : "第 " + mergeStage + " 关") + "通关 " + starText(starCount),
                         "合成 " + targetTile + " 啦，用了 " + moves[0] + " / " + moveLimit
                                 + " 步，得分 " + score[0]
                                 + (sticker >= 0 ? "\n掉落新贴纸「"
                                         + GAME_STICKER_NAMES[sticker] + "」，已放进收集册" : ""),
-                        "下一关", () -> show2048Game(mergeStage + 1));
+                        weekly > 0 ? "再玩一次" : "下一关",
+                        () -> { if (weekly > 0) show2048Game(mergeStage, weekly);
+                                else show2048Game(mergeStage + 1); });
                 return;
             }
             if (!won[0] && moves[0] >= moveLimit) {
@@ -16428,7 +17596,7 @@ public class MainActivity extends Activity {
                             "第 " + mergeStage + " 关上限 " + moveLimit + " 步，最大数字 "
                                     + maxFinal + "，目标 " + targetTile + "\n得分 " + score[0]
                                     + "，调整策略再试一次",
-                            "再试一次", () -> show2048Game(mergeStage));
+                            "再试一次", () -> show2048Game(mergeStage, weekly));
                 }, 400);
                 return;
             }
@@ -16445,7 +17613,7 @@ public class MainActivity extends Activity {
                     if (token != gameToken) return;
                     gameCelebrate("棋盘满啦",
                             "最终得分 " + score[0] + "，用了 " + moves[0] + " 步\n差一点点，再来一局？",
-                            "再试一次", () -> show2048Game(mergeStage));
+                            "再试一次", () -> show2048Game(mergeStage, weekly));
                 }, 400);
             }
         };
@@ -16505,7 +17673,7 @@ public class MainActivity extends Activity {
             say.setText("悔棋成功，步数不退哦，念念假装没看见");
         });
         btnRow.addView(undo);
-        TextView restart = gameBtn("重新开始", true, v -> show2048Game(mergeStage));
+        TextView restart = gameBtn("重新开始", true, v -> show2048Game(mergeStage, weekly));
         LinearLayout.LayoutParams rsp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rsp.leftMargin = dp(12);
@@ -16515,12 +17683,16 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 叠叠乐（热门玩法复刻：移动方块点按落下，悬空切掉） ----------
-    private void showStackGame(int stage) {
+    private void showStackGame(int stage) { showStackGame(stage, 0); }
+
+    private void showStackGame(int stage, final int weekly) {
         final int level = Math.max(1, stage);
         LinearLayout content = gameShell("叠叠乐");
         final int token = gameToken;
-        final int target = CatGames.stackTargetLayers(level);
-        final int mistakeLimit = CatGames.stackMistakeLimit(level);
+        final int target = weekly == 4 ? 14 : CatGames.stackTargetLayers(level);
+        final int mistakeLimit = weekly == 4 ? 3 : CatGames.stackMistakeLimit(level);
+        final String stageBestKey = weekly > 0 ? "game_best_stack_weekly" + weekly
+                : "game_best_stack_stage_" + level;
         final int[] perfect = {0}, score = {0}, mistakes = {0};
         final boolean[] cleared = {false}, ended = {false}, paused = {false};
 
@@ -16530,9 +17702,10 @@ public class MainActivity extends Activity {
         int best = prefs.getInt("game_best_stack", 0);
         LinearLayout bestPill = gameStatPill("最高层", best > 0 ? String.valueOf(best) : "—");
         gameStatRow(content, layerPill, scorePill, perfectPill, bestPill);
-        gameStageBar(content, "stack", level, idx -> showStackGame(idx));
+        if (weekly == 0) gameStageBar(content, "stack", level, idx -> showStackGame(idx));
 
         final StackView stack = new StackView(this);
+        if (weekly == 4) { stack.startRatio = 0.42f; stack.perfectGrowDp = 10; }
         LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(
                 gameBoardDp(), dp(348));
         svp.topMargin = dp(14);
@@ -16542,7 +17715,8 @@ public class MainActivity extends Activity {
         stack.setElevation(dp(3));
         content.addView(stack);
         TextView say = gameCatBar(content);
-        say.setText("第 " + level + " 关：叠到 " + target + " 层，大失误最多 " + mistakeLimit + " 次");
+        say.setText(weekly > 0 ? WEEKLY_NAMES[weekly - 1] + "：" + WEEKLY_RULES[weekly - 1]
+                : "第 " + level + " 关：叠到 " + target + " 层，大失误最多 " + mistakeLimit + " 次");
 
         final Runnable[] doDrop = new Runnable[1];
         doDrop[0] = () -> {
@@ -16556,21 +17730,23 @@ public class MainActivity extends Activity {
                 int oldBest = prefs.getInt("game_best_stack", 0);
                 boolean record = placed > oldBest;
                 if (record) prefs.edit().putInt("game_best_stack", placed).apply();
-                int stageBest = prefs.getInt("game_best_stack_stage_" + level, 0);
+                int stageBest = prefs.getInt(stageBestKey, 0);
                 if (placed > stageBest) prefs.edit()
-                        .putInt("game_best_stack_stage_" + level, placed).apply();
+                        .putInt(stageBestKey, placed).apply();
                 gameHandler.postDelayed(() -> {
                     if (token != gameToken) return;
                     if (cleared[0]) {
                         gameCelebrate("叠到 " + placed + " 层啦",
                                 "得分 " + score[0] + " · 完美对齐 " + perfect[0] + " 次"
                                         + (record ? "\n新纪录！塔尖的风景不错吧" : ""),
-                                "下一关", () -> showStackGame(level + 1));
+                                weekly > 0 ? "再玩一次" : "下一关",
+                                () -> { if (weekly > 0) showStackGame(level, weekly);
+                                        else showStackGame(level + 1); });
                     } else {
                         gameCelebrate("塔倒啦",
                                 "叠了 " + placed + " / " + target + " 层，得分 " + score[0]
                                         + "\n还差 " + (target - placed) + " 层，稳住手再来",
-                                "再试一次", () -> showStackGame(level));
+                                "再试一次", () -> showStackGame(level, weekly));
                     }
                 }, 650);
                 return;
@@ -16602,16 +17778,16 @@ public class MainActivity extends Activity {
             }
             if (!cleared[0] && placed < target && mistakes[0] >= mistakeLimit) {
                 ended[0] = true;
-                int stageBest2 = prefs.getInt("game_best_stack_stage_" + level, 0);
+                int stageBest2 = prefs.getInt(stageBestKey, 0);
                 if (placed > stageBest2) prefs.edit()
-                        .putInt("game_best_stack_stage_" + level, placed).apply();
+                        .putInt(stageBestKey, placed).apply();
                 gameVibrate(140);
                 gameHandler.postDelayed(() -> {
                     if (token != gameToken) return;
                     gameCelebrate("大失误太多啦",
                             "第 " + level + " 关最多 " + mistakeLimit + " 次大失误，叠了 "
                                     + placed + " / " + target + " 层\n下次落下前多等半拍，再试一次",
-                            "再试一次", () -> showStackGame(level));
+                            "再试一次", () -> showStackGame(level, weekly));
                 }, 500);
                 return;
             }
@@ -16621,21 +17797,25 @@ public class MainActivity extends Activity {
                 float widthRatio = stack.startW > 0 ? stack.curW / stack.startW : 0;
                 int starCount = (mistakes[0] == 0 && (perfect[0] >= 3 || widthRatio >= 0.75f)) ? 3
                         : (mistakes[0] <= 1 || perfect[0] >= 2 || widthRatio >= 0.5f) ? 2 : 1;
-                int stageBest3 = prefs.getInt("game_best_stack_stage_" + level, 0);
+                int stageBest3 = prefs.getInt(stageBestKey, 0);
                 if (placed > stageBest3) prefs.edit()
-                        .putInt("game_best_stack_stage_" + level, placed).apply();
-                int sticker = progClear("stack", level, starCount);
+                        .putInt(stageBestKey, placed).apply();
+                int sticker = weekly > 0 ? progClear(weeklyKey(weekly), 1, starCount)
+                        : progClear("stack", level, starCount);
                 gameVibrate(60);
                 gameHandler.postDelayed(() -> gameVibrate(60), 140);
                 gameHandler.postDelayed(() -> gameVibrate(120), 300);
                 new android.app.AlertDialog.Builder(this)
-                        .setTitle("第 " + level + " 关通关 " + starText(starCount))
+                        .setTitle((weekly > 0 ? WEEKLY_NAMES[weekly - 1]
+                                : "第 " + level + " 关") + "通关 " + starText(starCount))
                         .setMessage("叠满 " + target + " 层 · 得分 " + score[0]
                                 + " · 完美 " + perfect[0] + " 次 · 大失误 " + mistakes[0] + " 次"
                                 + (sticker >= 0 ? "\n掉落新贴纸「"
                                         + GAME_STICKER_NAMES[sticker] + "」，已放进收集册" : "")
                                 + "\n还可以继续往上叠，看看极限在哪")
-                        .setPositiveButton("下一关", (d, w) -> showStackGame(level + 1))
+                        .setPositiveButton(weekly > 0 ? "再玩一次" : "下一关",
+                                (d, w) -> { if (weekly > 0) showStackGame(level, weekly);
+                                             else showStackGame(level + 1); })
                         .setNeutralButton("继续叠高", (d, w) -> {
                             paused[0] = false;
                             say.setText("继续！塔尖见，叠多高算多高");
@@ -16657,7 +17837,7 @@ public class MainActivity extends Activity {
         TextView dropBtn = gameBtn("落下", true, v -> doDrop[0].run());
         dropBtn.setPadding(dp(34), dp(12), dp(34), dp(12));
         btnRow.addView(dropBtn);
-        TextView restart = gameBtn("重新开始", false, v -> showStackGame(level));
+        TextView restart = gameBtn("重新开始", false, v -> showStackGame(level, weekly));
         LinearLayout.LayoutParams rsp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rsp.leftMargin = dp(12);
@@ -16689,6 +17869,8 @@ public class MainActivity extends Activity {
     private class StackView extends View {
         final java.util.List<float[]> layers = new java.util.ArrayList<>(); // {x, w}
         float curX = 0, curW = 0, startW = 0;
+        float startRatio = 0.62f;
+        int perfectGrowDp = 5;
         int dir = 1;
         Runnable onTap;
         private float fallX, fallY, fallW, fallVy;
@@ -16706,7 +17888,7 @@ public class MainActivity extends Activity {
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
             super.onSizeChanged(w, h, ow, oh);
             if (layers.isEmpty() && w > 0) {
-                startW = w * 0.62f;
+                startW = w * startRatio;
                 curW = startW;
                 layers.add(new float[]{(w - startW) / 2f, startW});
                 curX = 0;
@@ -16748,7 +17930,7 @@ public class MainActivity extends Activity {
             boolean perfect = Math.abs(curX - prev[0]) <= dp(6);
             float newX, newW;
             if (perfect) {
-                newW = Math.min(startW, prev[1] + dp(5));
+                newW = Math.min(startW, prev[1] + dp(perfectGrowDp));
                 newX = Math.max(0, Math.min(getWidth() - newW,
                         prev[0] - (newW - prev[1]) / 2f));
                 perfectFlash = 26;
@@ -16839,13 +18021,17 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 小猫扫雷 ----------
-    private void showMineGame(int stage) {
+    private void showMineGame(int stage) { showMineGame(stage, 0); }
+
+    private void showMineGame(int stage, final int weekly) {
         final int level = Math.max(1, stage);
         LinearLayout content = gameShell("小猫扫雷");
         final int token = gameToken;
         final int rows = 9, cols = 9;
-        final int mineCount = CatGames.mineCount(level);
-        final int timeLimit = CatGames.mineTimeLimit(level);
+        final int mineCount = weekly == 5 ? 12 : CatGames.mineCount(level);
+        final int timeLimit = weekly == 5 ? 240 : CatGames.mineTimeLimit(level);
+        final String bestKey = weekly > 0 ? "game_best_mine_weekly" + weekly
+                : "game_best_mine_stage_" + level;
         final boolean[][] mine = new boolean[1][];
         final boolean[] revealed = new boolean[rows * cols];
         final boolean[] flagged = new boolean[rows * cols];
@@ -16855,11 +18041,11 @@ public class MainActivity extends Activity {
 
         LinearLayout timePill = gameStatPill("剩余时间", timeLimit + " 秒");
         LinearLayout minePill = gameStatPill("剩余雷", String.valueOf(mineCount));
-        int best = prefs.getInt("game_best_mine_stage_" + level,
-                prefs.getInt("game_best_mine_0", 0));
+        int best = prefs.getInt(bestKey,
+                weekly > 0 ? 0 : prefs.getInt("game_best_mine_0", 0));
         LinearLayout bestPill = gameStatPill("本关最佳", best > 0 ? best + " 秒" : "—");
         gameStatRow(content, timePill, minePill, bestPill);
-        gameStageBar(content, "mine", level, idx -> showMineGame(idx));
+        if (weekly == 0) gameStageBar(content, "mine", level, idx -> showMineGame(idx));
 
         int boardPx = gameBoardDp();
         int cell = (boardPx - dp(4) * (cols - 1)) / cols;
@@ -16913,7 +18099,7 @@ public class MainActivity extends Activity {
                                     gameCelebrate("时间到啦",
                                             "第 " + level + " 关限时 " + timeLimit + " 秒，挖开 "
                                                     + revealedCount[0] + " 格\n念念陪你再试一次，插旗能省时间哦",
-                                            "再试一次", () -> showMineGame(level));
+                                            "再试一次", () -> showMineGame(level, weekly));
                                     return;
                                 }
                                 gameHandler.postDelayed(this, 500);
@@ -16940,7 +18126,7 @@ public class MainActivity extends Activity {
                             if (token != gameToken) return;
                             gameCelebrate("踩到雷啦",
                                     "坚持了 " + secs + " 秒，挖开 " + revealedCount[0] + " 格\n念念给你揉揉爪子，再来一局？",
-                                    () -> showMineGame(level));
+                                    () -> showMineGame(level, weekly));
                         }, 700);
                         return;
                     }
@@ -16955,25 +18141,30 @@ public class MainActivity extends Activity {
                     if (revealedCount[0] == rows * cols - mineCount) {
                         done[0] = true;
                         int secs = (int) ((System.currentTimeMillis() - startAt[0]) / 1000);
-                        int oldBest = prefs.getInt("game_best_mine_stage_" + level, 0);
+                            int oldBest = prefs.getInt(bestKey, 0);
                         boolean record = oldBest == 0 || secs < oldBest;
-                        if (record) prefs.edit()
-                                .putInt("game_best_mine_stage_" + level, secs).apply();
+                        if (record) prefs.edit().putInt(bestKey, secs).apply();
                         int starCount = secs <= timeLimit * 0.4 ? 3 : secs <= timeLimit * 0.7 ? 2 : 1;
-                        int sticker = progClear("mine", level, starCount);
+                        int sticker = weekly > 0
+                                ? progClear(weeklyKey(weekly), 1, starCount)
+                                : progClear("mine", level, starCount);
                         gameHandler.postDelayed(() -> {
                             if (token != gameToken) return;
-                            gameCelebrate("第 " + level + " 关通关 " + starText(starCount),
+                            gameCelebrate((weekly > 0 ? WEEKLY_NAMES[weekly - 1]
+                                            : "第 " + level + " 关") + "通关 " + starText(starCount),
                                     "用时 " + secs + " 秒，一颗雷都没踩"
                                             + (record ? "\n新纪录！逻辑大师怡宝" : "")
                                             + (sticker >= 0 ? "\n掉落新贴纸「"
                                                     + GAME_STICKER_NAMES[sticker] + "」，已放进收集册" : ""),
-                                    "下一关", () -> showMineGame(level + 1));
+                                    weekly > 0 ? "再玩一次" : "下一关",
+                                    () -> { if (weekly > 0) showMineGame(level, weekly);
+                                            else showMineGame(level + 1); });
                         }, 450);
                     }
                 });
                 t.setOnLongClickListener(v -> {
                     if (done[0] || revealed[idx]) return true;
+                    if (weekly == 5) { toast("无旗之夜不能插旗，靠记忆挖哦"); return true; }
                     toggleFlag(idx, flagged, flagCount, cells, minePill, mineCount);
                     return true;
                 });
@@ -16984,7 +18175,8 @@ public class MainActivity extends Activity {
         content.addView(grid);
         content.removeView((View) say.getParent());
         content.addView((View) say.getParent());
-        say.setText("第 " + level + " 关：" + mineCount + " 颗雷，" + timeLimit + " 秒内挖完。长按插旗哦");
+        say.setText(weekly > 0 ? WEEKLY_NAMES[weekly - 1] + "：" + WEEKLY_RULES[weekly - 1]
+                : "第 " + level + " 关：" + mineCount + " 颗雷，" + timeLimit + " 秒内挖完。长按插旗哦");
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -16994,13 +18186,14 @@ public class MainActivity extends Activity {
         brp.topMargin = dp(16);
         btnRow.setLayoutParams(brp);
         final TextView[] modeBtn = new TextView[1];
-        modeBtn[0] = gameBtn("⛏ 挖掘模式", false, v -> {
+        modeBtn[0] = gameBtn(weekly == 5 ? "无旗模式" : "⛏ 挖掘模式", false, v -> {
+            if (weekly == 5) { toast("无旗之夜不能插旗，靠记忆挖哦"); return; }
             flagMode[0] = !flagMode[0];
             modeBtn[0].setText(flagMode[0] ? "⚑ 插旗模式" : "⛏ 挖掘模式");
             say.setText(flagMode[0] ? "现在点格子是插旗" : "现在点格子是挖掘");
         });
         btnRow.addView(modeBtn[0]);
-        TextView restart = gameBtn("重新开始", true, v -> showMineGame(level));
+        TextView restart = gameBtn("重新开始", true, v -> showMineGame(level, weekly));
         LinearLayout.LayoutParams rsp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rsp.leftMargin = dp(12);

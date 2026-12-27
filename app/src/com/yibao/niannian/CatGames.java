@@ -96,6 +96,28 @@ final class CatGames {
         return true;
     }
 
+    /** 本周关「幸运四」：新数字永远是 4。 */
+    static boolean spawn2048Lucky(int[][] b, Random rnd) {
+        List<int[]> empty = new ArrayList<>();
+        for (int i = 0; i < b.length; i++)
+            for (int j = 0; j < b.length; j++)
+                if (b[i][j] == 0) empty.add(new int[]{i, j});
+        if (empty.isEmpty()) return false;
+        int[] p = empty.get(rnd.nextInt(empty.size()));
+        b[p[0]][p[1]] = 4;
+        return true;
+    }
+
+    /** 本周关「连错洗牌」：只洗还没配对的牌，已配对的不动。 */
+    static void shuffleUnmatched(int[] deck, boolean[] matched, Random rnd) {
+        List<Integer> idx = new ArrayList<>();
+        List<Integer> vals = new ArrayList<>();
+        for (int i = 0; i < deck.length; i++)
+            if (!matched[i]) { idx.add(i); vals.add(deck[i]); }
+        Collections.shuffle(vals, rnd);
+        for (int i = 0; i < idx.size(); i++) deck[idx.get(i)] = vals.get(i);
+    }
+
     static boolean canMove2048(int[][] b) {
         int n = b.length;
         for (int i = 0; i < n; i++)
