@@ -9436,8 +9436,15 @@ public class MainActivity extends Activity {
         boolean textShown = prefs.getBoolean("voice_text_" + voiceKey, false);
         transcript.setVisibility(textShown ? View.VISIBLE : View.GONE);
         // 气泡下方常驻「转文字」小按钮，不用长按猜入口
-        final TextView toggleText = tv(textShown ? "收起文字" : "转文字", 12, GREY, false);
-        toggleText.setPadding(dp(4), dp(4), dp(8), dp(2));
+        final TextView toggleText = tv(textShown ? "收起文字" : "转文字", 12,
+                Color.rgb(90, 90, 90), false);
+        toggleText.setPadding(dp(10), dp(5), dp(10), dp(5));
+        toggleText.setBackground(round(Color.argb(200, 240, 240, 240), 999));
+        toggleText.setVisibility(View.VISIBLE);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(5);
+        toggleText.setLayoutParams(tlp);
         final Runnable toggleTranscript = () -> {
             boolean show = transcript.getVisibility() != View.VISIBLE;
             transcript.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -10393,6 +10400,12 @@ public class MainActivity extends Activity {
         else {
             int roll = rnd.nextInt(10);
             target = roll < 4 ? 1 : (roll < 8 ? 2 : 3);
+            // 开放话题（问去哪玩之类）：至少3只各表态互相讨论，不只顺着怡宝聊
+            if (userText.contains("?") || userText.contains("？")
+                    || userText.contains("哪里") || userText.contains("去哪")
+                    || userText.contains("什么") || userText.contains("吗")
+                    || userText.contains("呢"))
+                target = Math.max(target, 3);
         }
         target = Math.min(Math.max(target, mentioned.size()), members.size());
         java.util.List<Contact> others = new ArrayList<>(members);
@@ -10434,7 +10447,7 @@ public class MainActivity extends Activity {
                 reply = shortenGroupReply(reply);
                 // 本轮撞话（小白笑笑说一样）：换本地人设句重抽，最多两次
                 for (int tries = 0; tries < 2
-                        && roundSaid.contains(normSaid(reply)); tries++) {
+                        && saidSimilar(roundSaid, reply); tries++) {
                     reply = shortenGroupReply(CatPersona.groupChatLine(
                             member.id, member.name, member.persona, ownExtra(member),
                             false, prevName, prevText, topic, rnd));
@@ -10477,12 +10490,28 @@ public class MainActivity extends Activity {
                     String reply = shortenGroupReply(groupTurnReply(member, group,
                             linkNote, topic, transcript.toString(), prevName,
                             prevText, userText, false, rnd));
-                    if (!roundSaid.contains(normSaid(reply)))
+                    if (!saidSimilar(roundSaid, reply))
                         deliverPaced(group, reply, typing[0], member, false, prevQuote);
                 }
             }
           }
         }).start();
+    }
+
+    /** 本轮已说相似度：归一化后二元组重叠过高判撞话（Hermes建议）。 */
+    private boolean saidSimilar(java.util.Set<String> said, String reply) {
+        String n = normSaid(reply);
+        if (n.isEmpty()) return true;
+        for (String o : said) {
+            if (o.equals(n)) return true;
+            java.util.Set<String> a = new java.util.HashSet<>(), b = new java.util.HashSet<>();
+            for (int i = 0; i + 1 < o.length(); i++) a.add(o.substring(i, i + 2));
+            for (int i = 0; i + 1 < n.length(); i++) b.add(n.substring(i, i + 2));
+            if (a.isEmpty() || b.isEmpty()) continue;
+            int inter = 0; for (String g : b) if (a.contains(g)) inter++;
+            if (inter * 2.0 / (a.size() + b.size()) > 0.72) return true;
+        }
+        return false;
     }
 
     private String normSaid(String t) {
@@ -10572,6 +10601,9 @@ public class MainActivity extends Activity {
                 + "\n群聊氛围：每句更短，一次只发 1 个气泡、8到25个字（最多2个短气泡，每句一行分隔，绝不用 || 或 ||| 符号），"
                 + "按你自己的人设画像调整语气口癖，和其他小猫说法不一样，不许和别人说一样的话。"
                 + "App 会在气泡下附引用块标明你在回谁，所以不用点名、不用说接一下谁的话/展开说说这类元话术，直接回内容。"
+                + "\n讨论规则：怡宝只是抛话题，你要有自己的想法和偏好，给出你的选择和理由；"
+                + "可以和别的小猫意见不一样、互相讨论甚至轻轻反驳，不要只顺着怡宝的话附和、不要只反问怡宝。"
+                + "轮到你时先回应上一只小猫的观点，再亮出你自己的想法。"
                 + "\n@规则：怡宝 @你或引用你的话，你必须正面回应；你想让某只小猫接话就 @她，她会回复；"
                 + "直接问怡宝时可以 @怡宝，她会收到提示，但别每句都@。";
         if (topic != null)
