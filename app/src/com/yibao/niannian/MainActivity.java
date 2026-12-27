@@ -602,6 +602,10 @@ public class MainActivity extends Activity {
     /** 点通知直达对应小猫的聊天。 */
     private void handleOpenIntent(Intent intent) {
         if (intent == null) return;
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            handleShareIntent(intent);
+            return;
+        }
         if (intent.getBooleanExtra("open_moments_notices", false)) {
             intent.removeExtra("open_moments_notices");
             showMomentsNotices();
@@ -612,6 +616,134 @@ public class MainActivity extends Activity {
         intent.removeExtra("open_contact");
         for (Contact c : contacts)
             if (c.id.equals(id) && !prefs.getBoolean("deleted_" + c.id, false)) { openChat(c); return; }
+    }
+
+    // ===== 第二轮(Hermes):共享统一入口收件箱 + 事件日志(单一事实源/幂等) =====
+    private void eventLog(String type, String key, String detail) {
+        try {
+            JSONArray arr;
+            try { arr = new JSONArray(prefs.getString("event_log", "[]")); }
+            catch (Exception e) { arr = new JSONArray(); }
+            String id = type + ":" + key;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && id.equals(o.optString("id"))) return; // 幂等:重复事件不重复生效
+            }
+            JSONObject o = new JSONObject();
+            o.put("id", id); o.put("type", type); o.put("detail", detail);
+            o.put("ts", System.currentTimeMillis());
+            arr.put(o);
+            while (arr.length() > 200) arr.remove(0);
+            prefs.edit().putString("event_log", arr.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private int eventLogCount() {
+        try { return new JSONArray(prefs.getString("event_log", "[]")).length(); }
+        catch (Exception e) { return 0; }
+    }
+
+    private int shareInboxCount() {
+        try { return new JSONArray(prefs.getString("share_inbox", "[]")).length(); }
+        catch (Exception e) { return 0; }
+    }
+
+    /** 外部分享只进这一个收件箱,再分流;同内容重复分享不重复进。 */
+    private void handleShareIntent(Intent intent) {
+        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        intent.removeExtra(Intent.EXTRA_TEXT);
+        if (text == null) text = "";
+        text = text.trim();
+        if (subject != null && !subject.trim().isEmpty() && !text.contains(subject.trim()))
+            text = subject.trim() + (text.isEmpty() ? "" : "\n" + text);
+        if (text.isEmpty()) { toast("分享的内容是空的"); return; }
+        final String shared = text;
+        String hash = String.valueOf(shared.hashCode());
+        try {
+            JSONArray arr;
+            try { arr = new JSONArray(prefs.getString("share_inbox", "[]")); }
+            catch (Exception e) { arr = new JSONArray(); }
+            boolean dup = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && hash.equals(o.optString("id"))) dup = true;
+            }
+            if (!dup) {
+                JSONObject o = new JSONObject();
+                o.put("id", hash); o.put("text", shared);
+                o.put("ts", System.currentTimeMillis());
+                arr.put(o);
+                while (arr.length() > 50) arr.remove(0);
+                prefs.edit().putString("share_inbox", arr.toString()).apply();
+            }
+        } catch (Exception ignored) {}
+        eventLog("share", hash, shared.length() > 40 ? shared.substring(0, 40) : shared);
+        String preview = shared.length() > 120 ? shared.substring(0, 120) + "…" : shared;
+        new AlertDialog.Builder(this)
+                .setTitle("加入念念")
+                .setMessage(preview)
+                .setItems(new String[]{"发给念念聊聊", "存成待办", "先收着"}, (d, which) -> {
+                    prefs.edit().putInt("share_default_dest", which).apply();
+                    if (which == 0) {
+                        for (Contact c : contacts)
+                            if ("niannian".equals(c.id)) {
+                                openChat(c);
+                                if (input != null) {
+                                    input.setText(shared);
+                                    input.setSelection(shared.length());
+                                }
+                                break;
+                            }
+                    } else if (which == 1) {
+                        String title = shared.split("\n")[0].trim();
+                        if (title.length() > 60) title = title.substring(0, 60);
+                        JSONArray tasks = tdTasks();
+                        boolean exists = false;
+                        for (int i = 0; i < tasks.length(); i++) {
+                            JSONObject t = tasks.optJSONObject(i);
+                            if (t != null && title.equals(t.optString("title"))
+                                    && !t.optBoolean("done")) exists = true;
+                        }
+                        if (exists) { toast("待办里已经有这条啦"); showTodo(); return; }
+                        tasks.put(tdTask(tdRawMaxTaskId() + 1, tdToday(), title,
+                                shared, "生活", false, "", false));
+                        tdSave("td_tasks", tasks);
+                        eventLog("todo_add", hash, title);
+                        toast("存成待办啦");
+                        showTodo();
+                    } else {
+                        toast("收好啦,在实验室能看到收件箱");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 删自己的朋友圈:帖子/点赞评论状态/互动消息一起清,不留幽灵未读。 */
+    private void deleteOwnMoment(String postId) {
+        try {
+            JSONArray own = ownPosts();
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < own.length(); i++) {
+                JSONObject o = own.optJSONObject(i);
+                if (o != null && !postId.equals(o.optString("id"))) kept.put(o);
+            }
+            prefs.edit().putString("moments_posts", kept.toString()).apply();
+            JSONObject state = momentsState();
+            state.remove(postId);
+            saveMomentsState(state);
+            JSONArray notices = momentNotices();
+            JSONArray keptN = new JSONArray();
+            for (int i = 0; i < notices.length(); i++) {
+                JSONObject o = notices.optJSONObject(i);
+                if (o != null && !postId.equals(o.optString("postId"))) keptN.put(o);
+            }
+            prefs.edit().putString("moments_notices", keptN.toString()).apply();
+        } catch (Exception ignored) {}
+        eventLog("moment_delete", postId, "");
+        toast("删掉啦");
+        showMomentsPreservingScroll();
     }
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -12647,6 +12779,11 @@ public class MainActivity extends Activity {
         box.setPadding(dp(14), dp(4), dp(14), dp(24));
         TextView intro = tv("待办同步、语音、塔罗计划和后台权限都在这里，改完直接生效。", 13, GREY, false);
         box.addView(intro);
+        box.addView(labCard("分享收件箱 · 事件日志",
+                "从别的 App 分享到念念的内容只进这一个收件箱（已收 " + shareInboxCount()
+                        + " 条，重复分享不重复进），再分流给念念聊或存成待办。"
+                        + "分享/待办/朋友圈删除/游戏通关都记一条事件（已记 " + eventLogCount()
+                        + " 条，重复事件不重复生效），出问题能查。"));
 
         boolean wocharLeft = hasWocharResidue();
         LinearLayout relayCard = labCard("断开连接",
@@ -13931,6 +14068,16 @@ public class MainActivity extends Activity {
         LinearLayout post = new LinearLayout(this);
         post.setOrientation(LinearLayout.HORIZONTAL);
         post.setPadding(dp(16), dp(16), dp(16), dp(16));
+        if ("yibao".equals(authorId)) {
+            post.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(this)
+                        .setMessage("删掉这条朋友圈？点赞评论和互动消息会一起清掉。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("删除", (d, w) -> deleteOwnMoment(id))
+                        .show();
+                return true;
+            });
+        }
         // 头像实时用联系人当前头像（她换过头像就显示新头像），不读帖子存的旧资源
         Contact author = contactById(authorId);
         ImageView postAvatar = author == null ? avatarView(avatarRes, 48) : avatarView(author, 48);
@@ -13957,8 +14104,19 @@ public class MainActivity extends Activity {
             img.setLayoutParams(ip);
             if (imageRes != 0) img.setImageResource(imageRes);
             else img.setImageURI(Uri.parse(imageUri));
-            img.setOnClickListener(v -> showImageLightbox(imageRes, imageUri));
-            body.addView(img);
+            if (img.getDrawable() == null) {
+                TextView broken = tv("图片打不开了", 14, GREY, false);
+                broken.setBackground(round(Color.rgb(240, 240, 240), 8));
+                broken.setPadding(dp(14), dp(18), dp(14), dp(18));
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                        dp(180), ViewGroup.LayoutParams.WRAP_CONTENT);
+                bp.topMargin = dp(10);
+                broken.setLayoutParams(bp);
+                body.addView(broken);
+            } else {
+                img.setOnClickListener(v -> showImageLightbox(imageRes, imageUri));
+                body.addView(img);
+            }
         }
         if (!videoUri.isEmpty()) {
             TextView v = tv("▶  视频", 15, TEXT, false);
@@ -16952,6 +17110,8 @@ public class MainActivity extends Activity {
 
     /** 通关记录：星级、解锁下一关、首次通关该关掉一张新贴纸。返回新贴纸下标，-1 无。 */
     private int progClear(String game, int stage, int stars) {
+        stars = Math.max(0, Math.min(3, stars));
+        stage = Math.max(1, stage);
         int oldStars = progStars(game, stage);
         String[] parts = prefs.getString("prog_" + game + "_stars", "").split(",", -1);
         java.util.List<String> list = new java.util.ArrayList<>(java.util.Arrays.asList(parts));
@@ -16972,6 +17132,7 @@ public class MainActivity extends Activity {
                         Math.max(progUnlocked(game), stage + 1))
                 .putString("game_collection", collStr.toString())
                 .apply();
+        if (oldStars == 0) eventLog("game_clear", game + "_" + stage, stars + "星");
         return newSticker;
     }
 
