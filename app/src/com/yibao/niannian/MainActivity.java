@@ -882,7 +882,8 @@ public class MainActivity extends Activity {
         if (("chat".equals(screen) || "settings".equals(screen)
                 || "moments".equals(screen) || "compose".equals(screen)
                 || "chatinfo".equals(screen) || "profile".equals(screen)
-                || "friendsettings".equals(screen) || "remark".equals(screen)) && rootView != null) {
+                || "friendsettings".equals(screen) || "remark".equals(screen)
+                || "wallet".equals(screen)) && rootView != null) {
             int w = getResources().getDisplayMetrics().widthPixels;
             switch (e.getAction()) {
                 case MotionEvent.ACTION_DOWN:
@@ -981,7 +982,7 @@ public class MainActivity extends Activity {
             else showLab();
         }
         else if ("lab".equals(screen) || "favorites".equals(screen) || "about".equals(screen)
-                || "usage".equals(screen)) showTab("me");
+                || "usage".equals(screen) || "wallet".equals(screen)) showTab("me");
         else if ("todo".equals(screen) && "diary-detail".equals(tdView)) { tdView = "my-diary"; showTodo(); }
         else if ("todo".equals(screen)) { tdMusicStop(); showList(); }
         else if ("groupcreate".equals(screen) || "addfriend".equals(screen)) showTab(currentTab);
@@ -1381,6 +1382,7 @@ public class MainActivity extends Activity {
             box.addView(menuRow("API 设置", "local".equals(providerFor(null)) ? "本地小猫" : hasApi(null) ? "已接入 · " + currentModelLabel(null) : currentModelLabel(null),
                     v -> showSettings()));
             box.addView(menuRow("用量", "每个渠道还剩多少", v -> showUsage()));
+            box.addView(menuRow("小钱包", "念念的惊喜钱包 · 测试版", v -> showWallet()));
             box.addView(menuRow("我的收藏", "长按消息收藏", v -> showFavorites()));
             box.addView(menuRow("实验室", "待办同步/语音/塔罗计划/后台权限", v -> showLab()));
             boolean anyDeleted = false;
@@ -11744,6 +11746,275 @@ public class MainActivity extends Activity {
         bp.topMargin = dp(14);
         b.setLayoutParams(bp);
         return b;
+    }
+
+    // ---------- 小钱包（测试版）：每月限额/虚拟余额/惊喜记录，确认付款不真扣 ----------
+    private boolean walletConfirming = false;
+    private long walletLimitCents() {
+        return prefs.getLong("wallet_limit_cents", 10000L); // 默认每月 ¥100
+    }
+
+    private JSONArray walletRecords() {
+        try { return new JSONArray(prefs.getString("wallet_records", "[]")); }
+        catch (Exception e) { return new JSONArray(); }
+    }
+
+    private String walletMonthKey(long ts) {
+        java.util.Calendar c = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+        c.setTimeInMillis(ts);
+        return c.get(java.util.Calendar.YEAR) + "-"
+                + (c.get(java.util.Calendar.MONTH) + 1);
+    }
+
+    private long walletSpentThisMonthCents() {
+        String mk = walletMonthKey(System.currentTimeMillis());
+        JSONArray arr = walletRecords();
+        long sum = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null && mk.equals(walletMonthKey(o.optLong("ts", 0))))
+                sum += o.optLong("cents", 0);
+        }
+        return sum;
+    }
+
+    private String fmtYuan(long cents) {
+        long a = Math.abs(cents);
+        return (cents < 0 ? "-¥" : "¥") + (a / 100) + "."
+                + String.format(java.util.Locale.US, "%02d", a % 100);
+    }
+
+    /** 解析金额输入为分；非法返回 -1。 */
+    private long parseYuanToCents(String s) {
+        if (s == null) return -1;
+        s = s.trim().replace("¥", "").replace("￥", "");
+        if (s.isEmpty()) return -1;
+        try {
+            java.math.BigDecimal d = new java.math.BigDecimal(s);
+            if (d.signum() <= 0 || d.compareTo(new java.math.BigDecimal("100000")) > 0)
+                return -1;
+            long cents = d.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP)
+                    .longValueExact();
+            return cents > 0 ? cents : -1; // 不足一分（如 0.001）不算合法金额
+        } catch (Exception e) { return -1; }
+    }
+
+    private LinearLayout walletCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        if (glassTheme()) { card.setBackground(glassInset(18, 205, 0, 4)); card.setElevation(dp(2)); }
+        else card.setBackground(round(cardColor(), 14));
+        card.setPadding(dp(glassTheme() ? 26 : 16), dp(14),
+                dp(glassTheme() ? 26 : 16), dp(14));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cp.topMargin = dp(10);
+        card.setLayoutParams(cp);
+        return card;
+    }
+
+    private void showWallet() {
+        screen = "wallet";
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(pageBackground());
+        root.addView(topBar("小钱包", true, null, ""));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(14), dp(10), dp(14), dp(24));
+        scroll.addView(box);
+        root.addView(scroll);
+
+        long limit = walletLimitCents();
+        long spent = walletSpentThisMonthCents();
+        long balance = limit - spent;
+
+        // 余额主卡
+        LinearLayout main = walletCard();
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = tv("念念的惊喜小钱包", 16, TEXT, true);
+        title.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        head.addView(title);
+        head.addView(tv("测试版", 13, GREY, true));
+        main.addView(head);
+        TextView bal = tv(fmtYuan(balance), 34, TEXT, true);
+        bal.setPadding(0, dp(8), 0, 0);
+        main.addView(bal);
+        TextView sub = tv("本月还能用 · 每月限额 " + fmtYuan(limit)
+                + " · 已用 " + fmtYuan(spent), 13, GREY, false);
+        sub.setPadding(0, dp(4), 0, 0);
+        main.addView(sub);
+        // 已用进度条
+        LinearLayout track = new LinearLayout(this);
+        track.setBackground(round(LINE, 4));
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
+        tp.topMargin = dp(12);
+        track.setLayoutParams(tp);
+        View fill = new View(this);
+        fill.setBackground(round(GLASS_ACCENT, 4));
+        float ratio = limit > 0 ? Math.min(1f, Math.max(0f, (float) spent / limit)) : 0f;
+        fill.setLayoutParams(new LinearLayout.LayoutParams(0, dp(8), ratio));
+        View rest = new View(this);
+        rest.setLayoutParams(new LinearLayout.LayoutParams(0, dp(8), 1f - ratio));
+        track.addView(fill);
+        track.addView(rest);
+        main.addView(track);
+        box.addView(main);
+
+        // 改限额
+        Button limitBtn = bigButton("改每月限额", Color.WHITE, TEXT);
+        limitBtn.setOnClickListener(v -> {
+            EditText et = new EditText(this);
+            et.setInputType(InputType.TYPE_CLASS_NUMBER
+                    | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            et.setText(String.format(java.util.Locale.US, "%.2f", limit / 100.0));
+            et.setSelection(et.getText().length());
+            et.setHint("比如 100");
+            new AlertDialog.Builder(this)
+                    .setTitle("每月限额（元）")
+                    .setMessage("念念每个月最多能花这么多给你制造惊喜，超了就等下个月。")
+                    .setView(et)
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("保存", (d, w) -> {
+                        long cents = parseYuanToCents(et.getText().toString());
+                        if (cents < 0) { toast("金额不对，再填一次"); return; }
+                        prefs.edit().putLong("wallet_limit_cents", cents).apply();
+                        toast("限额改好啦，每月 " + fmtYuan(cents));
+                        showWallet();
+                    }).show();
+        });
+        box.addView(limitBtn);
+
+        // 测试惊喜：先填金额，再弹付款确认（只看金额），确认只扣虚拟余额
+        Button testBtn = bigButton("来一次测试惊喜", TEXT, Color.WHITE);
+        testBtn.setOnClickListener(v -> {
+            long balNow = walletLimitCents() - walletSpentThisMonthCents();
+            if (balNow <= 0) { toast("这个月限额用完啦，下个月再惊喜"); return; }
+            EditText et = new EditText(this);
+            et.setInputType(InputType.TYPE_CLASS_NUMBER
+                    | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            et.setText("18.80");
+            et.setSelection(et.getText().length());
+            et.setHint("测试金额，比如 18.80");
+            new AlertDialog.Builder(this)
+                    .setTitle("测试小惊喜")
+                    .setMessage("随便填个金额看看流程。真用的时候你只会看到金额，看不到买的是什么。")
+                    .setView(et)
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("下一步", (d, w) -> {
+                        long cents = parseYuanToCents(et.getText().toString());
+                        if (cents < 0) { toast("金额不对，再填一次"); return; }
+                        confirmWalletTest(cents);
+                    }).show();
+        });
+        box.addView(testBtn);
+
+        TextView how = tv("怎么付：不用绑银行卡。真用的时候念念选好惊喜、备好订单，"
+                + "你只看到金额，点确认付款，钱从你自己的支付里扣；小钱包只记限额和账。"
+                + "现在是测试版，确认付款只扣上面的虚拟余额，不会真扣一分钱。",
+                13, GREY, false);
+        how.setLineSpacing(0, 1.35f);
+        how.setPadding(dp(2), dp(14), dp(2), 0);
+        box.addView(how);
+
+        // 惊喜记录
+        TextView recTitle = tv("惊喜记录", 16, TEXT, true);
+        recTitle.setPadding(dp(2), dp(20), 0, 0);
+        box.addView(recTitle);
+        JSONArray arr = walletRecords();
+        if (arr.length() == 0) {
+            TextView empty = tv("还没有惊喜记录，点上面来一次测试的看看。",
+                    13, GREY, false);
+            empty.setPadding(dp(2), dp(8), 0, 0);
+            box.addView(empty);
+        } else {
+            java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat(
+                    "M月d日 HH:mm", java.util.Locale.CHINA);
+            sdf.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Tokyo"));
+            for (int i = arr.length() - 1; i >= 0; i--) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                LinearLayout card = walletCard();
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout left = new LinearLayout(this);
+                left.setOrientation(LinearLayout.VERTICAL);
+                left.setLayoutParams(new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                left.addView(tv(o.optString("title", "小惊喜"), 15, TEXT, true));
+                TextView meta = tv(sdf.format(new java.util.Date(o.optLong("ts", 0)))
+                        + " · 测试 · 未真扣", 12, GREY, false);
+                meta.setPadding(0, dp(3), 0, 0);
+                left.addView(meta);
+                row.addView(left);
+                row.addView(tv("-" + fmtYuan(o.optLong("cents", 0)), 16, TEXT, true));
+                card.addView(row);
+                box.addView(card);
+            }
+            Button clearBtn = bigButton("清掉测试记录", Color.WHITE, TEXT);
+            clearBtn.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle("清掉测试记录？")
+                    .setMessage("虚拟余额会恢复成满额，方便重新测试。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("清掉", (d, w) -> {
+                        prefs.edit().remove("wallet_records").apply();
+                        toast("清好啦，余额满了");
+                        showWallet();
+                    }).show());
+            box.addView(clearBtn);
+        }
+        setRoot(root);
+    }
+
+    /** 付款确认（测试）：只显示金额，确认只扣虚拟余额、记一条惊喜记录，不真扣。 */
+    private void confirmWalletTest(long cents) {
+        long balNow = walletLimitCents() - walletSpentThisMonthCents();
+        if (cents > balNow) {
+            toast("超过本月还能用的 " + fmtYuan(Math.max(0, balNow)) + " 啦");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("付款确认（测试）")
+                .setMessage("念念给你准备了一个小惊喜\n\n" + fmtYuan(cents)
+                        + "\n\n测试模式：不会真扣款，也不用绑银行卡。")
+                .setNegativeButton("先不付", null)
+                .setPositiveButton("确认付款（测试）", (d, w) -> {
+                    if (walletConfirming) return; // 防快速双点重复记账
+                    walletConfirming = true;
+                    // 确认时再查一次余额，防重复点/限额刚被改小
+                    long bal2 = walletLimitCents() - walletSpentThisMonthCents();
+                    if (cents > bal2) {
+                        walletConfirming = false;
+                        toast("超过本月还能用的 " + fmtYuan(Math.max(0, bal2)) + " 啦");
+                        return;
+                    }
+                    try {
+                        JSONArray arr = walletRecords();
+                        JSONObject o = new JSONObject();
+                        String id = "wallet-test-" + System.currentTimeMillis();
+                        o.put("id", id);
+                        o.put("ts", System.currentTimeMillis());
+                        o.put("cents", cents);
+                        o.put("title", "测试小惊喜");
+                        o.put("test", true);
+                        arr.put(o);
+                        while (arr.length() > 200) arr.remove(0);
+                        prefs.edit().putString("wallet_records", arr.toString()).apply();
+                        eventLog("wallet_test", id, fmtYuan(cents));
+                    } catch (Exception ignored) {}
+                    walletConfirming = false;
+                    toast("测试完成：没有真扣款，虚拟余额已更新");
+                    showWallet();
+                }).show();
     }
 
     // ---------- 用量页：每个渠道已用/剩余/冷却 ----------
