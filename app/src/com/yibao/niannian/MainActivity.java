@@ -10785,6 +10785,7 @@ public class MainActivity extends Activity {
             String role = o.optString("role");
             String content = o.optString("content");
             if ("system".equals(role)) continue;
+            if (!"user".equals(role) && CatPersona.devLeakSuspect(content)) continue;
             JSONObject copy = new JSONObject();
             if ("user".equals(role)) {
                 if (content.startsWith("[图片") || content.startsWith("[视频]")) {
@@ -11111,6 +11112,7 @@ public class MainActivity extends Activity {
         for (String part : reply.split("\\n+")) {
             String t = part.trim().replaceAll("^\\|+|\\|+$", "").trim();
             if (t.isEmpty()) continue;
+            if (CatPersona.devLeakSuspect(t)) continue; // 旧开发串话重进聊天不再显示
             String key = t.replaceAll("[\\s，。！？、…~～]", "");
             if (!key.isEmpty() && !seenParts.add(key)) continue;
             java.util.regex.Matcher sm = java.util.regex.Pattern
@@ -13164,6 +13166,9 @@ public class MainActivity extends Activity {
             JSONObject o = history.optJSONObject(i);
             if (o == null) continue;
             String content = o.optString("content", "");
+            // 旧开发串话不喂回模型，免得它接着聊开发语境
+            if ("assistant".equals(o.optString("role", ""))
+                    && CatPersona.devLeakSuspect(content)) continue;
             String stamp = TimeSense.messageStamp(o.optLong("time", 0), now);
             boolean isImage = content.startsWith("[图片表情]") || content.startsWith("[图片]");
             boolean isVideo = content.startsWith("[视频]");
@@ -13374,7 +13379,7 @@ public class MainActivity extends Activity {
                         ask.put("content",
                                 "下面是一份关于怡宝的长期记忆。请把它精简整理一遍："
                                 + "删去重复、过时、繁杂啰嗦的表述，合并同类内容；"
-                                + "保留全部重要事实，包括喜好、雷区、关系、重要日期、习惯和约定；"
+                                + "保留全部重要事实，包括喜好、雷区、关系、重要日期、习惯和约定；删去 App 开发过程行（改界面、图标、版本、发版、代码、Hermes、Muse 改动），那不是小猫的记忆；"
                                 + "人名、数字、日期一个都不要丢，不要编造原文没有的信息；"
                                 + "条理化分行，每条一行，简短具体。"
                                 + "只输出精简后的记忆正文，不要解释，不要加标题，不要用代码块包裹。\n\n"
@@ -13386,6 +13391,7 @@ public class MainActivity extends Activity {
                             out = out.replaceFirst("^```[a-zA-Z]*\\n?", "")
                                      .replaceFirst("\\n?```$", "").trim();
                         }
+                        out = CatPersona.stripDevLines(out); // 开发行代码级摘掉，不只靠提示词
                         // 安全校验：非空、不长于原文、不少于原文 20%（防模型抽风丢光）
                         if (out.isEmpty() || out.length() > trimmed.length()
                                 || out.length() < trimmed.length() * 0.2) {
@@ -13439,14 +13445,14 @@ public class MainActivity extends Activity {
         prefs.edit().putInt(countKey, n).apply();
         if (n % 8 != 0) return;
         final String suffix = prefs.contains("memory_note_" + c.id) ? "_" + c.id : "";
-        final String existing = apiPref(c, "memory_note", "").trim();
+        final String existing = CatPersona.stripDevLines(apiPref(c, "memory_note", ""));
         final JSONArray histCopy = history;
         new Thread(() -> {
             try {
                 JSONArray h = new JSONArray();
                 JSONObject ask = new JSONObject();
                 ask.put("role", "user");
-                ask.put("content", "下面是我和怡宝最近的聊天记录。请提炼出值得长期记住的、关于怡宝的新事实（喜好、习惯、重要日期、约定、雷区、近况变化），每条一行，简短具体。已经在已有记忆里的不要重复。没有新事实就只回复：无。不要解释，不要编号。\n\n已有记忆：\n"
+                ask.put("content", "下面是我和怡宝最近的聊天记录。请提炼出值得长期记住的、关于怡宝的新事实（喜好、习惯、重要日期、约定、雷区、近况变化），每条一行，简短具体。已经在已有记忆里的不要重复。不要提炼 App 开发过程（改界面、图标排版、版本号、发版推送、代码 bug、Hermes 监督、Muse 改了什么），那不是小猫的记忆。没有新事实就只回复：无。不要解释，不要编号。\n\n已有记忆：\n"
                         + (existing.isEmpty() ? "（空）" : existing)
                         + "\n\n聊天记录：\n" + histCopy.toString());
                 h.put(ask);
@@ -13456,6 +13462,7 @@ public class MainActivity extends Activity {
                 for (String line : out.split("\n")) {
                     String t = line.trim().replaceFirst("^[-•·]\\s*", "");
                     if (t.isEmpty() || t.equals("无") || existing.contains(t)) continue;
+                    if (!CatPersona.stripDevLines(t).equals(t)) continue; // 开发语境不进长期记忆
                     if (merged.length() > 0) merged.append("\n");
                     merged.append(t);
                 }

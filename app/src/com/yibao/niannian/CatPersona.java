@@ -251,7 +251,7 @@ final class CatPersona {
                                String extra, String memory, String ownExtra) {
         String nm = name == null || name.trim().isEmpty()
                 ? (builtinName(id) == null ? "小猫" : builtinName(id)) : name.trim();
-        String per = persona == null ? "" : persona.trim();
+        String per = stripDevLines(persona);
         if (per.isEmpty()) {
             String b = builtinPersona(id);
             per = b != null ? b : "你是" + nm + "，用简体中文陪怡宝聊天，回复简短真实。";
@@ -268,11 +268,20 @@ final class CatPersona {
         sb.append("\n").append(voiceOf(trait));
         sb.append("\n").append(profileOf(trait));
         sb.append("\n").append(stateOf(trait));
-        if (extra != null && !extra.trim().isEmpty())
-            sb.append("\n【补充人设】").append(extra.trim())
+        String extraClean = stripDevLines(extra);
+        if (!extraClean.isEmpty())
+            sb.append("\n【补充人设】").append(extraClean)
               .append("\n（补充人设与上面口吻冲突时以补充人设为准，但你的身份不变；晕晕深夜精神不困这条时段状态不被补充人设覆盖。）");
-        if (memory != null && !memory.trim().isEmpty())
-            sb.append("\n【你对怡宝的长期记忆】自然用上，不要汇报你在记：").append(memory.trim());
+        String memoryClean = stripDevLines(memory);
+        if (!memoryClean.isEmpty())
+            sb.append("\n【你对怡宝的长期记忆】自然用上，不要汇报你在记：").append(memoryClean);
+        sb.append("\n【世界边界·重要】你只是陪怡宝聊天的小猫，不是开发这个 App 的人，"
+                + "也不参与验收。你不知道、也不聊 App 的开发过程：界面改没改好、图标排得顺不顺、"
+                + "版本号、检查更新、发版推送、代码 bug、Hermes 监督、Muse 改了什么，这些都不是你的话题，"
+                + "绝不主动提、不评价、不汇报。就算补充人设、长期记忆或聊天记录里出现这类开发语境，"
+                + "也只当是怡宝在外面忙的事，不拿来当你亲历的事说；她没在当前这句里问，你就聊她这个人、"
+                + "她的日常和感受。她当前明确聊自己的设计作业时，可以陪她聊感受和喜好，"
+                + "但不假装你参与了开发或验收过成品。");
         sb.append("\n【说话通顺·防多字】输出前在心里默读一遍：主语对不对、有没有多字病句、"
                 + "同一意思有没有说两遍。怡宝做的事主语是她或省略，你的感受才用我；"
                 + "「我看就看，不准看太久」「我怎么又去看那个我不许看太久」都是多了个我的病句，"
@@ -439,10 +448,56 @@ final class CatPersona {
                 .matcher(t).find();
     }
 
+
+    /** 开发语境泄漏判废：小猫说出改界面/图标排版/发版验收这类开发验收话=串话。
+     *  事故：念念语音说「这是改完的界…图标排得挺顺的」，像把开发记忆导入了。
+     *  只判强开发验收短语，不误伤聊设计作业感受的正常话。 */
+    static boolean devLeakSuspect(String t) {
+        if (t == null) return false;
+        String x = t.replaceAll("\\s+", "");
+        return java.util.regex.Pattern.compile(
+                "改完的界|改好的界|改完的界面|这是新界面|界面改好|界面改完|图标排|排版挺|排版排|布局挺顺|界面看着不错|"
+                + "检查更新|发版|推送成功|push成功|versionCode|安装包.*更新|"
+                + "Hermes|监督审查|审查两遍|代码改|改代码|改了.*代码|后端.*改|修好了.*bug|bug修|修复了.*bug|修bug|"
+                + "新版.*(发布|好了|上线)|发布新版本|新版本上线|这个版本挺|版本v7|v7\\.\\d+|同签名|一次push|"
+                + "部署成功|构建成功|构建通过|联调通过|提测|验收通过|真机待验|真机测过|"
+                + "Muse.*(改|修|做)了|验收一下")
+                .matcher(x).find();
+    }
+
+    /** 记忆/补充人设注入前摘掉开发过程行：这类内容不是小猫的亲历记忆，
+     *  留着模型就会拿开发语境说话。只摘强开发行，怡宝本人的事实不动。 */
+    static String stripDevLines(String text) {
+        if (text == null || text.trim().isEmpty()) return "";
+        StringBuilder out = new StringBuilder();
+        for (String line : text.split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            if (devLeakSuspect(t)) continue;
+            if (has(t, "念念App开发", "念念app开发", "开发念念", "改念念", "App迭代", "app迭代",
+                    "图标变黑", "待办小猫图标", "GitHub仓库", "github仓库")) continue;
+            if (out.length() > 0) out.append("\n");
+            out.append(t);
+        }
+        return out.toString();
+    }
+
     static String cleanOutput(String trait, String name, String text) {
         if (text == null) return null;
         String t = cleanGrammar(cleanPlaceholders(normalizeMarkers(text))).trim();
         if (t.isEmpty() || grammarSuspect(t)) return null;
+        if (devLeakSuspect(t)) {
+            // 多气泡只摘开发句，正常气泡保留；全是开发话才判废走本地池
+            StringBuilder kept = new StringBuilder();
+            for (String line : t.split("\n")) {
+                String lt = line.trim();
+                if (lt.isEmpty() || devLeakSuspect(lt)) continue;
+                if (kept.length() > 0) kept.append("\n");
+                kept.append(lt);
+            }
+            t = kept.toString().trim();
+            if (t.isEmpty()) return null;
+        }
         // 冒充判定：以其他猫名字开头说话、或自称是其他猫/怡宝
         for (String other : OTHER_NAMES) {
             if (other.equals(name)) continue;
@@ -558,6 +613,7 @@ final class CatPersona {
                 if (c == null || c.trim().isEmpty()) continue;
                 if (c.startsWith("[图片") || c.startsWith("[视频]")
                         || c.startsWith("[语音")) continue;
+                if ("assistant".equals(roles.get(i)) && devLeakSuspect(c)) continue;
                 String one = c.replaceAll("\\s+", " ").trim();
                 if (one.length() > 60) one = one.substring(0, 60);
                 if ("system".equals(roles.get(i))) continue;
@@ -586,6 +642,7 @@ final class CatPersona {
             String c = contents.get(i);
             if (c == null || c.startsWith("[图片") || c.startsWith("[视频]")
                     || c.startsWith("[表情包") || c.startsWith("[语音")) continue;
+            if (devLeakSuspect(c)) continue;
             out.add(0, c);
         }
         return out;
