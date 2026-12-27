@@ -8513,6 +8513,18 @@ public class MainActivity extends Activity {
     // ---------- 小猫语音消息（在线音色/系统 TTS，不克隆真人/角色声音） ----------
     private boolean ttsReady = false;
     private String playingVoiceKey = null;
+    private final java.util.Map<String, View> voiceDots =
+            new java.util.HashMap<>();
+
+    /** 语音听完：记已听并消红点（重进聊天也不再冒）。 */
+    private void markVoiceHeard(String voiceKey) {
+        if (voiceKey == null || voiceKey.startsWith("preview")) return;
+        prefs.edit().putBoolean("voice_heard_" + voiceKey, true).apply();
+        runOnUiThread(() -> {
+            View dot = voiceDots.get(voiceKey);
+            if (dot != null) dot.setVisibility(View.GONE);
+        });
+    }
     private View playingVoiceIcon = null;
     private android.media.MediaPlayer voicePlayer = null;
     private String voicePlayerUtterance = null;
@@ -8566,7 +8578,7 @@ public class MainActivity extends Activity {
                             boolean silent = w != null && fb != null
                                     && System.currentTimeMillis() - w[0] < w[1] * 0.35;
                             runOnUiThread(() -> {
-                                if (silent) fb.run(); else stopVoiceAnim(id);
+                                if (silent) fb.run(); else { markVoiceHeard(id); stopVoiceAnim(id); }
                             });
                         }
                         @Override public void onError(String id) {
@@ -8943,6 +8955,7 @@ public class MainActivity extends Activity {
             voicePlayer.setDataSource(file.getAbsolutePath());
             voicePlayer.setOnCompletionListener(mp -> {
                 stopVoicePlayer();
+                markVoiceHeard(utteranceId);
                 stopVoiceAnim(utteranceId);
             });
             voicePlayer.setOnErrorListener((mp, what, extra) -> {
@@ -9003,7 +9016,10 @@ public class MainActivity extends Activity {
         final String catId = sender != null ? sender.id
                 : (current != null ? current.id : "niannian");
         final int dur = durSec > 0 ? durSec : CatVoice.durationSec(text, catId);
-        final String voiceKey = catId + "_" + msgTime + "_" + msgIndex;
+        final String chatId = current != null ? current.id : catId;
+        final String voiceKey = chatId + "_" + msgIndex + "_"
+                + Integer.toHexString(text == null ? 0 : text.hashCode());
+        final String legacyVoiceKey = catId + "_" + msgTime + "_" + msgIndex;
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -9105,7 +9121,9 @@ public class MainActivity extends Activity {
         dotp.leftMargin = dp(6);
         dotp.topMargin = dp(6);
         dot.setLayoutParams(dotp);
-        boolean heard = prefs.getBoolean("voice_heard_" + voiceKey, false);
+        boolean heard = prefs.getBoolean("voice_heard_" + voiceKey, false)
+                || prefs.getBoolean("voice_heard_" + legacyVoiceKey, false);
+        voiceDots.put(voiceKey, dot);
         dot.setVisibility(heard ? View.GONE : View.VISIBLE);
 
         bubble.setOnClickListener(v -> {
@@ -9118,8 +9136,6 @@ public class MainActivity extends Activity {
             stopVoiceAnim(playingVoiceKey);
             playingVoiceKey = voiceKey;
             playingVoiceIcon = icon;
-            dot.setVisibility(View.GONE);
-            prefs.edit().putBoolean("voice_heard_" + voiceKey, true).apply();
             final int[] tick = {0};
             voiceAnim = new Runnable() {
                 @Override public void run() {
@@ -10114,9 +10130,10 @@ public class MainActivity extends Activity {
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
                 previousMessageTime(history));
         persona += CatPersona.antiRepeatPrompt(recentAssistantOf(history));
+        persona += shortTermPrompt(member, history);
         // 历史里标清每句话是谁说的：自己的放 assistant，其他人放 user 并带名字标记
         JSONArray transformed = new JSONArray();
-        int start = Math.max(0, history.length() - 30);
+        int start = Math.max(0, history.length() - 60);
         for (int i = start; i < history.length(); i++) {
             JSONObject o = history.optJSONObject(i);
             if (o == null) continue;
@@ -12569,6 +12586,28 @@ public class MainActivity extends Activity {
         return CatPersona.recentAssistant(roles, contents, 12);
     }
 
+
+    /** 短期上下文锁（最近对话复述），单聊/群聊共用。 */
+    private String shortTermPrompt(Contact c, JSONArray history) {
+        java.util.List<String> roles = new java.util.ArrayList<>();
+        java.util.List<String> contents = new java.util.ArrayList<>();
+        java.util.List<String> senders = new java.util.ArrayList<>();
+        if (history != null) for (int i = 0; i < history.length(); i++) {
+            JSONObject o = history.optJSONObject(i);
+            if (o == null) continue;
+            roles.add(o.optString("role", ""));
+            contents.add(o.optString("content", ""));
+            String sn = o.optString("senderName", "");
+            if (sn.isEmpty() && !o.optString("sender", "").isEmpty()) {
+                Contact s = contactById(o.optString("sender", ""));
+                if (s != null) sn = displayName(s);
+            }
+            senders.add(sn);
+        }
+        return CatPersona.shortTermContextPrompt(roles, contents, senders,
+                displayName(c));
+    }
+
     private String callApi(Contact c, JSONArray history) throws Exception {
         return callApi(c, history, "");
     }
@@ -12586,6 +12625,7 @@ public class MainActivity extends Activity {
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
                 previousMessageTime(history));
         persona += CatPersona.antiRepeatPrompt(recentAssistantOf(history));
+        persona += shortTermPrompt(c, history);
         String reply = chatAny(c, persona, visionHistory(history));
         maybeAutoMemory(c, history);
         String cleaned = cleanFor(c, reply);
@@ -16076,8 +16116,7 @@ public class MainActivity extends Activity {
             R.drawable.game_px_mushroom, R.drawable.game_px_planet, R.drawable.game_px_clover,
             R.drawable.game_px_gameboy};
 
-    // ===== 本周新关（2026-12-27 周日更新，共 5 关，机制各不同）=====
-    private static final String WEEKLY_ID = "20261227";
+    // ===== 特殊关（2026-12-27 新增 5 关，已并入各游戏关卡序列：翻翻乐10/11、2048·10、叠叠乐10、扫雷10，第9关后面往后加）=====
     private static final String[] WEEKLY_NAMES = {
             "翻翻乐 · 闪电偷看", "翻翻乐 · 连错洗牌", "2048 · 幸运四",
             "叠叠乐 · 窄塔挑战", "扫雷 · 无旗之夜"};
@@ -16088,17 +16127,6 @@ public class MainActivity extends Activity {
             "方块变窄开局，完美对齐长得更多，叠 14 层",
             "不能插旗，12 颗雷靠记忆挖完"};
 
-    private String weeklyKey(int n) { return "weekly" + WEEKLY_ID + "_" + n; }
-
-    private void startWeekly(int n) {
-        switch (n) {
-            case 1: showMemoryGame(3, 1); break;
-            case 2: showMemoryGame(2, 2); break;
-            case 3: show2048Game(3, 3); break;
-            case 4: showStackGame(3, 4); break;
-            default: showMineGame(3, 5); break;
-        }
-    }
 
     // 游戏厅定版色板（DESIGN-NOTES 第十一节）：灰蓝网感。怡宝不喜欢偏黄白的
     // 奶油底，弃暖奶白+豆沙粉；灰蓝底60/半透明浅蓝白毛玻璃卡30/淡蓝点缀10，
@@ -16775,49 +16803,6 @@ public class MainActivity extends Activity {
         hero.setOnClickListener(v -> { gamePop(hero); showCollection(); });
         box.addView(hero);
 
-        // 本周新关区块（每周日更新 5 关）
-        LinearLayout wSec = new LinearLayout(this);
-        wSec.setOrientation(LinearLayout.HORIZONTAL);
-        wSec.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams wsp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wsp.topMargin = dp(26); wsp.bottomMargin = dp(14);
-        wSec.setLayoutParams(wsp);
-        wSec.addView(tv("本周新关", 17, GAME_INK, true));
-        View wLine = new View(this);
-        wLine.setBackgroundColor(GAME_LINE);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, dp(1), 1);
-        wlp.leftMargin = dp(12); wlp.rightMargin = dp(12);
-        wLine.setLayoutParams(wlp);
-        wSec.addView(wLine);
-        wSec.addView(tv("12月27日更新 · 5 关", 13, GAME_MUTED, false));
-        box.addView(wSec);
-        for (int n = 1; n <= 5; n++) {
-            final int wn = n;
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackground(gameCard(GAME_GLASS, 20, GAME_LINE));
-            card.setPadding(dp(16), dp(13), dp(16), dp(13));
-            LinearLayout.LayoutParams wcp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            wcp.bottomMargin = dp(10);
-            card.setLayoutParams(wcp);
-            LinearLayout texts = new LinearLayout(this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            texts.setLayoutParams(new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            texts.addView(tv(WEEKLY_NAMES[n - 1] + "   "
-                    + starText(progStars(weeklyKey(n), 1)), 16, GAME_INK, true));
-            TextView rule = tv(WEEKLY_RULES[n - 1], 12, GAME_MUTED, false);
-            rule.setPadding(0, dp(3), 0, 0);
-            texts.addView(rule);
-            card.addView(texts);
-            card.addView(tv("去玩", 13, GAME_ACCENT_DEEP, true));
-            card.setOnClickListener(v -> { gamePop(card); startWeekly(wn); });
-            box.addView(card);
-        }
-
         // 区块标题行 + 细线
         LinearLayout secRow = new LinearLayout(this);
         secRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -16962,6 +16947,12 @@ public class MainActivity extends Activity {
     }
 
     private String gameStageRule(String game, int stage) {
+        // 特殊关已并入序列，选关页直接标名字和规则
+        if ("memory".equals(game) && stage == 10) return "闪电偷看 · " + WEEKLY_RULES[0];
+        if ("memory".equals(game) && stage == 11) return "连错洗牌 · " + WEEKLY_RULES[1];
+        if ("merge".equals(game) && stage == 10) return "幸运四 · " + WEEKLY_RULES[2];
+        if ("stack".equals(game) && stage == 10) return "窄塔挑战 · " + WEEKLY_RULES[3];
+        if ("mine".equals(game) && stage == 10) return "无旗之夜 · " + WEEKLY_RULES[4];
         switch (game) {
             case "memory": {
                 int cols = stage == 1 ? 3 : 4;
@@ -17150,7 +17141,7 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 小猫翻翻乐 ----------
-    private void showMemoryGame(int stage) { showMemoryGame(stage, 0); }
+    private void showMemoryGame(int stage) { showMemoryGame(stage, stage == 10 ? 1 : stage == 11 ? 2 : 0); }
 
     private void showMemoryGame(int stage, final int weekly) {
         final int level = Math.max(1, stage);
@@ -17176,13 +17167,11 @@ public class MainActivity extends Activity {
                 timeLimit > 0 ? timeLimit + " 秒" : "0 秒");
         LinearLayout stepPill = gameStatPill("步数上限", "0 / " + stepLimit);
         LinearLayout scorePill = gameStatPill("得分", "0");
-        final String bestKey = weekly > 0 ? "game_best_memory_weekly" + weekly
-                : "game_best_memory_stage_" + level;
-        int best = prefs.getInt(bestKey, weekly > 0 ? 0
-                : prefs.getInt("game_best_memory_" + Math.min(level - 1, 2), 0));
+        final String bestKey = "game_best_memory_stage_" + level;
+        int best = prefs.getInt(bestKey, prefs.getInt("game_best_memory_" + Math.min(level - 1, 2), 0));
         LinearLayout bestPill = gameStatPill("本关最佳", best > 0 ? best + " 秒" : "—");
         gameStatRow(content, timePill, stepPill, scorePill, bestPill);
-        if (weekly == 0) gameStageBar(content, "memory", level, idx -> showMemoryGame(idx));
+        gameStageBar(content, "memory", level, idx -> showMemoryGame(idx));
 
         int board = gameBoardDp();
         int cell = (board - dp(8) * (cols - 1)) / cols;
@@ -17292,20 +17281,16 @@ public class MainActivity extends Activity {
                             if (record) prefs.edit().putInt(bestKey, secs).apply();
                             int starCount = steps[0] <= pairs + 4 ? 3
                                     : steps[0] <= stepLimit - 3 ? 2 : 1;
-                            int sticker = weekly > 0
-                                    ? progClear(weeklyKey(weekly), 1, starCount)
-                                    : progClear("memory", level, starCount);
+                            int sticker = progClear("memory", level, starCount);
                             gameHandler.postDelayed(() -> {
                                 if (token != gameToken) return;
-                                gameCelebrate((weekly > 0 ? WEEKLY_NAMES[weekly - 1]
-                                                : "第 " + level + " 关") + "通关 " + starText(starCount),
+                                gameCelebrate(("第 " + level + " 关" + (weekly > 0 ? " · " + WEEKLY_NAMES[weekly - 1].split(" · ")[1] : "")) + "通关 " + starText(starCount),
                                         "用时 " + secs + " 秒 · " + steps[0] + " 步 · 得分 " + score[0]
                                                 + (record ? "\n新纪录！念念都看呆了" : "")
                                                 + (sticker >= 0 ? "\n掉落新贴纸「"
                                                         + GAME_STICKER_NAMES[sticker] + "」，已放进收集册" : ""),
-                                        weekly > 0 ? "再玩一次" : "下一关",
-                                        () -> { if (weekly > 0) showMemoryGame(level, weekly);
-                                                else showMemoryGame(level + 1); });
+                                        "下一关",
+                                        () -> showMemoryGame(level + 1));
                             }, 450);
                         }
                     } else {
@@ -17420,7 +17405,7 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 2048（纯数字） ----------
-    private void show2048Game(int stage) { show2048Game(stage, 0); }
+    private void show2048Game(int stage) { show2048Game(stage, stage == 10 ? 3 : 0); }
 
     private void show2048Game(int stage, final int weekly) {
         final int mergeStage = Math.max(1, stage);
@@ -17440,15 +17425,14 @@ public class MainActivity extends Activity {
 
         final int targetTile = weekly == 3 ? 512 : CatGames.mergeTargetTile(mergeStage);
         final int moveLimit = weekly == 3 ? 260 : CatGames.mergeMoveLimit(mergeStage);
-        final String bestKey = weekly > 0 ? "game_best_merge_weekly" + weekly
-                : "game_best_merge_stage_" + mergeStage;
+        final String bestKey = "game_best_merge_stage_" + mergeStage;
         LinearLayout scorePill = gameStatPill("得分", "0");
         int best = prefs.getInt(bestKey, 0);
         LinearLayout bestPill = gameStatPill("本关最佳", best > 0 ? String.valueOf(best) : "—");
         LinearLayout movePill = gameStatPill("步数上限", "0 / " + moveLimit);
         LinearLayout targetPill = gameStatPill("目标数字", String.valueOf(targetTile));
         gameStatRow(content, scorePill, movePill, targetPill, bestPill);
-        if (weekly == 0) gameStageBar(content, "merge", mergeStage, idx -> show2048Game(idx));
+        gameStageBar(content, "merge", mergeStage, idx -> show2048Game(idx));
 
         int boardPx = gameBoardDp();
         int cell = (boardPx - dp(16) - dp(8) * 3) / 4;
@@ -17563,17 +17547,14 @@ public class MainActivity extends Activity {
                 won[0] = true;
                 int starCount = moves[0] <= moveLimit * 0.55 ? 3
                         : moves[0] <= moveLimit * 0.8 ? 2 : 1;
-                int sticker = weekly > 0 ? progClear(weeklyKey(weekly), 1, starCount)
-                        : progClear("merge", mergeStage, starCount);
-                gameCelebrate((weekly > 0 ? WEEKLY_NAMES[weekly - 1]
-                                : "第 " + mergeStage + " 关") + "通关 " + starText(starCount),
+                int sticker = progClear("merge", mergeStage, starCount);
+                gameCelebrate(("第 " + mergeStage + " 关" + (weekly > 0 ? " · " + WEEKLY_NAMES[weekly - 1].split(" · ")[1] : "")) + "通关 " + starText(starCount),
                         "合成 " + targetTile + " 啦，用了 " + moves[0] + " / " + moveLimit
                                 + " 步，得分 " + score[0]
                                 + (sticker >= 0 ? "\n掉落新贴纸「"
                                         + GAME_STICKER_NAMES[sticker] + "」，已放进收集册" : ""),
-                        weekly > 0 ? "再玩一次" : "下一关",
-                        () -> { if (weekly > 0) show2048Game(mergeStage, weekly);
-                                else show2048Game(mergeStage + 1); });
+                        "下一关",
+                        () -> show2048Game(mergeStage + 1));
                 return;
             }
             if (!won[0] && moves[0] >= moveLimit) {
@@ -17673,7 +17654,7 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 叠叠乐（热门玩法复刻：移动方块点按落下，悬空切掉） ----------
-    private void showStackGame(int stage) { showStackGame(stage, 0); }
+    private void showStackGame(int stage) { showStackGame(stage, stage == 10 ? 4 : 0); }
 
     private void showStackGame(int stage, final int weekly) {
         final int level = Math.max(1, stage);
@@ -17681,8 +17662,7 @@ public class MainActivity extends Activity {
         final int token = gameToken;
         final int target = weekly == 4 ? 14 : CatGames.stackTargetLayers(level);
         final int mistakeLimit = weekly == 4 ? 3 : CatGames.stackMistakeLimit(level);
-        final String stageBestKey = weekly > 0 ? "game_best_stack_weekly" + weekly
-                : "game_best_stack_stage_" + level;
+        final String stageBestKey = "game_best_stack_stage_" + level;
         final int[] perfect = {0}, score = {0}, mistakes = {0};
         final boolean[] cleared = {false}, ended = {false}, paused = {false};
 
@@ -17692,7 +17672,7 @@ public class MainActivity extends Activity {
         int best = prefs.getInt("game_best_stack", 0);
         LinearLayout bestPill = gameStatPill("最高层", best > 0 ? String.valueOf(best) : "—");
         gameStatRow(content, layerPill, scorePill, perfectPill, bestPill);
-        if (weekly == 0) gameStageBar(content, "stack", level, idx -> showStackGame(idx));
+        gameStageBar(content, "stack", level, idx -> showStackGame(idx));
 
         final StackView stack = new StackView(this);
         if (weekly == 4) { stack.startRatio = 0.42f; stack.perfectGrowDp = 10; }
@@ -17729,9 +17709,8 @@ public class MainActivity extends Activity {
                         gameCelebrate("叠到 " + placed + " 层啦",
                                 "得分 " + score[0] + " · 完美对齐 " + perfect[0] + " 次"
                                         + (record ? "\n新纪录！塔尖的风景不错吧" : ""),
-                                weekly > 0 ? "再玩一次" : "下一关",
-                                () -> { if (weekly > 0) showStackGame(level, weekly);
-                                        else showStackGame(level + 1); });
+                                "下一关",
+                                () -> showStackGame(level + 1));
                     } else {
                         gameCelebrate("塔倒啦",
                                 "叠了 " + placed + " / " + target + " 层，得分 " + score[0]
@@ -17790,22 +17769,19 @@ public class MainActivity extends Activity {
                 int stageBest3 = prefs.getInt(stageBestKey, 0);
                 if (placed > stageBest3) prefs.edit()
                         .putInt(stageBestKey, placed).apply();
-                int sticker = weekly > 0 ? progClear(weeklyKey(weekly), 1, starCount)
-                        : progClear("stack", level, starCount);
+                int sticker = progClear("stack", level, starCount);
                 gameVibrate(60);
                 gameHandler.postDelayed(() -> gameVibrate(60), 140);
                 gameHandler.postDelayed(() -> gameVibrate(120), 300);
                 new android.app.AlertDialog.Builder(this)
-                        .setTitle((weekly > 0 ? WEEKLY_NAMES[weekly - 1]
-                                : "第 " + level + " 关") + "通关 " + starText(starCount))
+                        .setTitle(("第 " + level + " 关" + (weekly > 0 ? " · " + WEEKLY_NAMES[weekly - 1].split(" · ")[1] : "")) + "通关 " + starText(starCount))
                         .setMessage("叠满 " + target + " 层 · 得分 " + score[0]
                                 + " · 完美 " + perfect[0] + " 次 · 大失误 " + mistakes[0] + " 次"
                                 + (sticker >= 0 ? "\n掉落新贴纸「"
                                         + GAME_STICKER_NAMES[sticker] + "」，已放进收集册" : "")
                                 + "\n还可以继续往上叠，看看极限在哪")
-                        .setPositiveButton(weekly > 0 ? "再玩一次" : "下一关",
-                                (d, w) -> { if (weekly > 0) showStackGame(level, weekly);
-                                             else showStackGame(level + 1); })
+                        .setPositiveButton("下一关",
+                                (d, w) -> showStackGame(level + 1))
                         .setNeutralButton("继续叠高", (d, w) -> {
                             paused[0] = false;
                             say.setText("继续！塔尖见，叠多高算多高");
@@ -18011,7 +17987,7 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 小猫扫雷 ----------
-    private void showMineGame(int stage) { showMineGame(stage, 0); }
+    private void showMineGame(int stage) { showMineGame(stage, stage == 10 ? 5 : 0); }
 
     private void showMineGame(int stage, final int weekly) {
         final int level = Math.max(1, stage);
@@ -18020,8 +17996,7 @@ public class MainActivity extends Activity {
         final int rows = 9, cols = 9;
         final int mineCount = weekly == 5 ? 12 : CatGames.mineCount(level);
         final int timeLimit = weekly == 5 ? 240 : CatGames.mineTimeLimit(level);
-        final String bestKey = weekly > 0 ? "game_best_mine_weekly" + weekly
-                : "game_best_mine_stage_" + level;
+        final String bestKey = "game_best_mine_stage_" + level;
         final boolean[][] mine = new boolean[1][];
         final boolean[] revealed = new boolean[rows * cols];
         final boolean[] flagged = new boolean[rows * cols];
@@ -18031,11 +18006,10 @@ public class MainActivity extends Activity {
 
         LinearLayout timePill = gameStatPill("剩余时间", timeLimit + " 秒");
         LinearLayout minePill = gameStatPill("剩余雷", String.valueOf(mineCount));
-        int best = prefs.getInt(bestKey,
-                weekly > 0 ? 0 : prefs.getInt("game_best_mine_0", 0));
+        int best = prefs.getInt(bestKey, prefs.getInt("game_best_mine_0", 0));
         LinearLayout bestPill = gameStatPill("本关最佳", best > 0 ? best + " 秒" : "—");
         gameStatRow(content, timePill, minePill, bestPill);
-        if (weekly == 0) gameStageBar(content, "mine", level, idx -> showMineGame(idx));
+        gameStageBar(content, "mine", level, idx -> showMineGame(idx));
 
         int boardPx = gameBoardDp();
         int cell = (boardPx - dp(4) * (cols - 1)) / cols;
@@ -18135,20 +18109,16 @@ public class MainActivity extends Activity {
                         boolean record = oldBest == 0 || secs < oldBest;
                         if (record) prefs.edit().putInt(bestKey, secs).apply();
                         int starCount = secs <= timeLimit * 0.4 ? 3 : secs <= timeLimit * 0.7 ? 2 : 1;
-                        int sticker = weekly > 0
-                                ? progClear(weeklyKey(weekly), 1, starCount)
-                                : progClear("mine", level, starCount);
+                        int sticker = progClear("mine", level, starCount);
                         gameHandler.postDelayed(() -> {
                             if (token != gameToken) return;
-                            gameCelebrate((weekly > 0 ? WEEKLY_NAMES[weekly - 1]
-                                            : "第 " + level + " 关") + "通关 " + starText(starCount),
+                            gameCelebrate(("第 " + level + " 关" + (weekly > 0 ? " · " + WEEKLY_NAMES[weekly - 1].split(" · ")[1] : "")) + "通关 " + starText(starCount),
                                     "用时 " + secs + " 秒，一颗雷都没踩"
                                             + (record ? "\n新纪录！逻辑大师怡宝" : "")
                                             + (sticker >= 0 ? "\n掉落新贴纸「"
                                                     + GAME_STICKER_NAMES[sticker] + "」，已放进收集册" : ""),
-                                    weekly > 0 ? "再玩一次" : "下一关",
-                                    () -> { if (weekly > 0) showMineGame(level, weekly);
-                                            else showMineGame(level + 1); });
+                                    "下一关",
+                                    () -> showMineGame(level + 1));
                         }, 450);
                     }
                 });

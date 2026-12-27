@@ -206,7 +206,7 @@ public class ApiClient {
 
         JSONArray messages = new JSONArray();
         messages.put(new JSONObject().put("role", "system").put("content", systemPrompt));
-        int start = Math.max(0, history.length() - 20);
+        int start = Math.max(0, history.length() - 60);
         for (int i = start; i < history.length(); i++) {
             JSONObject o = history.optJSONObject(i);
             if (o == null) continue;

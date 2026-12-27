@@ -1243,10 +1243,11 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 + "不查岗不控制她，她不回也没关系。"
                 + TimeSense.proactivePrompt(now, lastTime)
                 + (extraPrompt == null ? "" : extraPrompt)
-                + CatPersona.antiRepeatPrompt(recentAssistant(prefs, historyId));
+                + CatPersona.antiRepeatPrompt(recentAssistant(prefs, historyId))
+                + shortTermPrompt(prefs, historyId, baseName);
         // 带最近几条并标发送时间：昨天的话题只能问后续，不能当今天继续。
         JSONArray hist = new JSONArray();
-        int start = Math.max(0, stored.length() - (extraPrompt == null ? 8 : 12));
+        int start = Math.max(0, stored.length() - (extraPrompt == null ? 24 : 32));
         for (int i = start; i < stored.length(); i++) {
             JSONObject o = stored.optJSONObject(i);
             if (o == null) continue;
@@ -1285,6 +1286,24 @@ public class ProactiveReceiver extends BroadcastReceiver {
         return cleaned;
     }
 
+
+
+    /** 短期上下文锁：主动消息也先看最近聊了什么，刚聊过的不重复问。 */
+    private String shortTermPrompt(SharedPreferences prefs, String historyId,
+                                   String selfName) {
+        java.util.List<String> roles = new java.util.ArrayList<>();
+        java.util.List<String> contents = new java.util.ArrayList<>();
+        try {
+            JSONArray stored = new JSONArray(prefs.getString("history_" + historyId, "[]"));
+            for (int i = 0; i < stored.length(); i++) {
+                JSONObject o = stored.optJSONObject(i);
+                if (o == null) continue;
+                roles.add(o.optString("role", ""));
+                contents.add(o.optString("content", ""));
+            }
+        } catch (Exception ignored) {}
+        return CatPersona.shortTermContextPrompt(roles, contents, selfName);
+    }
 
     /** 取这只猫最近说过的话（防重复用）。 */
     private java.util.List<String> recentAssistant(SharedPreferences prefs, String historyId) {

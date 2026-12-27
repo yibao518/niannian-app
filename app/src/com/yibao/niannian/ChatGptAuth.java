@@ -284,7 +284,7 @@ public class ChatGptAuth {
             prefs.edit().putString("siwc_model", model).apply();
         }
         JSONArray input = new JSONArray();
-        int start = Math.max(0, history.length() - 20);
+        int start = Math.max(0, history.length() - 60);
         for (int i = start; i < history.length(); i++) {
             JSONObject o = history.optJSONObject(i);
             if (o == null) continue;

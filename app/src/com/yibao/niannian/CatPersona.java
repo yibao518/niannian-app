@@ -444,6 +444,49 @@ final class CatPersona {
         return sb.toString();
     }
 
+
+    /** 短期上下文锁：把最近对话复述进提示末尾，刚聊过的不许装没聊过。
+     *  事故：念念刚推荐黄焖鸡、怡宝说吃完了，转头又问「黄焖鸡吃没吃过」。 */
+    static String shortTermContextPrompt(List<String> roles, List<String> contents,
+                                         String selfName) {
+        return shortTermContextPrompt(roles, contents, null, selfName);
+    }
+
+    static String shortTermContextPrompt(List<String> roles, List<String> contents,
+                                         List<String> senders, String selfName) {
+        StringBuilder sb = new StringBuilder(
+                "\n【短期记忆·重要】下面是你们最近刚聊的原话，回复前先看完再开口："
+                + "你刚推荐/提过的事、她刚回答过的事，都不许当没发生过重新问一遍"
+                + "（比如你刚推荐了黄焖鸡、她说吃完了，就不许再问黄焖鸡吃没吃过，"
+                + "要接她的话往下聊）；她刚说的状态（吃完了/点好了/在忙）以最新一条为准，"
+                + "不要倒回去问前面的问题；换了对象或隔了很久的新情况可以正常问。");
+        if (roles != null && contents != null) {
+            java.util.List<String> lines = new ArrayList<>();
+            for (int i = Math.min(roles.size(), contents.size()) - 1;
+                    i >= 0 && lines.size() < 16; i--) {
+                String c = contents.get(i);
+                if (c == null || c.trim().isEmpty()) continue;
+                if (c.startsWith("[图片") || c.startsWith("[视频]")
+                        || c.startsWith("[语音")) continue;
+                String one = c.replaceAll("\\s+", " ").trim();
+                if (one.length() > 60) one = one.substring(0, 60);
+                if ("system".equals(roles.get(i))) continue;
+                String sender = senders != null && i < senders.size()
+                        ? senders.get(i) : "";
+                String who = "assistant".equals(roles.get(i))
+                        ? (sender != null && !sender.isEmpty() ? sender
+                                : (selfName == null || selfName.isEmpty() ? "你" : selfName))
+                        : "怡宝";
+                lines.add(0, who + "：" + one);
+            }
+            if (!lines.isEmpty()) {
+                sb.append("最近聊的：");
+                for (String l : lines) sb.append("「").append(l).append("」");
+            }
+        }
+        return sb.toString();
+    }
+
     /** 从历史 JSON 里取最近的 assistant 文本（调用方传入已解析的列表时用）。 */
     static List<String> recentAssistant(List<String> roles, List<String> contents, int max) {
         List<String> out = new ArrayList<>();
