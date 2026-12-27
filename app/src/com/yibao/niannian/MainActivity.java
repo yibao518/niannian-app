@@ -9131,7 +9131,7 @@ public class MainActivity extends Activity {
         TextView durTv = tv(dur + "″", 15, TEXT, false);
         bubble.addView(durTv);
 
-        final TextView transcript = tv(text, 14, GREY, false);
+        final TextView transcript = tv(CatPersona.cleanGrammar(text), 14, GREY, false);
         transcript.setPadding(dp(4), dp(6), dp(4), 0);
         transcript.setMaxWidth(dp(262));
         transcript.setSingleLine(false);
@@ -9189,7 +9189,7 @@ public class MainActivity extends Activity {
                 }
             };
             voiceHandler.post(voiceAnim);
-            speakWithCatVoice(text, catId, voiceKey, null, null, null);
+            speakWithCatVoice(CatPersona.cleanGrammar(text), catId, voiceKey, null, null, null);
         });
         bubble.setOnLongClickListener(v -> {
             String[] actions = {transcript.getVisibility() == View.VISIBLE
@@ -10470,8 +10470,9 @@ public class MainActivity extends Activity {
     private java.util.List<String> splitReply(String reply) {
         java.util.List<String> out = new java.util.ArrayList<>();
         if (reply == null) return out;
-        reply = CatPersona.cleanPlaceholders(
-                CatPersona.normalizeMarkers(TimeSense.stripMeta(reply)));
+        // 显示层也清洗我字病句，旧消息重进聊天同样修好
+        reply = CatPersona.cleanGrammar(CatPersona.cleanPlaceholders(
+                CatPersona.normalizeMarkers(TimeSense.stripMeta(reply))));
         for (String part : reply.split("\\|\\|\\||\\n+")) {
             String t = part.trim();
             if (t.isEmpty()) continue;
