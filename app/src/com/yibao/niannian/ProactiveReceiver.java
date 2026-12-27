@@ -420,7 +420,8 @@ public class ProactiveReceiver extends BroadcastReceiver {
     private static void drawAndPlan(Context ctx, SharedPreferences prefs,
                                     String catId, String reason) {
         long now = System.currentTimeMillis();
-        Random rnd = new Random();
+        long seed = now ^ (catId == null ? 0 : catId.hashCode());
+        Random rnd = new Random(seed); // 可复现：种子落盘，日志能回答为什么这个时候
         int card = rnd.nextInt(78);
         boolean reversed = rnd.nextBoolean();
         boolean nightActive = isNight(now);
@@ -433,6 +434,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 .putString("tarot_plan_card", cardName)
                 .putInt("tarot_plan_minutes", mins)
                 .putLong("tarot_plan_drawn_at", now)
+                .putLong("tarot_plan_seed", seed)
                 .putInt("tarot_plan_postpones", 0)
                 .putString("tarot_plan_mood", tarotMood(card, reversed))
                 .putString("tarot_plan_snapshot", tarotSnapshot(prefs, catId))

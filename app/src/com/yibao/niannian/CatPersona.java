@@ -1757,4 +1757,38 @@ final class CatPersona {
                 return base;
         }
     }
+
+    // ===== Hermes 教学任务落地（v7.94）：三态转文字/不附和/单聊克制 =====
+    /** 转文字三态：完整原文；空=失败不空回；长语音只有短文本=部分成功提示。 */
+    static String transcriptDisplay(String text, int durSec) {
+        String t = cleanGrammar(text == null ? "" : text).trim();
+        if (t.isEmpty()) return "这条语音的文字没保存好，点气泡再听一遍吧。";
+        if (durSec >= 8 && t.length() < 4) return t + "（可能没转完，点气泡听原声）";
+        return t;
+    }
+    /** 纯附和判废：同意/没错/也对式短句不算讨论。 */
+    static boolean isPureEcho(String reply) {
+        String raw = reply == null ? "" : reply;
+        if (raw.contains("?") || raw.contains("？") || raw.contains("然后呢")
+                || raw.contains("后来呢") || raw.contains("接着说")) return false;
+        String n = raw.replaceAll("[\\s，。！？、…~～哈哈哈诶呀]", "");
+        return n.matches("^(好|好的|对|嗯|行|行吧|知道了|同意|没错|也对|对呀|是呀|就是|附议|我也觉得|说得对|对对对|嗯嗯对).*")
+                && n.length() <= 12;
+    }
+    /** 单聊克制：最多4个气泡、单泡过长截到完整短句，不写一大段。 */
+    static String trimSingleChat(String reply) {
+        if (reply == null) return "";
+        StringBuilder sb = new StringBuilder(); int bubbles = 0;
+        for (String line : reply.split("\n")) {
+            String t = line.trim(); if (t.isEmpty()) continue;
+            if (bubbles >= 4) break;
+            if (!t.startsWith("[表情包:") && t.length() > 70) {
+                int cut = Math.max(t.lastIndexOf('。', 69), t.lastIndexOf('，', 69));
+                t = t.substring(0, cut > 30 ? cut + 1 : 69) + (cut > 30 ? "" : "…");
+            }
+            if (sb.length() > 0) sb.append("\n");
+            sb.append(t); bubbles++;
+        }
+        return sb.toString();
+    }
 }

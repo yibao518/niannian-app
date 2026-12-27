@@ -9427,7 +9427,7 @@ public class MainActivity extends Activity {
         TextView durTv = tv(dur + "″", 15, TEXT, false);
         bubble.addView(durTv);
 
-        final TextView transcript = tv(CatPersona.cleanGrammar(text), 14, GREY, false);
+        final TextView transcript = tv(CatPersona.transcriptDisplay(text, dur), 14, GREY, false);
         transcript.setPadding(dp(4), dp(6), dp(4), 0);
         transcript.setMaxWidth(dp(262));
         transcript.setSingleLine(false);
@@ -10500,6 +10500,7 @@ public class MainActivity extends Activity {
 
     /** 本轮已说相似度：归一化后二元组重叠过高判撞话（Hermes建议）。 */
     private boolean saidSimilar(java.util.Set<String> said, String reply) {
+        if (CatPersona.isPureEcho(reply)) return true; // 纯附和不算讨论，换人设句
         String n = normSaid(reply);
         if (n.isEmpty()) return true;
         for (String o : said) {
@@ -13150,6 +13151,7 @@ public class MainActivity extends Activity {
         // 串人设或重复最近短句/句式：换本地防重复池接话
         if (cleaned != null && CatPersona.isRepeatOfRecent(cleaned, recentAssistantOf(history)))
             cleaned = null;
+        if (cleaned != null) cleaned = CatPersona.trimSingleChat(cleaned);
         return cleaned != null ? cleaned
                 : CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c), false,
                         recentAssistantOf(history), new Random());
