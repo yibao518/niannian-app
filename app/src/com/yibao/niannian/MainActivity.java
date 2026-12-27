@@ -470,7 +470,30 @@ public class MainActivity extends Activity {
     private View plusButtonView;
     private LinearLayout chatRoot;
     private String quoteText = "";
+    private String quoteSenderName = "";
+    private String quoteSenderId = "";
+    private long quoteMsgTime = 0;
+    private int quoteMsgIndex = -1;
     private View quoteBarView;
+    // 渲染气泡时临时带的引用（微信式灰色引用块，点击跳转原消息）
+    private String bubbleQuoteName = "";
+    private String bubbleQuoteText = "";
+    private long bubbleQuoteTime = 0;
+    private int bubbleQuoteIndex = -1;
+
+    /** 一条引用指向谁的哪句话。 */
+    private static class QuoteRef {
+        String senderId = "", senderName = "", text = "";
+        long time = 0; int index = -1;
+        QuoteRef() {}
+        QuoteRef(String id, String name, String text, long time, int index) {
+            this.senderId = id == null ? "" : id;
+            this.senderName = name == null ? "" : name;
+            this.text = text == null ? "" : text;
+            this.time = time; this.index = index;
+        }
+        boolean valid() { return !text.isEmpty(); }
+    }
     private String profileOrigin = "contacts"; // contacts/chat/chatinfo/moments
     private Contact chatReturnContact;
     private String currentTab = "wechat";
@@ -616,8 +639,24 @@ public class MainActivity extends Activity {
             try { iv.setImageURI(Uri.parse(uri)); } catch (Exception ignored) {}
             if (iv.getDrawable() == null) iv.setImageResource(c.avatar);
         }
-        iv.setContentDescription(displayName(c) + "的头像，点击查看大图");
+        iv.setContentDescription(displayName(c) + "的头像，点击查看大图"
+                + (isGroup(current) && "chat".equals(screen) ? "，长按艾特" : ""));
         iv.setOnClickListener(v -> showAvatarLightbox(c));
+        // 群聊里长按头像艾特谁（微信同款）；单击仍看大图
+        iv.setOnLongClickListener(v -> {
+            if (!isGroup(current) || !"chat".equals(screen) || input == null
+                    || isGroup(c)) return false;
+            String at = "@" + displayName(c) + " ";
+            int pos = Math.max(0, input.getSelectionStart());
+            String cur = input.getText().toString();
+            String ins = (pos > 0 && !Character.isWhitespace(cur.charAt(pos - 1))
+                    ? " " : "") + at;
+            input.getText().insert(pos, ins);
+            input.setSelection(pos + ins.length());
+            input.requestFocus();
+            showKeyboard();
+            return true;
+        });
         return iv;
     }
 
@@ -882,7 +921,8 @@ public class MainActivity extends Activity {
             android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, c.id.hashCode(), intent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT
                             | android.app.PendingIntent.FLAG_IMMUTABLE);
-            String body = text.replaceAll("\\[表情包:[^\\]]+\\]", "[表情]")
+            String body = (isGroup(c) && mentionsMe(text) ? "[有人@我] " : "")
+                    + text.replaceAll("\\[表情包:[^\\]]+\\]", "[表情]")
                     .replaceAll("\\[画图:[\\s\\S]*?\\]", "[图片]");
             if (body.length() > 60) body = body.substring(0, 60) + "…";
             android.app.Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
@@ -965,7 +1005,21 @@ public class MainActivity extends Activity {
         if (content.startsWith("[图片")) return senderPrefix + "[图片]";
         java.util.List<String> parts = splitReply(
                 content.replaceAll("\\[画图:[\\s\\S]*?\\]", ""));
-        return senderPrefix + (parts.isEmpty() ? "[图片]" : parts.get(parts.size() - 1));
+        String atPrefix = "";
+        if (isGroup(c) && unreadOf(c) > 0) {
+            JSONArray hh = history(c.id);
+            long lr = prefs.getLong("last_read_" + c.id, 0);
+            for (int i = 0; i < hh.length(); i++) {
+                JSONObject oo = hh.optJSONObject(i);
+                if (oo != null && "assistant".equals(oo.optString("role"))
+                        && oo.optLong("time", 0) > lr
+                        && mentionsMe(oo.optString("content", ""))) {
+                    atPrefix = "[有人@我] "; break;
+                }
+            }
+        }
+        return atPrefix + senderPrefix
+                + (parts.isEmpty() ? "[图片]" : parts.get(parts.size() - 1));
     }
 
     private int totalUnread() {
@@ -6216,9 +6270,134 @@ public class MainActivity extends Activity {
         panel.addView(row);
         return panel;
     }
+    /** 引用摘要：表情/图片/视频/语音显示占位，文字截断。 */
+    private String quoteSummary(String text) {
+        if (text == null) return "";
+        String q = text.replaceAll("\\[表情包:[^\\]]+\\]", "[表情]")
+                .replaceAll("\\[图片表情\\]\\S*", "[表情]")
+                .replaceAll("\\[图片\\][^ ]*", "[图片]")
+                .replaceAll("\\[视频\\]\\S*", "[视频]")
+                .replaceAll("\\|{2,}", " ").replace("\n", " ").trim();
+        return q.length() > 60 ? q.substring(0, 60) + "…" : q;
+    }
+
+    private void putQuote(JSONObject o, QuoteRef q) {
+        if (q == null || !q.valid()) return;
+        try {
+            o.put("quoteSenderId", q.senderId);
+            o.put("quoteSenderName", q.senderName);
+            o.put("quoteText", q.text);
+            o.put("quoteTime", q.time);
+            o.put("quoteIndex", q.index);
+        } catch (Exception ignored) {}
+    }
+
+    private QuoteRef quoteOf(JSONObject o) {
+        if (o == null) return null;
+        String qt = o.optString("quoteText", "");
+        if (!qt.isEmpty()) return new QuoteRef(o.optString("quoteSenderId", ""),
+                o.optString("quoteSenderName", ""), qt,
+                o.optLong("quoteTime", 0), o.optInt("quoteIndex", -1));
+        // 旧版引用拼在正文「…」\n 里：显示时拆成引用块
+        String content = o.optString("content", "");
+        if (content.startsWith("「")) {
+            int end = content.indexOf("」\n");
+            if (end > 1) return new QuoteRef("", "",
+                    content.substring(1, end), 0, -1);
+        }
+        return null;
+    }
+
+    private String stripLegacyQuote(String content) {
+        if (content != null && content.startsWith("「")) {
+            int end = content.indexOf("」\n");
+            if (end > 1) return content.substring(end + 2);
+        }
+        return content == null ? "" : content;
+    }
+
+    private void setBubbleQuote(QuoteRef q) {
+        bubbleQuoteName = q == null ? "" : q.senderName;
+        bubbleQuoteText = q == null ? "" : q.text;
+        bubbleQuoteTime = q == null ? 0 : q.time;
+        bubbleQuoteIndex = q == null ? -1 : q.index;
+    }
+
+    /** 微信式引用块：气泡下方灰块「名字：原话」，点击跳转原消息并高亮。 */
+    private View wrapWithQuote(View content, boolean mine, String qName,
+                               String qText, long qTime, int qIndex) {
+        if (qText == null || qText.isEmpty()) return content;
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(mine ? Gravity.END : Gravity.START);
+        col.addView(content);
+        String label = (qName == null || qName.isEmpty() ? "" : qName + "：")
+                + quoteSummary(qText);
+        TextView qv = tv(label, 13, GREY, false);
+        qv.setMaxWidth(dp(262));
+        qv.setMaxLines(2);
+        qv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        qv.setBackground(round(glassTheme()
+                ? Color.argb(170, 238, 242, 245) : Color.rgb(240, 240, 240), 6));
+        qv.setPadding(dp(9), dp(6), dp(9), dp(6));
+        LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qp.topMargin = dp(4);
+        qv.setLayoutParams(qp);
+        qv.setContentDescription("引用" + label + "，点击跳转原消息");
+        qv.setOnClickListener(v -> jumpToQuoted(qTime, qIndex, qText));
+        col.addView(qv);
+        return col;
+    }
+
+    /** 点引用块跳回原消息：按时间+下标定位行，滚动并闪烁高亮。 */
+    private void jumpToQuoted(long qTime, int qIndex, String qText) {
+        if (msgBox == null || msgScroll == null) return;
+        View target = null;
+        if (qTime > 0) {
+            // 删除消息会让下标平移：先按时间在当前历史里重定位下标，再精确匹配行
+            int curIndex = qIndex;
+            if (current != null) {
+                JSONArray hh = history(current.id);
+                for (int i = 0; i < hh.length(); i++) {
+                    JSONObject o = hh.optJSONObject(i);
+                    if (o != null && o.optLong("time", 0) == qTime) { curIndex = i; break; }
+                }
+            }
+            for (int i = 0; i < msgBox.getChildCount(); i++) {
+                Object tag = msgBox.getChildAt(i).getTag();
+                if (tag != null && tag.toString().equals("msg:" + qTime + ":" + curIndex)) {
+                    target = msgBox.getChildAt(i); break;
+                }
+            }
+        }
+        if (target == null) { toast("原消息找不到了"); return; }
+        final View tv2 = target;
+        msgScroll.post(() -> {
+            msgScroll.smoothScrollTo(0, Math.max(0, tv2.getTop() - dp(90)));
+            int[] flashes = {0};
+            Runnable flash = new Runnable() {
+                public void run() {
+                    tv2.setBackgroundColor(flashes[0] % 2 == 0
+                            ? Color.rgb(255, 243, 180) : Color.TRANSPARENT);
+                    if (++flashes[0] < 6) tv2.postDelayed(this, 260);
+                    else tv2.setBackgroundColor(Color.TRANSPARENT);
+                }
+            };
+            flash.run();
+        });
+    }
+
     /** 微信引用：输入框上方引用条，可取消，发送时带上引用。 */
-    private void showQuoteBar(String text) {
+    private void showQuoteBar(String text) { showQuoteBar(text, "", "", 0, -1); }
+
+    private void showQuoteBar(String text, String senderName, String senderId,
+                              long msgTime, int msgIndex) {
         quoteText = text;
+        quoteSenderName = senderName == null ? "" : senderName;
+        quoteSenderId = senderId == null ? "" : senderId;
+        quoteMsgTime = msgTime;
+        quoteMsgIndex = msgIndex;
         if (quoteBarView != null && quoteBarView.getParent() != null)
             ((ViewGroup) quoteBarView.getParent()).removeView(quoteBarView);
         LinearLayout bar = new LinearLayout(this);
@@ -6226,11 +6405,10 @@ public class MainActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(glassTheme() ? Color.argb(200, 248, 251, 253) : Color.rgb(240,240,240));
         bar.setPadding(dp(14), dp(7), dp(8), dp(7));
-        String q = text.replaceAll("\\[表情包:[^\\]]+\\]", "[表情]")
-                .replaceAll("\\[图片[^\\]]*\\][^ ]*", "[图片]")
-                .replaceAll("\\[视频\\]\\S*", "[视频]");
+        String q = quoteSummary(text);
         if (q.length() > 42) q = q.substring(0, 42) + "…";
-        TextView t = tv("引用：" + q, 13, GREY, false);
+        TextView t = tv("引用" + (quoteSenderName.isEmpty() ? "" : " " + quoteSenderName)
+                + "：" + q, 13, GREY, false);
         t.setSingleLine(true);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.addView(t);
@@ -6248,7 +6426,8 @@ public class MainActivity extends Activity {
         showKeyboard();
     }
     private void clearQuote() {
-        quoteText = "";
+        quoteText = ""; quoteSenderName = ""; quoteSenderId = "";
+        quoteMsgTime = 0; quoteMsgIndex = -1;
         if (quoteBarView != null && quoteBarView.getParent() != null)
             ((ViewGroup) quoteBarView.getParent()).removeView(quoteBarView);
         quoteBarView = null;
@@ -7143,6 +7322,10 @@ public class MainActivity extends Activity {
 
     private void sendSticker(Contact c, String name) {
         String content = "[表情包:" + name + "]";
+        QuoteRef sentQuote = quoteText.isEmpty() ? null
+                : new QuoteRef(quoteSenderId, quoteSenderName, quoteText,
+                        quoteMsgTime, quoteMsgIndex);
+        clearQuote();
         JSONArray h = history(c.id);
         final long sentTime = System.currentTimeMillis();
         try {
@@ -7150,14 +7333,16 @@ public class MainActivity extends Activity {
             o.put("role", "user");
             o.put("content", content);
             o.put("time", sentTime);
+            putQuote(o, sentQuote);
             h.put(o);
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
         final int sentIndex = h.length() - 1;
         bubbleMsgIndex = sentIndex; bubbleMsgTime = sentTime;
+        setBubbleQuote(sentQuote);
         addBubble(true, content, false);
         addReadLabel(false, true);
-        if (isGroup(c)) { groupReply(c, "表情包"); return; }
+        if (isGroup(c)) { groupReply(c, "表情包", sentQuote); return; }
         TextView typing = addBubble(false, "正在输入…", true);
         new Thread(() -> {
             String reply;
@@ -8049,6 +8234,40 @@ public class MainActivity extends Activity {
         root.addView(msgFrame);
 
         JSONArray h = history(c.id);
+        if (isGroup(c)) {
+            long atTime = 0; int atIndex = -1; String atWho = "";
+            for (int i = 0; i < h.length(); i++) {
+                JSONObject o = h.optJSONObject(i);
+                if (o == null || !"assistant".equals(o.optString("role"))) continue;
+                long t = o.optLong("time", 0);
+                String content = o.optString("content", "");
+                if (t > prevRead && (content.contains("@怡宝")
+                        || content.contains("@" + myGroupNick())
+                        || content.contains("@所有人"))) {
+                    atTime = t; atIndex = i; atWho = o.optString("senderName", "");
+                }
+            }
+            if (atTime > 0) {
+                final long fAtTime = atTime; final int fAtIndex = atIndex;
+                TextView pill = tv((atWho.isEmpty() ? "有人" : atWho) + " @了你 ↑",
+                        13, glassTheme() ? GLASS_DEEP : GREEN, true);
+                pill.setGravity(Gravity.CENTER);
+                pill.setBackground(glassTheme() ? glassDrawable(16, 235) : round(Color.WHITE, 16));
+                pill.setElevation(dp(4));
+                pill.setPadding(dp(14), dp(7), dp(14), dp(7));
+                FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                pp.topMargin = dp(10);
+                pill.setLayoutParams(pp);
+                pill.setOnClickListener(v -> {
+                    jumpToQuoted(fAtTime, fAtIndex, "");
+                    pill.setVisibility(View.GONE);
+                });
+                msgFrame.addView(pill);
+            }
+        }
         int locateChild = -1;
         if (h.length() == 0) {
             if (isGroup(c) && !groupMembers().isEmpty())
@@ -8072,7 +8291,8 @@ public class MainActivity extends Activity {
                         addSystemLabel(o.optString("content"));
                     } else if ("user".equals(o.optString("role"))) {
                         bubbleMsgIndex = i; bubbleMsgTime = t;
-                        addBubble(true, o.optString("content"), false);
+                        setBubbleQuote(quoteOf(o));
+                        addBubble(true, stripLegacyQuote(o.optString("content")), false);
                         boolean read = false;
                         for (int j = i + 1; j < h.length(); j++) {
                             JSONObject n = h.optJSONObject(j);
@@ -8084,12 +8304,18 @@ public class MainActivity extends Activity {
                                 ? contactById(o.optString("sender")) : null;
                         if (o.optBoolean("voice", false)) {
                             bubbleMsgIndex = i; bubbleMsgTime = t;
+                            setBubbleQuote(quoteOf(o));
                             addVoiceBubble(o.optString("content"),
                                     o.optInt("voiceDur", 0), sender);
-                        } else for (String part : splitReply(o.optString("content")
-                                .replaceAll("\\[画图:[\\s\\S]*?\\]", ""))) {
-                            bubbleMsgIndex = i; bubbleMsgTime = t;
-                            addBubble(false, part, false, sender);
+                        } else {
+                            java.util.List<String> parts = splitReply(
+                                    stripLegacyQuote(o.optString("content"))
+                                    .replaceAll("\\[画图:[\\s\\S]*?\\]", ""));
+                            for (int pi = 0; pi < parts.size(); pi++) {
+                                bubbleMsgIndex = i; bubbleMsgTime = t;
+                                setBubbleQuote(pi == 0 ? quoteOf(o) : null);
+                                addBubble(false, parts.get(pi), false, sender);
+                            }
                         }
                         // 对面的消息也标已读/未读：上次打开前没看过的是未读，看过变已读
                         addReadLabel(t == 0 || t <= prevRead, false);
@@ -8271,7 +8497,11 @@ public class MainActivity extends Activity {
         final Contact sender = bubbleSender;
         final int msgIndex = bubbleMsgIndex;
         final long msgTime = bubbleMsgTime;
+        final String qName = bubbleQuoteName, qText = bubbleQuoteText;
+        final long qTime = bubbleQuoteTime;
+        final int qIndex = bubbleQuoteIndex;
         bubbleMsgIndex = -1; bubbleMsgTime = 0;
+        setBubbleQuote(null);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(mine ? Gravity.END : Gravity.START);
@@ -8279,6 +8509,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rp.bottomMargin = dp(8);
         row.setLayoutParams(rp);
+        if (msgTime > 0) row.setTag("msg:" + msgTime + ":" + msgIndex);
 
         if (text != null && text.startsWith("[表情包:") && text.endsWith("]")) {
             String name = text.substring(5, text.length() - 1).trim();
@@ -8292,7 +8523,7 @@ public class MainActivity extends Activity {
             img.setOnClickListener(v -> previewSticker(null, name));
             img.setOnLongClickListener(v -> { showMessageMenu(text, mine, msgIndex, msgTime); return true; });
             if (mine) {
-                row.addView(img);
+                row.addView(wrapWithQuote(img, true, qName, qText, qTime, qIndex));
                 ImageView av = avatarView(R.drawable.avatar_yibao, 40);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.leftMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
@@ -8300,7 +8531,8 @@ public class MainActivity extends Activity {
                 ImageView av = avatarView(sender != null ? sender : current, 40);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.rightMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
-                row.addView(wrapGroupNick(img, sender));
+                row.addView(wrapGroupNick(
+                        wrapWithQuote(img, false, qName, qText, qTime, qIndex), sender));
             }
             msgBox.addView(row);
             scrollBottom();
@@ -8343,7 +8575,7 @@ public class MainActivity extends Activity {
             cell.setOnClickListener(v -> playChatVideo(vpath));
             cell.setOnLongClickListener(v -> { showMessageMenu(text, mine, msgIndex, msgTime); return true; });
             if (mine) {
-                row.addView(cell);
+                row.addView(wrapWithQuote(cell, true, qName, qText, qTime, qIndex));
                 ImageView av = avatarView(R.drawable.avatar_yibao, 40);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.leftMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
@@ -8351,7 +8583,7 @@ public class MainActivity extends Activity {
                 ImageView av = avatarView(sender != null ? sender : current, 40);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.rightMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
-                row.addView(wrapGroupNick(cell, sender));
+                row.addView(wrapGroupNick(wrapWithQuote(cell, false, qName, qText, qTime, qIndex), sender));
             }
             msgBox.addView(row);
             scrollBottom();
@@ -8369,7 +8601,7 @@ public class MainActivity extends Activity {
                     imgSrc.startsWith("/") ? Uri.fromFile(new java.io.File(imgSrc)).toString() : imgSrc));
             img.setOnLongClickListener(v -> { showMessageMenu(text, mine, msgIndex, msgTime); return true; });
             if (mine) {
-                row.addView(img);
+                row.addView(wrapWithQuote(img, true, qName, qText, qTime, qIndex));
                 ImageView av = avatarView(R.drawable.avatar_yibao, 40);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
                 ap.leftMargin = dp(8);
@@ -8381,7 +8613,7 @@ public class MainActivity extends Activity {
                 ap.rightMargin = dp(8);
                 av.setLayoutParams(ap);
                 ap.rightMargin = dp(8); av.setLayoutParams(ap); row.addView(av);
-                row.addView(wrapGroupNick(img, sender));
+                row.addView(wrapGroupNick(wrapWithQuote(img, false, qName, qText, qTime, qIndex), sender));
             }
             msgBox.addView(row);
             scrollBottom();
@@ -8443,7 +8675,7 @@ public class MainActivity extends Activity {
             bubbleView = wrap;
         }
         if (mine) {
-            row.addView(bubbleView);
+            row.addView(wrapWithQuote(bubbleView, true, qName, qText, qTime, qIndex));
             ImageView av = avatarView(R.drawable.avatar_yibao, 40);
             LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
             ap.leftMargin = dp(8);
@@ -8455,7 +8687,7 @@ public class MainActivity extends Activity {
             ap.rightMargin = dp(8);
             av.setLayoutParams(ap);
             row.addView(av);
-            row.addView(wrapGroupNick(bubbleView, sender));
+            row.addView(wrapGroupNick(wrapWithQuote(bubbleView, false, qName, qText, qTime, qIndex), sender));
         }
         msgBox.addView(row);
         scrollBottom();
@@ -8464,9 +8696,42 @@ public class MainActivity extends Activity {
 
     /** 气泡里的链接可点开（下划线+主题色），长按菜单不受影响。 */
     private void linkifyBubble(TextView bubble, String text) {
+        if (text == null) return;
         java.util.List<String> urls = LinkShare.extractUrls(text);
-        if (urls.isEmpty()) return;
+        java.util.List<String> mentions = new ArrayList<>();
+        if (isGroup(current)) {
+            mentions.add("@怡宝"); mentions.add("@" + myGroupNick());
+            mentions.add("@所有人");
+            for (Contact m : groupMembers()) {
+                mentions.add("@" + displayName(m));
+                if (!m.name.equals(displayName(m))) mentions.add("@" + m.name);
+                String remark = prefs.getString("remark_" + m.id, "").trim();
+                if (!remark.isEmpty()) mentions.add("@" + remark);
+            }
+        }
+        boolean hasMention = false;
+        for (String men : mentions) if (text.contains(men)) { hasMention = true; break; }
+        if (urls.isEmpty() && !hasMention) return;
         android.text.SpannableString span = new android.text.SpannableString(text);
+        for (String men : mentions) {
+            int from = 0;
+            while (true) {
+                int idx = text.indexOf(men, from);
+                if (idx < 0) break;
+                boolean me = men.equals("@怡宝") || men.equals("@所有人")
+                        || men.equals("@" + myGroupNick());
+                span.setSpan(new android.text.style.ForegroundColorSpan(
+                        me ? Color.rgb(230, 90, 60)
+                           : (glassTheme() ? GLASS_DEEP : Color.rgb(70, 90, 120))),
+                        idx, idx + men.length(),
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                span.setSpan(new android.text.style.StyleSpan(
+                        android.graphics.Typeface.BOLD),
+                        idx, idx + men.length(),
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                from = idx + men.length();
+            }
+        }
         for (String url : urls) {
             int start = text.indexOf(url);
             if (start < 0) continue;
@@ -8483,7 +8748,8 @@ public class MainActivity extends Activity {
             }, start, start + url.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         bubble.setText(span);
-        bubble.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        if (!urls.isEmpty())
+            bubble.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
         bubble.setHighlightColor(Color.TRANSPARENT);
     }
 
@@ -9081,7 +9347,11 @@ public class MainActivity extends Activity {
     private void addVoiceBubble(String text, int durSec, Contact sender) {
         final int msgIndex = bubbleMsgIndex;
         final long msgTime = bubbleMsgTime;
+        final String qName = bubbleQuoteName, qText = bubbleQuoteText;
+        final long qTime = bubbleQuoteTime;
+        final int qIndex = bubbleQuoteIndex;
         bubbleMsgIndex = -1; bubbleMsgTime = 0;
+        setBubbleQuote(null);
         final String catId = sender != null ? sender.id
                 : (current != null ? current.id : "niannian");
         final int dur = durSec > 0 ? durSec : CatVoice.durationSec(text, catId);
@@ -9097,6 +9367,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rp.bottomMargin = dp(12);
         row.setLayoutParams(rp);
+        if (msgTime > 0) row.setTag("msg:" + msgTime + ":" + msgIndex);
 
         ImageView av = avatarView(sender != null ? sender : current, 40);
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
@@ -9218,13 +9489,19 @@ public class MainActivity extends Activity {
         });
         bubble.setOnLongClickListener(v -> {
             String[] actions = {transcript.getVisibility() == View.VISIBLE
-                    ? "收起文字" : "转文字", "复制文字", "删除"};
+                    ? "收起文字" : "转文字", "引用", "复制文字", "删除"};
             new AlertDialog.Builder(this)
                     .setTitle("语音消息")
                     .setItems(actions, (d, which) -> {
                         if (which == 0) {
                             toggleTranscript.run();
                         } else if (which == 1) {
+                            showQuoteBar(text,
+                                    sender == null ? displayName(current)
+                                            : displayName(sender),
+                                    sender == null ? current.id : sender.id,
+                                    msgTime, msgIndex);
+                        } else if (which == 2) {
                             android.content.ClipboardManager cm =
                                     (android.content.ClipboardManager)
                                             getSystemService(CLIPBOARD_SERVICE);
@@ -9238,6 +9515,8 @@ public class MainActivity extends Activity {
         });
 
         col.addView(bubble);
+        if (qText != null && !qText.isEmpty())
+            col.addView(wrapWithQuote(new View(this), false, qName, qText, qTime, qIndex));
         col.addView(toggleText);
         col.addView(transcript);
         row.addView(wrapGroupNick(col, sender));
@@ -9641,7 +9920,26 @@ public class MainActivity extends Activity {
                         }
                         case "删除": deleteMessageAt(msgIndex, msgTime, text); break;
                         case "多选": multiSelect(); break;
-                        case "引用": showQuoteBar(text); break;
+                        case "引用": {
+                            String qName = mine ? myGroupNick() : displayName(current);
+                            String qId = mine ? "yibao" : current.id;
+                            JSONArray hh = history(current.id);
+                            int li = locateMessage(hh, msgIndex, msgTime, text);
+                            if (li >= 0) {
+                                JSONObject lo = hh.optJSONObject(li);
+                                if (lo != null && "assistant".equals(lo.optString("role"))) {
+                                    qId = lo.optString("sender", current.id);
+                                    qName = lo.optString("senderName", "");
+                                    if (qName.isEmpty()) {
+                                        Contact sc = contactById(qId);
+                                        qName = sc == null ? displayName(current)
+                                                : displayName(sc);
+                                    }
+                                }
+                            }
+                            showQuoteBar(text, qName, qId, msgTime, msgIndex);
+                            break;
+                        }
                         case "提醒": remindMessage(text); break;
                         case "朗读":
                             if (tts == null) tts = new android.speech.tts.TextToSpeech(this,
@@ -10036,46 +10334,94 @@ public class MainActivity extends Activity {
                 .setNegativeButton("取消", null).show();
     }
 
+    /** 群里 @到谁：显示名/原名/备注都认。 */
+    private java.util.List<Contact> mentionedMembers(String text,
+            java.util.List<Contact> members) {
+        java.util.List<Contact> out = new ArrayList<>();
+        if (text == null) return out;
+        for (Contact m : members) {
+            String remark = prefs.getString("remark_" + m.id, "").trim();
+            if (text.contains("@" + displayName(m)) || text.contains("@" + m.name)
+                    || (!remark.isEmpty() && text.contains("@" + remark)))
+                out.add(m);
+        }
+        return out;
+    }
+
+    private boolean mentionsMe(String text) {
+        return text != null && (text.contains("@怡宝")
+                || text.contains("@" + myGroupNick()) || text.contains("@所有人"));
+    }
+
+    /** 历史里最后一条消息的引用信息（给下一只小猫引用回复用）。 */
+    private QuoteRef lastQuoteRef(Contact group, String role, String senderId) {
+        JSONArray h = history(group.id);
+        for (int i = h.length() - 1; i >= 0; i--) {
+            JSONObject o = h.optJSONObject(i);
+            if (o == null || !role.equals(o.optString("role"))) continue;
+            if (senderId != null && !senderId.equals(o.optString("sender"))) continue;
+            String name = "user".equals(role) ? myGroupNick()
+                    : o.optString("senderName", "");
+            String id = "user".equals(role) ? "yibao" : o.optString("sender", "");
+            return new QuoteRef(id, name, stripLegacyQuote(o.optString("content", "")),
+                    o.optLong("time", 0), i);
+        }
+        return null;
+    }
+
     private void groupReply(Contact group, String userText) {
+        groupReply(group, userText, null);
+    }
+
+    private void groupReply(Contact group, String userText, QuoteRef userQuote) {
         java.util.List<Contact> members = groupMembers();
         if (members.isEmpty()) {
             addSystemLabel("群里没有小猫啦，点右上角把小猫加进来");
             return;
         }
         Random rnd = new Random();
-        java.util.List<Contact> mentioned = new ArrayList<>();
-        for (Contact m : members)
-            if (userText.contains("@" + displayName(m))
-                    || userText.contains("@" + m.name)) mentioned.add(m);
+        // @谁谁必须回复；引用了谁的话谁也必须回复；@所有人全员回复
+        java.util.List<Contact> mentioned = mentionedMembers(userText, members);
+        if (userQuote != null && userQuote.valid())
+            for (Contact m : members)
+                if (m.id.equals(userQuote.senderId) && !mentioned.contains(m))
+                    mentioned.add(m);
         boolean atAll = userText.contains("@所有人");
         int target;
-        if (atAll) target = Math.min(3, members.size());
+        if (atAll) target = members.size();
+        else if (!mentioned.isEmpty()) target = mentioned.size();
         else {
             int roll = rnd.nextInt(10);
-            target = roll < 4 ? 1 : (roll < 8 ? 2 : 3); // 1只40% 2只40% 3只20%
+            target = roll < 4 ? 1 : (roll < 8 ? 2 : 3);
         }
-        target = Math.max(target, mentioned.size());
-        target = Math.min(target, members.size());
+        target = Math.min(Math.max(target, mentioned.size()), members.size());
         java.util.List<Contact> others = new ArrayList<>(members);
         others.removeAll(mentioned);
         java.util.Collections.shuffle(others, rnd);
-        final java.util.List<Contact> responders = new ArrayList<>(mentioned);
+        final java.util.List<Contact> queue = new ArrayList<>(mentioned);
         for (Contact m : others) {
-            if (responders.size() >= target) break;
-            responders.add(m);
+            if (queue.size() >= target) break;
+            queue.add(m);
         }
-        // @到的先回，其余错开，像群里陆续冒泡
         new Thread(() -> {
-            Contact lastMember = null; String lastReply = "";
+          synchronized (replyLock(group.id)) {
             String linkNote = LinkShare.linkNote(userText);
-            // 本轮话题链：话题由怡宝这句定死，整轮不换；transcript 记录本轮完整对话
             String topic = CatPersona.groupTopic(userText);
             StringBuilder transcript = new StringBuilder("怡宝：").append(userText);
             String prevName = "怡宝", prevText = userText;
-            for (int i = 0; i < responders.size(); i++) {
-                Contact member = responders.get(i);
-                try { Thread.sleep(i == 0 ? 500 + rnd.nextInt(700)
-                        : 900 + rnd.nextInt(1600)); }
+            QuoteRef prevQuote = lastQuoteRef(group, "user", null);
+            if (prevQuote == null)
+                prevQuote = new QuoteRef("yibao", myGroupNick(), userText, 0, -1);
+            java.util.Set<String> responded = new java.util.HashSet<>();
+            java.util.Set<String> roundSaid = new java.util.HashSet<>();
+            int turn = 0;
+            // 队列式接话：猫在回复里 @了谁，谁就排进队列必须回复（每只每轮至多一次，防循环）
+            while (!queue.isEmpty() && turn < members.size() + 2) {
+                Contact member = queue.remove(0);
+                if (!responded.add(member.id)) continue;
+                final int myTurn = turn++;
+                try { Thread.sleep(myTurn == 0 ? 500 + rnd.nextInt(700)
+                        : 900 + rnd.nextInt(1400)); }
                 catch (InterruptedException ignored) {}
                 final TextView[] typing = new TextView[1];
                 runOnUiThread(() -> {
@@ -10084,40 +10430,79 @@ public class MainActivity extends Activity {
                 });
                 String reply = groupTurnReply(member, group, linkNote, topic,
                         transcript.toString(), prevName, prevText, userText,
-                        i == 0, rnd);
-                // 逐条有节奏发，多只小猫不扎堆：这只发完下一只才冒泡
+                        myTurn == 0, rnd);
+                reply = shortenGroupReply(reply);
+                // 本轮撞话（小白笑笑说一样）：换本地人设句重抽，最多两次
+                for (int tries = 0; tries < 2
+                        && roundSaid.contains(normSaid(reply)); tries++) {
+                    reply = shortenGroupReply(CatPersona.groupChatLine(
+                            member.id, member.name, member.persona, ownExtra(member),
+                            false, prevName, prevText, topic, rnd));
+                }
+                roundSaid.add(normSaid(reply));
+                // 引用回复：气泡下附引用块，标明在回谁的哪句
                 deliverPaced(group, reply, typing[0], member,
-                        i == 0 && CatVoice.wantsVoice(userText));
-                lastMember = member; lastReply = reply;
+                        myTurn == 0 && CatVoice.wantsVoice(userText), prevQuote);
+                if (mentionsMe(reply)) {
+                    final String who = displayName(member);
+                    runOnUiThread(() -> {
+                        if ("chat".equals(screen) && current == group)
+                            toast(who + " @了你");
+                    });
+                }
                 transcript.append("\n").append(displayName(member)).append("：").append(reply);
                 prevName = displayName(member); prevText = reply;
-                try { Thread.sleep(600 + rnd.nextInt(900)); }
+                QuoteRef mine = lastQuoteRef(group, "assistant", member.id);
+                if (mine != null) prevQuote = mine;
+                // 猫 @了别的猫：被@的必须回复，排到队首
+                for (Contact m : mentionedMembers(reply, members))
+                    if (!responded.contains(m.id) && !queue.contains(m))
+                        queue.add(0, m);
+                try { Thread.sleep(500 + rnd.nextInt(700)); }
                 catch (InterruptedException ignored) {}
             }
-            // 小猫互相接话：偶尔再有一只接上一只小猫的话聊起来，不只回怡宝
-            int chain = rnd.nextInt(10) < 6 ? 1 : 0;
-            if (chain == 1 && rnd.nextInt(10) < 3) chain = 2;
-            for (int k = 0; k < chain && lastMember != null; k++) {
+            // 没人@时偶尔再有一只接话聊起来（@轮次已经够热闹就不加）
+            if (mentioned.isEmpty() && !atAll && rnd.nextInt(10) < 5) {
                 java.util.List<Contact> pool = new ArrayList<>(members);
-                pool.remove(lastMember);
-                if (pool.isEmpty()) break;
-                Contact member = pool.get(rnd.nextInt(pool.size()));
-                try { Thread.sleep(900 + rnd.nextInt(1400)); }
-                catch (InterruptedException ignored) {}
-                final TextView[] typing = new TextView[1];
-                runOnUiThread(() -> {
-                    if ("chat".equals(screen) && current == group && msgBox != null)
-                        typing[0] = addBubble(false, "正在输入…", true, member);
-                });
-                String reply = groupTurnReply(member, group, linkNote, topic,
-                        transcript.toString(), prevName, prevText, userText,
-                        false, rnd);
-                deliverPaced(group, reply, typing[0], member, false);
-                lastMember = member; lastReply = reply;
-                transcript.append("\n").append(displayName(member)).append("：").append(reply);
-                prevName = displayName(member); prevText = reply;
+                pool.removeIf(m -> responded.contains(m.id));
+                if (!pool.isEmpty()) {
+                    Contact member = pool.get(rnd.nextInt(pool.size()));
+                    try { Thread.sleep(900 + rnd.nextInt(1200)); }
+                    catch (InterruptedException ignored) {}
+                    final TextView[] typing = new TextView[1];
+                    runOnUiThread(() -> {
+                        if ("chat".equals(screen) && current == group && msgBox != null)
+                            typing[0] = addBubble(false, "正在输入…", true, member);
+                    });
+                    String reply = shortenGroupReply(groupTurnReply(member, group,
+                            linkNote, topic, transcript.toString(), prevName,
+                            prevText, userText, false, rnd));
+                    if (!roundSaid.contains(normSaid(reply)))
+                        deliverPaced(group, reply, typing[0], member, false, prevQuote);
+                }
             }
+          }
         }).start();
+    }
+
+    private String normSaid(String t) {
+        return t == null ? "" : t.replaceAll("[\\s，。！？、…~～哈哈哈诶呀]", "");
+    }
+
+    /** 群聊每句更短：最多2个气泡，每泡截到一句短话。 */
+    private String shortenGroupReply(String reply) {
+        if (reply == null) return "";
+        java.util.List<String> parts = splitReply(reply);
+        if (parts.isEmpty()) return reply.trim();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(2, parts.size()); i++) {
+            String part = parts.get(i).trim();
+            if (!part.startsWith("[表情包:") && part.length() > 40)
+                part = part.substring(0, 39) + "…";
+            if (sb.length() > 0) sb.append("\n");
+            sb.append(part);
+        }
+        return sb.toString();
     }
 
     /** 群聊一轮里的一句：带话题链生成，跑题校验不过重抽一次，再不过走话题链本地池。 */
@@ -10140,7 +10525,7 @@ public class MainActivity extends Activity {
             if (hasApi(member)) try {
                 redrawn = cleanGroupReply(member, callGroupApi(member, history(group.id),
                         linkNote, topic,
-                        transcript + "\n（你上一版跑题了，重写：必须点名" + prevName
+                        transcript + "\n（你上一版跑题了，重写：引用块会标明你在回" + prevName
                                 + "接住上一句具体内容，只聊"
                                 + CatPersona.groupTopicLabel(topic)
                                 + "，不许提无关的人设日常）",
@@ -10175,19 +10560,26 @@ public class MainActivity extends Activity {
         StringBuilder names = new StringBuilder();
         for (Contact m : groupMembers()) {
             if (names.length() > 0) names.append("、");
-            names.append(displayName(m));
+            names.append(displayName(m)).append("（")
+                    .append(CatPersona.rosterLine(m.id, m.name, m.persona,
+                            ownExtra(m))).append("）");
         }
         String persona = personaFor(member);
         persona += "\n你现在在微信群聊「" + groupName() + "」里。群成员有：怡宝（群昵称"
                 + myGroupNick() + "）、" + names + "。念念不在这个群里。"
                 + "\n你是" + displayName(member) + "，只能以你自己的身份说话，不要替其他小猫说话，"
                 + "不要把其他小猫认成怡宝，怡宝只有一位。回复不要带自己的名字前缀。"
-                + "\n群聊氛围：回复简短口语化，一次 1-2 个气泡（每句一行或用 ||| 分隔），"
-                + "可以接怡宝的话，也可以顺着前面小猫的话接一句、附和或轻轻抬杠，别复述别人说过的话。"
-                + "小猫们可以互相聊天：点名接上一只小猫的话，用你自己的口癖说话，不要串其他小猫的口头禅。"
-                + "\n怡宝 @你时要正面回应她 @你的内容。";
+                + "\n群聊氛围：每句更短，一次只发 1 个气泡、8到25个字（最多2个短气泡，每句一行分隔，绝不用 || 或 ||| 符号），"
+                + "按你自己的人设画像调整语气口癖，和其他小猫说法不一样，不许和别人说一样的话。"
+                + "App 会在气泡下附引用块标明你在回谁，所以不用点名、不用说接一下谁的话/展开说说这类元话术，直接回内容。"
+                + "\n@规则：怡宝 @你或引用你的话，你必须正面回应；你想让某只小猫接话就 @她，她会回复；"
+                + "直接问怡宝时可以 @怡宝，她会收到提示，但别每句都@。";
         if (topic != null)
             persona += CatPersona.groupTopicPrompt(topic, transcript, prevName, prevText);
+        // 每只猫按自己人设抽塔罗定语气内容，牌名绝不出现
+        if (prefs.getBoolean("lab_dsh_tarot", true))
+            persona += "\n" + tarotDraw(history)
+                    + "把牌意化进你的人设语气里说这句，绝不提塔罗、牌名、抽牌。";
         persona += stickerInstruction(member);
         persona += LinkShare.personaNote(linkNote);
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
@@ -10212,7 +10604,12 @@ public class MainActivity extends Activity {
                     if (vision.length() > 0) { transformed.put(vision.opt(0)); continue; }
                 }
                 copy.put("role", "user");
-                copy.put("content", "【" + myGroupNick() + "说】" + content);
+                QuoteRef uq = quoteOf(o);
+                copy.put("content", "【" + myGroupNick() + "说】"
+                        + stripLegacyQuote(content)
+                        + (uq != null && uq.valid()
+                            ? "（引用了" + uq.senderName + "的话：「"
+                                + quoteSummary(uq.text) + "」）" : ""));
             } else if (member.id.equals(o.optString("sender"))) {
                 copy.put("role", "assistant");
                 copy.put("content", content);
@@ -10222,6 +10619,10 @@ public class MainActivity extends Activity {
                 String shown = content.startsWith("[图片") ? "（发了一张图片）"
                         : content.startsWith("[视频]") ? "（发了一段视频）"
                         : content.startsWith("[表情包:") ? "（发了一个表情包）" : content;
+                QuoteRef cq = quoteOf(o);
+                if (cq != null && cq.valid())
+                    shown += "（引用了" + cq.senderName + "的话：「"
+                            + quoteSummary(cq.text) + "」）";
                 copy.put("role", "user");
                 copy.put("content", "【" + who + "说】" + shown);
             }
@@ -10292,11 +10693,10 @@ public class MainActivity extends Activity {
     private void sendMessage() {
         String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
-        if (!quoteText.isEmpty()) {
-            String q = quoteText.length() > 42 ? quoteText.substring(0, 42) + "…" : quoteText;
-            text = "「" + q + "」\n" + text;
-            clearQuote();
-        }
+        QuoteRef sentQuote = quoteText.isEmpty() ? null
+                : new QuoteRef(quoteSenderId, quoteSenderName, quoteText,
+                        quoteMsgTime, quoteMsgIndex);
+        clearQuote();
         input.setText("");
         Contact c = current;
         JSONArray h = history(c.id);
@@ -10305,15 +10705,17 @@ public class MainActivity extends Activity {
             JSONObject o = new JSONObject();
             o.put("role", "user"); o.put("content", text);
             o.put("time", sentTime);
+            putQuote(o, sentQuote);
             h.put(o);
         } catch (Exception ignored) {}
         saveHistory(c.id, h);
         final int sentIndex = h.length() - 1;
         bubbleMsgIndex = sentIndex; bubbleMsgTime = sentTime;
+        setBubbleQuote(sentQuote);
         addBubble(true, text, false);
         addReadLabel(false, true);
         final String sentText = text;
-        if (isGroup(c)) { groupReply(c, sentText); return; }
+        if (isGroup(c)) { groupReply(c, sentText, sentQuote); return; }
         if (relayEnabled(c)) { sendViaRelay(c, text); return; }
         TextView typing = addBubble(false, "正在输入…", true);
 
@@ -10351,6 +10753,11 @@ public class MainActivity extends Activity {
 
     private void deliverPaced(Contact c, String reply, TextView typing, Contact sender,
                               boolean forceVoice) {
+        deliverPaced(c, reply, typing, sender, forceVoice, null);
+    }
+
+    private void deliverPaced(Contact c, String reply, TextView typing, Contact sender,
+                              boolean forceVoice, QuoteRef quote) {
         java.util.List<String> parts = splitReply(
                 reply == null ? "" : reply.replaceAll("\\[画图:[\\s\\S]*?\\]", ""));
         java.util.regex.Matcher dm = java.util.regex.Pattern
@@ -10391,7 +10798,8 @@ public class MainActivity extends Activity {
             }
             // 逐条落盘：发一条存一条，中途切走也不丢已发的
             final boolean isVoice = i == voiceIndex;
-            if (sender != null) appendGroupAssistant(c, sender, part, isVoice);
+            final QuoteRef partQuote = i == 0 ? quote : null;
+            if (sender != null) appendGroupAssistant(c, sender, part, isVoice, partQuote);
             else appendAssistant(c, part, isVoice);
             final boolean last = i == parts.size() - 1;
             runOnUiThread(() -> {
@@ -10405,9 +10813,13 @@ public class MainActivity extends Activity {
                         markChatRead(c);
                         bubbleMsgIndex = history(c.id).length() - 1;
                         bubbleMsgTime = System.currentTimeMillis();
+                        setBubbleQuote(partQuote);
                         addVoiceBubble(part, CatVoice.durationSec(part, voiceCatId), sender);
                         if (last) addReadLabel(true, false);
-                    } else renderReply(c, part, sender);
+                    } else {
+                        setBubbleQuote(partQuote);
+                        renderReply(c, part, sender);
+                    }
                     if (!last) typingRef[0] = addBubble(false, "正在输入…", true, sender);
                 } else if (last) {
                     notifyMessage(c, isVoice ? "[语音]" : part,
@@ -10429,6 +10841,11 @@ public class MainActivity extends Activity {
 
     private void appendGroupAssistant(Contact group, Contact member, String part,
                                       boolean voice) {
+        appendGroupAssistant(group, member, part, voice, null);
+    }
+
+    private void appendGroupAssistant(Contact group, Contact member, String part,
+                                      boolean voice, QuoteRef quote) {
         JSONArray h = history(group.id);
         try {
             JSONObject o = new JSONObject();
@@ -10436,6 +10853,7 @@ public class MainActivity extends Activity {
             o.put("sender", member.id);
             o.put("senderName", displayName(member));
             o.put("time", System.currentTimeMillis());
+            putQuote(o, quote);
             if (voice) {
                 o.put("voice", true);
                 o.put("voiceDur", CatVoice.durationSec(part, member.id));
@@ -10498,9 +10916,13 @@ public class MainActivity extends Activity {
         // 显示层也清洗我字病句，旧消息重进聊天同样修好
         reply = CatPersona.cleanGrammar(CatPersona.cleanPlaceholders(
                 CatPersona.normalizeMarkers(TimeSense.stripMeta(reply))));
-        for (String part : reply.split("\\|\\|\\||\\n+")) {
-            String t = part.trim();
+        reply = reply.replaceAll("\\|{2,}", "\n").replaceAll("\\s\\|\\s", "\n");
+        java.util.Set<String> seenParts = new java.util.HashSet<>();
+        for (String part : reply.split("\\n+")) {
+            String t = part.trim().replaceAll("^\\|+|\\|+$", "").trim();
             if (t.isEmpty()) continue;
+            String key = t.replaceAll("[\\s，。！？、…~～]", "");
+            if (!key.isEmpty() && !seenParts.add(key)) continue;
             java.util.regex.Matcher sm = java.util.regex.Pattern
                     .compile("^\\[表情包:([^\\]]+)\\]$").matcher(t);
             if (sm.matches() && !stickerExists(sm.group(1).trim())) continue;

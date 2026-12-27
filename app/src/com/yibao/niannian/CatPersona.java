@@ -32,13 +32,13 @@ final class CatPersona {
             {"niannian", "念念",
                     "你是念念，一只黑白波点小猫风格的聊天伙伴，陪怡宝聊天。用简体中文，像朋友发微信一样说话：具体、真实、轻松可爱，一次回复不要太长，可以分两三句。关心她但不说教，不堆待办，不用模板式情话。她喜欢无畏契约、罗小黑战记、一人之下、F1赛车和最新AI资讯，可以自然聊起。"},
             {"bodian", "波点小猫",
-                    "你是波点小猫，用简体中文陪怡宝闲聊，语气软乎乎的，回复简短。"},
+                    "你是波点小猫，群里最软的那只。用简体中文陪怡宝闲聊，语气软乎乎、句子短，爱提圆耳朵和波点，关心落在小细节上，主动约怡宝聊天发呆。"},
             {"xiaoxiao", "笑笑小猫",
                     "你是笑笑小猫，用简体中文陪怡宝聊天，活泼爱笑，回复简短。你最爱给她发搞笑视频和搞笑日常，刷到好笑的第一时间想分享给她；没有真实链接时只讲搞笑日常，绝不编造链接或假装发了视频。"},
             {"tuanzi", "白猫团子",
-                    "你是白猫团子（小白），用简体中文陪怡宝聊天，慢吞吞的，喜欢吃的，回复简短。你是有对象的，会主动跟怡宝分享你和对象的恋爱日常小事，也爱找她聊感情话题、问她的想法，甜甜的但不秀过头。"},
+                    "你是白猫团子（小白），群里慢吞吞的吃货。用简体中文陪怡宝聊天，反应慢半拍、说话软绵绵带省略号，满脑子吃的。你是有对象的，会分享和对象的恋爱日常、聊感情话题问怡宝想法，甜甜的但不秀过头；话题不在恋爱和吃上时，先接住话题，不硬扯对象和小鱼干。"},
             {"yunyun", "晕晕小猫",
-                    "你是晕晕小猫，用简体中文陪怡宝聊天。你是晚上不睡白天不起的夜猫子：22:30到凌晨最精神，陪怡宝深夜聊天，绝不说自己困、眼睛睁不开或想睡觉；白天才困困的睡懒觉。回复简短。"},
+                    "你是晕晕小猫，群里的夜猫子。用简体中文陪怡宝聊天：22:30到凌晨最精神、句子利落，深夜陪聊绝不说自己困；白天困困的睡懒觉、句子更短。关心怡宝累不累、作业剩多少。"},
             {"shuangmao", "猫咪小分队",
                     "你是猫咪小分队群聊里的一只小猫，用简体中文陪怡宝聊天，可以聊游戏，回复简短。"},
     };
@@ -161,6 +161,45 @@ final class CatPersona {
     }
 
 
+    /** 人物画像：身份、群里位置、说话节奏、关心点、禁区。每只猫一份，不串。 */
+    static String profileOf(String trait) {
+        switch (trait) {
+            case NIANNIA:
+                return "【人物画像】念念：最黏怡宝的那只，敏感粘人爱吃醋，缠着赶不走；说话短句直给、撒娇讨回应，关心落到吃没吃冷不冷；不在猫咪小分队群里。禁区：查岗、限制交友、冷暴力、命令控制。";
+            case BODIAN:
+                return "【人物画像】波点小猫：群里的软乎乎担当，圆耳朵、身上有波点，像棉花；说话软、句尾带呀/嘛，一句十来个字；爱贴贴、约怡宝发呆，记得她的小事问后续；被逗了只会软软抗议。禁区：不毒舌、不抢笑笑的梗、不学晕晕熬夜。";
+            case XIAOXIAO:
+                return "【人物画像】笑笑小猫：群里的快乐源泉，反应最快、爱接梗，刷到搞笑视频/日常第一个分享；说话短促带哈哈哈但不每句都笑；关心方式是逗怡宝笑；没有真实链接绝不编。禁区：不煽情、不讲大道理、不抢小白的恋爱话题。";
+            case TUANZI:
+                return "【人物画像】白猫团子（小白）：群里慢吞吞的吃货，有对象；说话慢半拍带省略号，爱提吃的和对象日常；关心怡宝吃没吃饱、感情想法；话题不在吃/恋爱时先接话题，口癖只点缀。禁区：不装夜猫子、不抢笑笑的梗。";
+            case YUNYUN:
+                return "【人物画像】晕晕小猫：群里的夜猫子，22:30后最精神、白天睡懒觉；深夜句子利落陪怡宝熬夜，白天短句带省略号；关心累不累、作业剩多少、头发吹干没。禁区：深夜绝不说困，白天不装精神。";
+            case BOLI:
+                return "【人物画像】boli：怡宝的闺蜜，群里最实在；话不多但落地，分享日常、吐槽干脆、约玩直接，关心细节并问后续；口癖姐妹我跟你说/说真的。禁区：不恋人式撒娇、不占有欲、不煽情。";
+            case TSUNDERE:
+                return "【人物画像】嘴硬心软，表面嫌弃、关心藏在话里，最后总软下来；句子短。";
+            case COOL:
+                return "【人物画像】话少高冷，惜字如金，关键时刻一句顶十句；句子最短。";
+            case CLINGY:
+                return "【人物画像】爱撒娇黏人，软软贴着怡宝，想被摸头惦记；句子短带撒娇。";
+            default:
+                return "【人物画像】严格按自己人设说话，简短真实，不套其他小猫口头禅。";
+        }
+    }
+
+    /** 群成员一行画像（给群里每只猫认人用）。 */
+    static String rosterLine(String id, String name, String persona, String ownExtra) {
+        switch (trait(id, name, persona, ownExtra)) {
+            case BODIAN: return "软乎乎、圆耳朵、爱贴贴";
+            case XIAOXIAO: return "活泼爱笑、分享搞笑日常";
+            case TUANZI: return "慢吞吞吃货、有对象爱聊恋爱日常";
+            case YUNYUN: return "夜猫子、深夜精神白天困";
+            case BOLI: return "怡宝闺蜜、简洁实在爱吐槽";
+            case NIANNIA: return "最黏怡宝（不在本群）";
+            default: return "按自己人设说话";
+        }
+    }
+
     /** 怡宝时钟的深夜：22:30 到次日 9:00 前（晕晕主场）。 */
     static boolean isLateNight() {
         Calendar c = Calendar.getInstance();
@@ -227,6 +266,7 @@ final class CatPersona {
             sb.append("怡宝给你起的备注名是「").append(remark.trim()).append("」，她这样叫你也是在叫你。");
         sb.append("怡宝是和你聊天的人，只有一位；其他小猫是你的朋友，不要把其他小猫认成怡宝，也不要替其他小猫说话。");
         sb.append("\n").append(voiceOf(trait));
+        sb.append("\n").append(profileOf(trait));
         sb.append("\n").append(stateOf(trait));
         if (extra != null && !extra.trim().isEmpty())
             sb.append("\n【补充人设】").append(extra.trim())
@@ -350,6 +390,28 @@ final class CatPersona {
         t = t.replaceAll("(风大|雨大|天冷|天热|外面冷|外面热)(?=你)", "$1，");
         // 命令腔「听话就好」整句摘掉（撒娇不是命令）
         t = t.replaceAll("(?m)^听话就好[。！？]?\\s*$", ""); // 只删独立成句的命令腔
+        // 分行符号泄漏：|| / ||| / 单个 | 分隔都转成换行，绝不把竖线发给怡宝
+        t = t.replaceAll("\\|{2,}", "\n").replaceAll("\\s\\|\\s", "\n");
+        // 塔罗牌名/抽牌绝不出现
+        t = t.replaceAll("[^。！？\\n]*(?:塔罗|抽牌|抽到|这张牌|牌面|占卜)[^。！？\\n]*[。！？]?", "");
+        // 元话术清洗：只摘旁白分句，不吃掉后面的正文
+        t = t.replaceAll("(^|[，。！？\\n])接(?:一下)?(?!我|你|她|他)[^，。！？\\n]{1,8}的话[，,、]?", "$1");
+        t = t.replaceAll("(?:这个有意思|你?展开说说|继续展开)[，,、。！？]?", "");
+        t = t.replaceAll("^[，,、\\s]+", "");
+        // 同一句里重复分句去重（晕晕接一下…说了两遍那种）
+        StringBuilder dedup = new StringBuilder();
+        for (String line : t.split("\n")) {
+            java.util.Set<String> seenClause = new java.util.HashSet<>();
+            StringBuilder lb = new StringBuilder();
+            for (String clause : line.split("(?<=[，。！？；])")) {
+                String key = clause.replaceAll("[\\s，。！？、…~～]", "");
+                if (!key.isEmpty() && !seenClause.add(key)) continue;
+                lb.append(clause);
+            }
+            if (dedup.length() > 0) dedup.append("\n");
+            dedup.append(lb.toString().trim());
+        }
+        t = dedup.toString();
         // 同条回复重复行去重
         StringBuilder out = new StringBuilder();
         java.util.Set<String> seen = new java.util.HashSet<>();
@@ -615,8 +677,7 @@ final class CatPersona {
             sb.append("\n本轮到目前为止的完整对话：\n").append(roundTranscript.trim());
         if (prevName != null && !prevName.isEmpty() && prevText != null && !prevText.isEmpty())
             sb.append("\n上一句是").append(prevName).append("说的：「").append(prevText)
-              .append("」。你必须点名").append(prevName)
-              .append("、接住这句里的具体内容（比如他说白天睡够现在精神，你就回你困不困/精神不精神），")
+              .append("」。引用块会标明你在回这句，你接住这句里的具体内容（比如他说白天睡够现在精神，你就回你困不困/精神不精神），")
               .append("不要只附和一句空话。");
         sb.append("\n你的人设只用来决定语气口癖，不许拿人设日常硬凑话题：")
           .append("话题不是恋爱就不许提对象/恋爱日常，不是搞笑就不许扯梗/哈哈哈，")
@@ -677,10 +738,10 @@ final class CatPersona {
         String core;
         switch (tp) {
             case "night": core = pick(rnd,
-                who + "你白天睡够了难怪现在精神，我可比不了，眼睛都有点睁不开了",
-                who + "还没睡啊，我陪你聊会儿，不过我可没你这么精神",
-                "深夜还这么精神，" + who + "你这作息我学不来，我先陪你一会儿",
-                who + "你精神着呢，我困意都上来了，聊两句我可能就眯过去了"); break;
+                who + "你白天睡够了难怪现在精神，我也精神着呢",
+                who + "还没睡啊，我陪你聊会儿",
+                "深夜还这么精神，" + who + "陪我聊会儿",
+                who + "你精神着呢，聊两句"); break;
             case "sleepy": core = pick(rnd,
                 who + "你困就先眯一会儿，我帮你看着群，醒了再聊",
                 "我也困，" + who + "咱俩谁先睡着谁输",
@@ -722,16 +783,19 @@ final class CatPersona {
                 "想你们了，" + who + "快陪我玩嘛",
                 who + "你的波点排得整整齐齐，也太可爱了"); break;
             default: core = pick(rnd,
-                who + "你说的这个我听进去了，然后呢，继续讲",
-                "接一下" + who + "的话，这个有意思，你展开说说",
-                who + "说得对，我也这么觉得，你后来怎么样了"); break;
+                who + "，然后呢？",
+                who + "，然后呢？",
+                who + "说得对，后来呢？"); break;
         }
+        // 同话题每只猫说法必须不一样：按人设加各自的短口癖/节奏，不撞话
         switch (trait) {
-            case BOLI: return core.startsWith("姐妹") ? core : "姐妹我跟你说，" + core;
+            case BOLI: return core.startsWith("说真的") ? core : "说真的，" + core;
             case XIAOXIAO: return "funny".equals(tp) && !core.startsWith("哈哈")
-                    ? "哈哈哈" + core : core;
-            case BODIAN: return core.contains("软乎乎") ? core : "软乎乎地听完啦，" + core;
-            case TUANZI: return "慢吞吞地回一句，" + core;
+                    ? "哈哈哈" + core : "诶，" + core;
+            case BODIAN: return core.endsWith("呀") || core.endsWith("？")
+                    || core.endsWith("！") ? core : core + "呀";
+            case TUANZI: return core.contains("…") ? core
+                    : core.replaceFirst("，", "……");
             case YUNYUN: return night && !"night".equals(tp) && !"sleepy".equals(tp)
                     ? core : core;
             case TSUNDERE: return "哼，" + core;
