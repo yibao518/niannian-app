@@ -2160,6 +2160,13 @@ public class MainActivity extends Activity {
     private static final boolean[] TD_TRACK_FIFTH = {false, true, true, false};
     private int tdTrack = -1;
     private volatile boolean tdMusicOn = false, tdMusicPaused = false;
+    // 同空间版：音乐默认开（localStorage ambient-music !== "off"），关过才记 off
+    private boolean tdMusicEnabled() {
+        return prefs == null || prefs.getBoolean("td_music_enabled", true);
+    }
+    private void tdMusicSetEnabled(boolean on) {
+        if (prefs != null) prefs.edit().putBoolean("td_music_enabled", on).apply();
+    }
     private volatile int tdMusicGen = 0;
     private android.media.AudioTrack tdAudio;
 
@@ -2185,16 +2192,18 @@ public class MainActivity extends Activity {
 
     private void tdMusicLoop(int gen) {
         int rate = 22050;
+        android.media.AudioTrack trackObj = null;
         try {
             int minBuf = android.media.AudioTrack.getMinBufferSize(rate,
                     android.media.AudioFormat.CHANNEL_OUT_MONO,
                     android.media.AudioFormat.ENCODING_PCM_16BIT);
-            tdAudio = new android.media.AudioTrack(
+            trackObj = new android.media.AudioTrack(
                     android.media.AudioManager.STREAM_MUSIC, rate,
                     android.media.AudioFormat.CHANNEL_OUT_MONO,
                     android.media.AudioFormat.ENCODING_PCM_16BIT,
                     Math.max(minBuf, rate), android.media.AudioTrack.MODE_STREAM);
-            tdAudio.play();
+            tdAudio = trackObj;
+            trackObj.play();
             int step = 0;
             while (tdMusicOn && gen == tdMusicGen) {
                 int track = tdTrack;
@@ -2246,11 +2255,14 @@ public class MainActivity extends Activity {
                     int chunk = Math.min(rate / 2, total - off);
                     short[] part = new short[chunk];
                     System.arraycopy(buf, off, part, 0, chunk);
-                    tdAudio.write(part, 0, chunk);
+                    trackObj.write(part, 0, chunk);
                     off += chunk;
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        } finally {
+            try { if (trackObj != null) trackObj.release(); } catch (Exception ignored) {}
+        }
     }
 
     private void tdMusicUi() {
@@ -2258,9 +2270,9 @@ public class MainActivity extends Activity {
             tdMusicLabel.setText(tdMusicOn
                     ? (tdMusicPaused ? "♪ " + TD_TRACK_NAMES[Math.max(0, tdTrack)] + " · 已暂停"
                                      : "♪ " + TD_TRACK_NAMES[Math.max(0, tdTrack)])
-                    : "音乐关");
-            tdMusicLabel.setTextColor(tdMusicOn ? TD_INK : TD_DIM);
-            tdMusicLabel.setAlpha(tdMusicOn ? 1f : 0.6f);
+                    : (tdMusicEnabled() ? "点一下有音乐" : "音乐关"));
+            tdMusicLabel.setTextColor(tdMusicEnabled() ? TD_INK : TD_DIM);
+            tdMusicLabel.setAlpha(tdMusicEnabled() ? 1f : 0.6f);
         }
         if (tdCdAnim != null) {
             if (tdMusicOn && !tdMusicPaused) tdCdAnim.resume(); else tdCdAnim.pause();
@@ -2270,8 +2282,14 @@ public class MainActivity extends Activity {
     private void tdChangeTrack(int dir) {
         if (tdTrack < 0) tdTrack = new Random().nextInt(4);
         tdTrack = (tdTrack + dir + 4) % 4;
+        if (!tdMusicEnabled()) { tdMusicUi(); return; } // 关着滑CD只换歌不播
+        boolean wasPaused = tdMusicPaused;
         if (tdMusicOn) { tdMusicStop(); tdMusicStart(); }
         else tdMusicStart();
+        if (wasPaused) { // 暂停中换歌保持暂停
+            tdMusicPaused = true;
+            try { if (tdAudio != null) tdAudio.pause(); } catch (Exception ignored) {}
+        }
         tdMusicUi();
     }
 
@@ -2444,7 +2462,7 @@ public class MainActivity extends Activity {
                     tdMusicPaused = false;
                     try { if (tdAudio != null) tdAudio.play(); } catch (Exception ignored) {}
                     tdMusicUi();
-                } else tdMusicStart();
+                } else { tdMusicSetEnabled(true); tdMusicStart(); }
                 return true;
             }
             return false;
@@ -2467,7 +2485,12 @@ public class MainActivity extends Activity {
             tdMusicLabel.setCompoundDrawablePadding(dp(4)); // gap-1
         } catch (Exception ignored) {}
         tdMusicLabel.setOnClickListener(v -> {
-            if (tdMusicOn) tdMusicStop(); else tdMusicStart();
+            if (tdMusicOn && tdMusicPaused) {
+                tdMusicPaused = false;
+                try { if (tdAudio != null) tdAudio.play(); } catch (Exception ignored) {}
+                tdMusicUi();
+            } else if (tdMusicOn) { tdMusicSetEnabled(false); tdMusicStop(); }
+            else { tdMusicSetEnabled(true); tdMusicStart(); }
         });
         musicRow.addView(tdMusicLabel);
         card.addView(musicRow);
@@ -5003,6 +5026,8 @@ public class MainActivity extends Activity {
     private void showTodo() {
         boolean tdEntering = !"todo".equals(screen);
         screen = "todo";
+        // 同空间版：默认开，进待办页自动放（安卓无自动播放限制）；她关过才不放
+        if (tdEntering && tdMusicEnabled() && !tdMusicOn) tdMusicStart();
         FrameLayout root = new FrameLayout(this);
         root.setBackground(tdDotBg());
         root.setClipChildren(false);
