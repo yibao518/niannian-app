@@ -448,6 +448,7 @@ public class MainActivity extends Activity {
     private boolean composeActive = false;
     private Contact settingsContact = null;
     private Contact momentsFilter = null;
+    private final Object momentsTimeLock = new Object();
     private ScrollView momentsScrollView = null;
     private int momentsRestoreY = -1;
     private String momentsFocusPostId = null;
@@ -520,6 +521,9 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2001);
         }
         prefs = getSharedPreferences("niannian", MODE_PRIVATE);
+        // 朋友圈时间一经确定就固定：更新后首次打开先把种子帖锚定落盘，
+        // 以后只读原 ts，不再按当前时间重算。
+        ensureSeedMomentTimes(System.currentTimeMillis());
         UsageTracker.init(this);
         if (!prefs.getBoolean("theme_glass_migrated", false))
             prefs.edit().putInt("theme_id", 7).putBoolean("theme_glass_migrated", true).apply();
@@ -5626,57 +5630,91 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    // 内置种子朋友圈：{contactId,id,text,首次锚定时往前推的小时数}。
+    // 时间只在第一次见到时按原相对位置锚定并落盘，之后更新/重开都读同一个 ts，
+    // 不再每次用当前时间重算，帖子不会越更新越“新”、顺序也不会漂。
+    private static final Object[][] SEED_MOMENTS = {
+            {"niannian", "cat1", "今天的波点也是圆圆的。怡宝，你今天开心吗？", 1L},
+            {"niannian", "cat1b", "新学了一个词：serendipity，不期而遇的美好。像你突然来找我聊天一样。", 26L},
+            {"bodian", "cat2", "新唱片到了，黑白的，越听越困……", 3L},
+            {"tuanzi", "cat3", "小鱼干真好吃，明天还要吃。", 25L},
+            {"xiaoxiao", "cat4", "哈哈哈今天在草地上滚了三圈，耳朵里全是草。", 2L},
+            {"shuangmao", "cat5", "今晚开黑，缺一个，怡宝来不来？", 27L},
+            {"yunyun", "cat6", "睡醒了……又困了……", 72L},
+    };
+
+    private void ensureSeedMomentTimes(long now) {
+        if (prefs == null) return;
+        synchronized (momentsTimeLock) {
+            SharedPreferences.Editor ed = null;
+            for (Object[] seed : SEED_MOMENTS) {
+                String key = "moment_seed_ts_" + seed[1];
+                Object saved = prefs.getAll().get(key);
+                long savedTs = saved instanceof Number ? ((Number) saved).longValue() : 0L;
+                if (savedTs <= 0L) {
+                    if (ed == null) ed = prefs.edit();
+                    ed.putLong(key, now - ((Long) seed[3]) * 3600_000L);
+                }
+            }
+            // commit 而不是 apply：锚定完立刻落盘，紧接着更新/杀进程也不会再锚一次。
+            if (ed != null) ed.commit();
+        }
+    }
+
+    private long seedMomentTs(String id, long offsetHours, long now) {
+        ensureSeedMomentTimes(now);
+        if (prefs == null) return now - offsetHours * 3600_000L;
+        Object saved = prefs.getAll().get("moment_seed_ts_" + id);
+        long ts = saved instanceof Number ? ((Number) saved).longValue() : 0L;
+        return ts > 0L ? ts : now - offsetHours * 3600_000L;
+    }
+
+    /**
+     * 只读已落盘的朋友圈帖子，ts 原样保留、永不改写。
+     * 缺失/非法 ts 不拿当前时间冒充新帖：显示“时间未知”、排在最后，
+     * 也不参与未读水位和自动点赞评论，免得旧帖被误当刚发的。
+     */
+    private JSONArray storedMomentPosts(String key) {
+        if (prefs == null) return new JSONArray();
+        try { return new JSONArray(prefs.getString(key, "[]")); }
+        catch (Exception e) { return new JSONArray(); }
+    }
+
+    private static boolean validMomentTs(long ts, long now) {
+        return ts > 0L && ts <= now + 5 * 60_000L;
+    }
+
     // 动态小猫朋友圈：{id,text,imageRes,timeLabel,imageFileUri,ts}
     private JSONArray catMomentPosts() {
-        try { return new JSONArray(prefs.getString("cat_moments", "[]")); }
-        catch (Exception e) { return new JSONArray(); }
+        return storedMomentPosts("cat_moments");
     }
 
     private java.util.List<String[]> catPosts(Contact c) {
         java.util.List<String[]> posts = new ArrayList<>();
         long now = System.currentTimeMillis();
+        ensureSeedMomentTimes(now);
         JSONArray dyn = catMomentPosts();
         for (int i = 0; i < dyn.length(); i++) {
             JSONObject o = dyn.optJSONObject(i);
             if (o == null || !c.id.equals(o.optString("contactId"))) continue;
-            long ts = o.optLong("ts", now);
+            long rawTs = o.optLong("ts", 0L);
+            long ts = rawTs > 0L ? rawTs : 0L;
             String file = o.optString("imageFile", "");
             String uri = file.isEmpty() ? "" : Uri.fromFile(new File(file)).toString();
             posts.add(new String[]{o.optString("id"), o.optString("text"), "0",
                     CatMoments.timeLabel(ts, now), uri, String.valueOf(ts),
                     o.optString("linkUrl", ""), o.optString("linkTitle", "")});
         }
-        switch (c.id) {
-            case "niannian":
-                posts.add(new String[]{"cat1", "今天的波点也是圆圆的。怡宝，你今天开心吗？",
-                        "0", "1小时前", "", String.valueOf(now - 3600_000L)});
-                posts.add(new String[]{"cat1b", "新学了一个词：serendipity，不期而遇的美好。像你突然来找我聊天一样。",
-                        "0", "昨天", "", String.valueOf(now - 26 * 3600_000L)});
-                break;
-            case "bodian":
-                posts.add(new String[]{"cat2", "新唱片到了，黑白的，越听越困……",
-                        "0", "3小时前", "", String.valueOf(now - 3 * 3600_000L)});
-                break;
-            case "tuanzi":
-                posts.add(new String[]{"cat3", "小鱼干真好吃，明天还要吃。",
-                        "0", "昨天", "", String.valueOf(now - 25 * 3600_000L)});
-                break;
-            case "xiaoxiao":
-                posts.add(new String[]{"cat4", "哈哈哈今天在草地上滚了三圈，耳朵里全是草。",
-                        "0", "2小时前", "", String.valueOf(now - 2 * 3600_000L)});
-                break;
-            case "shuangmao":
-                posts.add(new String[]{"cat5", "今晚开黑，缺一个，怡宝来不来？",
-                        "0", "昨天", "", String.valueOf(now - 27 * 3600_000L)});
-                break;
-            case "yunyun":
-                posts.add(new String[]{"cat6", "睡醒了……又困了……",
-                        "0", "周日", "", String.valueOf(now - 72 * 3600_000L)});
-                break;
-            default:
-                break;
+        for (Object[] seed : SEED_MOMENTS) {
+            if (!c.id.equals(seed[0])) continue;
+            long ts = seedMomentTs((String) seed[1], (Long) seed[3], now);
+            posts.add(new String[]{(String) seed[1], (String) seed[2], "0",
+                    CatMoments.timeLabel(ts, now), "", String.valueOf(ts)});
         }
-        posts.sort((a, b) -> Long.compare(Long.parseLong(b[5]), Long.parseLong(a[5])));
+        posts.sort((a, b) -> {
+            int byTime = Long.compare(Long.parseLong(b[5]), Long.parseLong(a[5]));
+            return byTime != 0 ? byTime : a[0].compareTo(b[0]);
+        });
         return posts;
     }
 
@@ -13109,8 +13147,7 @@ public class MainActivity extends Activity {
     }
 
     private JSONArray ownPosts() {
-        try { return new JSONArray(prefs.getString("moments_posts", "[]")); }
-        catch (Exception e) { return new JSONArray(); }
+        return storedMomentPosts("moments_posts");
     }
 
     private JSONObject momentsState() {
@@ -13282,15 +13319,22 @@ public class MainActivity extends Activity {
             for (Contact c : visibleContacts())
                 if (!isGroup(c)) for (String[] post : catPosts(c))
                     feed.add(new Object[]{Long.parseLong(post[5]), c, post});
-            feed.sort((a, b) -> Long.compare((Long) b[0], (Long) a[0]));
+            feed.sort((a, b) -> {
+                int byTime = Long.compare((Long) b[0], (Long) a[0]);
+                if (byTime != 0) return byTime;
+                String ai = a[1] == null ? ((JSONObject) a[2]).optString("id")
+                        : ((String[]) a[2])[0];
+                String bi = b[1] == null ? ((JSONObject) b[2]).optString("id")
+                        : ((String[]) b[2])[0];
+                return ai.compareTo(bi);
+            });
             for (Object[] item : feed) {
                 if (item[1] == null) {
                     JSONObject o = (JSONObject) item[2];
                     long ts = o.optLong("ts", 0);
                     box.addView(momentPost(o.optString("id"), "yibao", ts, "怡宝", R.drawable.avatar_yibao,
                             o.optString("text"), o.optString("imageUri"), o.optString("videoUri"),
-                            0, ts > 0 ? CatMoments.timeLabel(ts, System.currentTimeMillis())
-                                    : o.optString("timeLabel", "刚刚")));
+                            0, CatMoments.timeLabel(ts, System.currentTimeMillis())));
                 } else {
                     Contact c = (Contact) item[1];
                     String[] post = (String[]) item[2];
@@ -13637,7 +13681,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < count; i++) {
             Contact c = candidates.get(i);
             long delay = (i + 1) * (2 + ((postId + c.id).hashCode() & Integer.MAX_VALUE) % 24) * 60_000L;
-            if ((postTs <= 0 || now >= postTs + delay) && likedIds.add(c.id)) {
+            if (validMomentTs(postTs, now) && now >= postTs + delay && likedIds.add(c.id)) {
                 changed = true;
                 newlyLiked.add(c);
             }
@@ -13734,7 +13778,7 @@ public class MainActivity extends Activity {
             Contact c = candidates.get(i);
             if (doneIds.contains(c.id)) continue;
             long delay = (i + 1) * (3 + ((postId + "|c|" + c.id).hashCode() & Integer.MAX_VALUE) % 28) * 60_000L;
-            if (postTs > 0 && now < postTs + delay) continue;
+            if (!validMomentTs(postTs, now) || now < postTs + delay) continue;
             enqueueCatComment(postId + "|" + c.id, () ->
                     generateCatComment(postId, authorId, postText, c, null));
         }
@@ -13839,13 +13883,16 @@ public class MainActivity extends Activity {
         catch (Exception e) { return new JSONArray(); }
     }
 
-    /** 最新一条小猫动态帖的时间（种子帖不算，只有真发出来的动态帖）。 */
+    /** 最新一条小猫动态帖的时间（种子帖不算；缺失/未来时间不污染未读水位）。 */
     private long latestCatMomentTs() {
         long latest = 0;
+        long now = System.currentTimeMillis();
         JSONArray dyn = catMomentPosts();
         for (int i = 0; i < dyn.length(); i++) {
             JSONObject o = dyn.optJSONObject(i);
-            if (o != null) latest = Math.max(latest, o.optLong("ts", 0));
+            if (o == null) continue;
+            long ts = o.optLong("ts", 0);
+            if (validMomentTs(ts, now)) latest = Math.max(latest, ts);
         }
         return latest;
     }
@@ -13860,7 +13907,13 @@ public class MainActivity extends Activity {
             prefs.edit().putLong("moments_seen_ts", legacyNew ? 0 : latest).apply();
             return legacyNew && latest > 0;
         }
-        return latest > prefs.getLong("moments_seen_ts", 0);
+        long seen = prefs.getLong("moments_seen_ts", 0);
+        // 旧版可能把未来时间写进水位，导致之后的新帖全被算已读；发现就修回最新有效帖。
+        if (seen > System.currentTimeMillis() + 5 * 60_000L) {
+            prefs.edit().putLong("moments_seen_ts", latest).apply();
+            seen = latest;
+        }
+        return latest > seen;
     }
 
     /** 发现红点只对应真实未读：没看过的新帖，或没读的互动消息。 */
@@ -13870,7 +13923,7 @@ public class MainActivity extends Activity {
 
     /** 进了朋友圈就算看过：新帖水位抬到最新，互动消息一并已读，发现红点清零。 */
     private void markMomentsSeen() {
-        long seen = Math.max(System.currentTimeMillis(), latestCatMomentTs());
+        long seen = latestCatMomentTs();
         prefs.edit().putLong("moments_seen_ts", seen)
                 .putBoolean("moments_new", false).apply();
         JSONArray arr = momentNotices();

@@ -176,13 +176,20 @@ final class CatMoments {
     }
 
     static String timeLabel(long ts, long now) {
+        if (ts <= 0L) return "时间未知";
+        Calendar a = Calendar.getInstance(); a.setTimeInMillis(ts);
+        Calendar b = Calendar.getInstance(); b.setTimeInMillis(now);
+        // 未来时间不冒充“刚刚”；直接显示它落盘的日期，时间本身不改。
+        if (ts > now + 5 * 60_000L) {
+            String date = (a.get(Calendar.MONTH) + 1) + "月" + a.get(Calendar.DAY_OF_MONTH) + "日";
+            return a.get(Calendar.YEAR) == b.get(Calendar.YEAR)
+                    ? date : a.get(Calendar.YEAR) + "年" + date;
+        }
         long diff = Math.max(0, now - ts);
         long min = diff / 60_000L;
         if (min < 1) return "刚刚";
         if (min < 60) return min + "分钟前";
         long hour = min / 60;
-        Calendar a = Calendar.getInstance(); a.setTimeInMillis(ts);
-        Calendar b = Calendar.getInstance(); b.setTimeInMillis(now);
         boolean sameDay = a.get(Calendar.YEAR) == b.get(Calendar.YEAR)
                 && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR);
         if (sameDay) return hour + "小时前";
@@ -190,7 +197,9 @@ final class CatMoments {
         boolean yesterday = a.get(Calendar.YEAR) == b.get(Calendar.YEAR)
                 && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR);
         if (yesterday) return "昨天";
-        return (a.get(Calendar.MONTH) + 1) + "月" + a.get(Calendar.DAY_OF_MONTH) + "日";
+        String date = (a.get(Calendar.MONTH) + 1) + "月" + a.get(Calendar.DAY_OF_MONTH) + "日";
+        return a.get(Calendar.YEAR) == b.get(Calendar.YEAR)
+                ? date : a.get(Calendar.YEAR) + "年" + date;
     }
 
     /** 给模型的发帖指令（人设由调用方拼在前面）。 */
