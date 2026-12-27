@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
             case 9: return "雾紫液态玻璃";
             case 10: return "薄荷液态玻璃";
             case 11: return "黑白液态玻璃";
-            default: return "默认";
+            default: return "默认主题";
         }
     }
     private int cardColor() {
@@ -1159,7 +1159,7 @@ public class MainActivity extends Activity {
                     v -> showSettings()));
             box.addView(menuRow("用量", "每个渠道还剩多少", v -> showUsage()));
             box.addView(menuRow("我的收藏", "长按消息收藏", v -> showFavorites()));
-            box.addView(menuRow("实验室 · 预留功能", "待办同步/DSH迁移/语音/识图", v -> showLab()));
+            box.addView(menuRow("实验室", "待办同步/语音/塔罗计划/后台权限", v -> showLab()));
             boolean anyDeleted = false;
             for (Contact c : contacts) if (prefs.getBoolean("deleted_" + c.id, false)) anyDeleted = true;
             if (anyDeleted) {
@@ -6620,14 +6620,18 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         // 套系名搜：组名/别名命中整组
         java.util.Map<String, String[]> aliases = new java.util.HashMap<>();
-        aliases.put("这狗", new String[]{"这狗3", "这狗24"});
+        aliases.put("这狗", new String[]{"这狗"});
         aliases.put("开开", new String[]{"小熊开开"});
         aliases.put("小熊", new String[]{"小熊开开"});
         aliases.put("水豚", new String[]{"水豚噜噜"});
         aliases.put("噜噜", new String[]{"水豚噜噜"});
-        aliases.put("音符", new String[]{"音符布丁"});
-        aliases.put("布丁", new String[]{"音符布丁"});
-        aliases.put("河马", new String[]{"水豚噜噜"}); aliases.put("水豚", new String[]{"水豚噜噜"});
+        aliases.put("音符", new String[]{"黑白猫"});
+        aliases.put("布丁", new String[]{"黑白猫"});
+        aliases.put("黑白", new String[]{"黑白猫"});
+        aliases.put("线条", new String[]{"线条小狗"});
+        aliases.put("大眼", new String[]{"大眼灰猫"});
+        aliases.put("森贝儿", new String[]{"森贝儿Milo"});
+        aliases.put("河马", new String[]{"水豚噜噜"});
         try {
             JSONObject cat = stickerCatalog();
             java.util.Iterator<String> gkeys = cat.keys();
@@ -9076,6 +9080,9 @@ public class MainActivity extends Activity {
         final TextView transcript = tv(text, 14, GREY, false);
         transcript.setPadding(dp(4), dp(6), dp(4), 0);
         transcript.setMaxWidth(dp(262));
+        transcript.setSingleLine(false);
+        transcript.setEllipsize(null);
+        transcript.setMaxLines(Integer.MAX_VALUE);
         boolean textShown = prefs.getBoolean("voice_text_" + voiceKey, false);
         transcript.setVisibility(textShown ? View.VISIBLE : View.GONE);
         // 气泡下方常驻「转文字」小按钮，不用长按猜入口
@@ -10285,21 +10292,15 @@ public class MainActivity extends Activity {
         java.util.List<Integer> voiceCandidates = new java.util.ArrayList<>();
         for (int i = 0; i < parts.size(); i++)
             if (CatVoice.suitable(parts.get(i))) voiceCandidates.add(i);
-        if (forceVoice && voiceCandidates.isEmpty()) {
-            String line = CatVoice.voiceLine(parts.get(0));
-            if (line.length() < 4) line = "怡宝，听见了吗，我在这里呢。";
-            parts.add(0, line);
-            voiceCandidates.add(0);
-        }
+        if (forceVoice && voiceCandidates.isEmpty()) voiceCandidates.add(0);
         if (forceVoice) voiceIdx = voiceCandidates.get(0);
         else if (!voiceCandidates.isEmpty() && CatVoice.enabled(prefs)
                 && new Random().nextInt(100) < CatVoice.frequency(prefs))
             voiceIdx = voiceCandidates.get(new Random().nextInt(voiceCandidates.size()));
-        // 台词先补全成完整句；预合成校验失败就只发文字，不发无声语音
+        // 台词先补全成完整句预合成；转文字保留完整原文，不被台词截断替换
         if (voiceIdx >= 0) {
             String line = CatVoice.voiceLine(parts.get(voiceIdx));
             if (line.isEmpty() || !prefetchVoiceOk(line, voiceCatId)) voiceIdx = -1;
-            else parts.set(voiceIdx, line);
         }
         final int voiceIndex = voiceIdx;
         final TextView[] typingRef = {typing};
@@ -11129,7 +11130,7 @@ public class MainActivity extends Activity {
                 new java.util.HashMap<>();
         boolean cgConnected = chatGpt().connected();
         channels.put("chatgpt", new String[]{"", "",
-                prefs.getString("siwc_model", ""), cgConnected ? "1" : ""});
+                cgConnected ? currentModelLabel(null) : "", cgConnected ? "1" : ""});
         for (Contact c : contacts)
             if ("chatgpt".equals(providerFor(c)) && cgConnected)
                 channelUsers.computeIfAbsent("chatgpt",
@@ -12051,7 +12052,7 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(pageBackground());
-        root.addView(topBar("实验室 · 预留功能", true, null, ""));
+        root.addView(topBar("实验室", true, null, ""));
         // 微信式左右滑切套系：跟手拖动、松手按距离/速度落点，横滑锁方向不抢上下滚动
         final float[] swipeDown = new float[2];
         final float[] swipeLastX = {0};
@@ -12108,7 +12109,7 @@ public class MainActivity extends Activity {
         swipeBox[0] = box;
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(14), dp(4), dp(14), dp(24));
-        TextView intro = tv("这里是给以后留的口子，开关会先记下来，功能接通后直接生效。", 13, GREY, false);
+        TextView intro = tv("待办同步、语音、塔罗计划和后台权限都在这里，改完直接生效。", 13, GREY, false);
         box.addView(intro);
 
         boolean wocharLeft = hasWocharResidue();
@@ -12126,10 +12127,8 @@ public class MainActivity extends Activity {
         }
         box.addView(relayCard);
 
-        LinearLayout dsh = labCard("DSH 角色迁移",
-                "把 DSH 里那个角色搬过来：人设、历史记忆、塔罗机制、主动消息。迁移时逐项确认，不会直接覆盖现在的小猫。");
-        addToggle(dsh, "迁移人设", "lab_dsh_persona");
-        addToggle(dsh, "迁移历史记忆", "lab_dsh_memory");
+        LinearLayout dsh = labCard("塔罗与主动消息",
+                "塔罗机制、边聊边记和小猫主动消息都在这里开关，改完直接生效。");
         if (!prefs.contains("lab_dsh_tarot")) prefs.edit().putBoolean("lab_dsh_tarot", true).apply();
         addToggle(dsh, "塔罗机制（回复前真抽牌定语气，不提牌名）", "lab_dsh_tarot");
         if (!prefs.contains("lab_auto_memory")) prefs.edit().putBoolean("lab_auto_memory", true).apply();
@@ -12217,14 +12216,11 @@ public class MainActivity extends Activity {
             }
         });
         dsh.addView(autostartBtn);
-        Button dshBtn = bigButton("开始迁移（预留）", Color.WHITE, TEXT);
-        dshBtn.setOnClickListener(v -> toast("迁移口子留好啦，等你把 DSH 的资料发我再接"));
-        dsh.addView(dshBtn);
         box.addView(dsh);
 
         LinearLayout voice = labCard("小猫语音消息",
                 "小猫回复和主动报备偶尔会发语音气泡，点一下就能听，气泡下方点「转文字」看文字。"
-                + "在线音色不用手机系统语音，念念默认云希少年感。先给念念选个音色吧。");
+                + "念念只用 Qwen B 版音色，其他小猫用在线音色，不用手机系统语音。");
         if (!prefs.contains(CatVoice.PREF_ENABLED))
             prefs.edit().putBoolean(CatVoice.PREF_ENABLED, true).apply();
         addToggle(voice, "小猫发语音消息", CatVoice.PREF_ENABLED);
@@ -12247,13 +12243,7 @@ public class MainActivity extends Activity {
         box.addView(voice);
 
         LinearLayout vision = labCard("图片识别", "发照片给小猫，它能看懂图片内容再回复。");
-        addToggle(vision, "允许图片识别", "lab_vision");
         box.addView(vision);
-
-        LinearLayout study = labCard("学习监督", "背单词打卡、作业节点提醒。范围由你定，随时能关。");
-        addToggle(study, "背单词监督", "lab_study_vocab");
-        addToggle(study, "作业节点提醒", "lab_study_homework");
-        box.addView(study);
 
         String lastSummary = prefs.getString("last_memory_summary_date", "");
         String lastResult = prefs.getString("last_memory_summary_result", "");
@@ -12589,7 +12579,7 @@ public class MainActivity extends Activity {
             persona += "\n" + tarotDraw(history);
         }
         persona += "\n回复像真人发微信一样分气泡：每句话单独一行，或者用 ||| 分隔，一次最多 4 个气泡，不要写成一大段。";
-        persona += "\n你能发语音消息：怡宝让你发语音、想听你声音时，App 会把你这条回复念成语音条发给她（念念是她选定的 B 版音色）。绝对不要说发不了语音、只能打字。语音台词要像真人随口说：最多两句、每句 8 到 15 个字，一句一个意思，用句号断开留气口；口语短句，不要书面连接词、不要括号旁白、不要儿化词（不说一会儿/这儿/歇会儿）、不要说咋样；语气词嗯诶最多一个，不要把想字说得很重，不要朗读腔。";
+        persona += "\n你能发语音消息：怡宝让你发语音、想听你声音时，App 会把你这条回复念成语音条发给她（念念是她选定的 B 版音色）。绝对不要说发不了语音、只能打字。语音台词要像真人随口说：最多两句、每句 8 到 15 个字，一句一个意思，用句号断开留气口；口语短句，不要书面连接词、不要括号旁白、不要儿化词（一会儿说一会，不说一下；不说这儿/歇会儿）、不要说咋样；语气词嗯诶最多一个，不要把想字说得很重，不要朗读腔。";
         persona += "\n你有画笔：怡宝让你画图、或你想发图片时，单独一行写 [画图:详细的英文画面描述]，App 会真的画出来发给她。不要说你不能画图。";
         persona += stickerInstruction(c);
         persona += LinkShare.personaNote(linkNote);

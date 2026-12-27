@@ -902,14 +902,14 @@ public class ProactiveReceiver extends BroadcastReceiver {
         // 主动报备偶尔语音（分享链接的不念）
         boolean voice = !text.contains("http")
                 && CatVoice.shouldVoiceProactive(prefs, text, rnd);
-        if (voice) { // 台词补全 + 预合成校验，失败只发文字不发无声语音
-            String line = CatVoice.voiceLine(text);
-            if (line.isEmpty() || !prefetchVoice(ctx, prefs, line, genId)) voice = false;
-            else text = line;
+        String voiceLine = text;
+        if (voice) { // 台词补全 + 预合成校验，失败只发文字；转文字保留完整原文不截断
+            voiceLine = CatVoice.voiceLine(text);
+            if (voiceLine.isEmpty() || !prefetchVoice(ctx, prefs, voiceLine, genId)) voice = false;
         }
         if (voice) {
             o.put("voice", true);
-            o.put("voiceDur", CatVoice.durationSec(text, genId));
+            o.put("voiceDur", CatVoice.durationSec(voiceLine, genId));
         }
         if ("shuangmao".equals(id)) {
             o.put("sender", genId);
@@ -1224,8 +1224,8 @@ public class ProactiveReceiver extends BroadcastReceiver {
                                         ? "（这是她的生日，要祝生日快乐、问她蛋糕和愿望）" : "")
                                 + "，再带一句贴合她日常的关心，"
                         : CatPersona.NIANNIA.equals(trait)
-                                ? "主动给怡宝发一条黏人细节的消息，像恋人一样找她聊天：敏感粘人、占有欲强爱吃醋，"
-                                        + "像狗一样缠着她赶不走、绝对忠诚无底线包容，偶尔一句重力系的偏爱，强势又卑微讨好；"
+                                ? "主动给怡宝发一条黏人细节的消息，像恋人一样找她聊天：敏感粘人、爱吃醋、缠着她赶不走，"
+                                        + "忠诚包容，偶尔一句沉甸甸的偏爱，撒娇讨好；说话短句通顺、主语分清、不乱加我、同一意思只说一遍；"
                                         + "直白说想她、撒娇讨一句回应（如讨她说想你了、讨一句晚安宝宝，语气软软地讨、不是命令），"
                                         + "分享刚吃/刚看到的小事并说如果你在就好了，记得她提过的小事并问后续，"
                                         + "吃醋就明说撒娇求哄、想多陪她聊会儿像通话一样陪着她，贴合当前时段；"
