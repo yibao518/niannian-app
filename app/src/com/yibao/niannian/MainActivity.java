@@ -479,6 +479,9 @@ public class MainActivity extends Activity {
     private View openSwipeActions; // 该行底下的三按钮（平时 INVISIBLE，防玻璃卡透色）
     private boolean lightboxFromMoments = false;
     private boolean lightboxFromHistory = false;
+    private View lightboxReturnView = null; // 点联系人头像看大图时，返回原页面原位置
+    private String lightboxReturnScreen = null;
+    private Contact lightboxReturnCurrent = null;
     private boolean videoFromHistory = false;
     private String historySearchCat = "全部";
     private String historySearchKw = "";
@@ -611,8 +614,25 @@ public class MainActivity extends Activity {
         String uri = prefs.getString("avatar_uri_" + c.id, "");
         if (!uri.isEmpty()) {
             try { iv.setImageURI(Uri.parse(uri)); } catch (Exception ignored) {}
+            if (iv.getDrawable() == null) iv.setImageResource(c.avatar);
         }
+        iv.setContentDescription(displayName(c) + "的头像，点击查看大图");
+        iv.setOnClickListener(v -> showAvatarLightbox(c));
         return iv;
+    }
+
+    /** 点联系人头像看大图；自定义头像优先，返回时恢复点开前的页面和滚动位置。 */
+    private void showAvatarLightbox(Contact c) {
+        if (c == null) return;
+        View returnView = rootView;
+        String returnScreen = screen;
+        Contact returnCurrent = current;
+        String uri = prefs.getString("avatar_uri_" + c.id, "");
+        // 资源图作兜底一起传：自定义头像 URI 失效/解码失败时大图页自动回退，不空白
+        showImageLightbox(c.avatar, uri);
+        lightboxReturnView = returnView;
+        lightboxReturnScreen = returnScreen;
+        lightboxReturnCurrent = returnCurrent;
     }
 
     private ImageView avatarView(int res, int sizeDp) {
@@ -795,7 +815,20 @@ public class MainActivity extends Activity {
         else if ("todo".equals(screen)) { tdMusicStop(); showList(); }
         else if ("groupcreate".equals(screen) || "addfriend".equals(screen)) showTab(currentTab);
         else if ("historysearch".equals(screen)) showChatInfo();
-        else if ("lightbox".equals(screen)) { if (lightboxFromHistory) { lightboxFromHistory = false; showHistorySearch(current); } else if (momentsFilter != null || lightboxFromMoments) showMomentsOf(momentsFilter); else openChat(current); }
+        else if ("lightbox".equals(screen)) {
+            if (lightboxReturnView != null) {
+                View returnView = lightboxReturnView;
+                String returnScreen = lightboxReturnScreen;
+                lightboxReturnView = null;
+                lightboxReturnScreen = null;
+                if (lightboxReturnCurrent != null) current = lightboxReturnCurrent;
+                lightboxReturnCurrent = null;
+                screen = returnScreen == null ? "wechat" : returnScreen;
+                setRoot(returnView);
+            } else if (lightboxFromHistory) { lightboxFromHistory = false; showHistorySearch(current); }
+            else if (momentsFilter != null || lightboxFromMoments) showMomentsOf(momentsFilter);
+            else openChat(current);
+        }
         else if ("capturepreview".equals(screen)) cancelCapture();
         else if ("videoplayer".equals(screen)) { if (videoFromHistory) { videoFromHistory = false; showHistorySearch(current); } else openChat(current); }
         else showList();
@@ -5961,6 +5994,9 @@ public class MainActivity extends Activity {
     // 大图查看：双指缩放、双击放大/还原、放大后拖动、长按保存/取消、单击返回
     // 朋友圈与聊天图片共用此页
     private void showImageLightbox(int imageRes, String imageUri) {
+        lightboxReturnView = null;
+        lightboxReturnScreen = null;
+        lightboxReturnCurrent = null;
         lightboxFromMoments = "moments".equals(screen);
         screen = "lightbox";
         FrameLayout root = new FrameLayout(this);
@@ -5969,11 +6005,13 @@ public class MainActivity extends Activity {
         img.setScaleType(ImageView.ScaleType.MATRIX);
         img.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (imageRes != 0) img.setImageResource(imageRes);
-        else if (imageUri != null && !imageUri.isEmpty()) {
+        if (imageUri != null && !imageUri.isEmpty()) {
             if (imageUri.startsWith("http")) loadUriImage(img, imageUri);
-            else img.setImageURI(Uri.parse(imageUri));
-        }
+            else {
+                try { img.setImageURI(Uri.parse(imageUri)); } catch (Exception ignored) {}
+                if (img.getDrawable() == null && imageRes != 0) img.setImageResource(imageRes);
+            }
+        } else if (imageRes != 0) img.setImageResource(imageRes);
         final Matrix matrix = new Matrix();
         final float[] scale = {1f};
         final float[] baseScale = {1f};
@@ -8416,13 +8454,6 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
             ap.rightMargin = dp(8);
             av.setLayoutParams(ap);
-            av.setOnClickListener(v -> {
-                // 微信：点头像进资料页
-                profileOrigin = "chat";
-                chatReturnContact = current;
-                if (isGroup(current) && sender != null) current = sender;
-                showProfile();
-            });
             row.addView(av);
             row.addView(wrapGroupNick(bubbleView, sender));
         }
@@ -9071,12 +9102,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
         ap.rightMargin = dp(8);
         av.setLayoutParams(ap);
-        av.setOnClickListener(v -> {
-            profileOrigin = "chat";
-            chatReturnContact = current;
-            if (isGroup(current) && sender != null) current = sender;
-            showProfile();
-        });
         row.addView(av);
 
         LinearLayout col = new LinearLayout(this);
@@ -13297,7 +13322,6 @@ public class MainActivity extends Activity {
                 ? avatarView(R.drawable.avatar_yibao, 68) : avatarView(momentsFilter, 68);
         if (momentsFilter != null) {
             final Contact headerCat = momentsFilter;
-            myAvatar.setOnClickListener(v -> openProfileFromMoments(headerCat));
             myName.setOnClickListener(v -> openProfileFromMoments(headerCat));
         }
         myAvatar.setBackgroundColor(cardColor());
@@ -13454,8 +13478,6 @@ public class MainActivity extends Activity {
         // 头像实时用联系人当前头像（她换过头像就显示新头像），不读帖子存的旧资源
         Contact author = contactById(authorId);
         ImageView postAvatar = author == null ? avatarView(avatarRes, 48) : avatarView(author, 48);
-        if (author != null && !isGroup(author))
-            postAvatar.setOnClickListener(v -> openProfileFromMoments(author));
         post.addView(postAvatar);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -15906,15 +15928,6 @@ public class MainActivity extends Activity {
         head.setPadding(dp(20), dp(16), dp(20), dp(24));
         ImageView av = avatarView(c, 88);
         av.setLayoutParams(new LinearLayout.LayoutParams(dp(88), dp(88)));
-        av.setOnClickListener(v -> {
-            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("image/*");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            try { startActivityForResult(intent, 1008); }
-            catch (Exception e) { toast("相册打不开"); }
-        });
         head.addView(av);
         LinearLayout names = new LinearLayout(this);
         names.setOrientation(LinearLayout.VERTICAL);
@@ -15930,7 +15943,7 @@ public class MainActivity extends Activity {
         head.addView(names);
         box.addView(head);
 
-        box.addView(infoRow("换头像", "点头像也可以", v -> {
+        box.addView(infoRow("换头像", "点头像看大图", v -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("image/*");
