@@ -10585,7 +10585,9 @@ public class MainActivity extends Activity {
             if (prevQuote == null)
                 prevQuote = new QuoteRef("yibao", myGroupNick(), userText, 0, -1);
             java.util.Set<String> responded = new java.util.HashSet<>();
-            java.util.Set<String> roundSaid = new java.util.HashSet<>();
+            // 防重复上下文：本轮已说台词（带说话者），生成时作为禁重清单传给下一只猫
+            java.util.List<String> roundSaid = new ArrayList<>();
+            java.util.List<String> roundSaidNamed = new ArrayList<>();
             int turn = 0;
             // 队列式接话：猫在回复里 @了谁，谁就排进队列必须回复（每只每轮至多一次，防循环）
             while (!queue.isEmpty() && turn < members.size() + 2) {
@@ -10602,16 +10604,25 @@ public class MainActivity extends Activity {
                 });
                 String reply = groupTurnReply(member, group, linkNote, topic,
                         transcript.toString(), prevName, prevText, userText,
-                        myTurn == 0, rnd);
+                        myTurn == 0, rnd, roundSaidNamed, null);
                 reply = shortenGroupReply(reply);
-                // 本轮撞话（小白笑笑说一样）：换本地人设句重抽，最多两次
-                for (int tries = 0; tries < 2
-                        && saidSimilar(roundSaid, reply); tries++) {
-                    reply = shortenGroupReply(CatPersona.groupChatLine(
-                            member.id, member.name, member.persona, ownExtra(member),
-                            false, prevName, prevText, topic, rnd));
+                // 防重复守卫：和本轮任何一只猫太像/复读怡宝/纯附和，都不许发出去。
+                // 先带明确禁令重试生成（最多2次，防烧额度），仍撞话换本地人设句/新角度兜底。
+                for (int tries = 0; tries < 2 && groupReplyRejected(reply, roundSaid, userText);
+                        tries++) {
+                    String ban = "\n【重试禁令】你上一版「" + reply.replaceAll("\\s+", " ")
+                            + "」和本轮别人说的话太像或复读了怡宝，被系统拦下了。"
+                            + "这次换一个完全不同的立场或角度，按你的人设说一句新的，"
+                            + "不许只换几个字。";
+                    reply = shortenGroupReply(groupTurnReply(member, group, linkNote, topic,
+                            transcript.toString(), prevName, prevText, userText,
+                            false, rnd, roundSaidNamed, ban));
                 }
-                roundSaid.add(normSaid(reply));
+                if (groupReplyRejected(reply, roundSaid, userText))
+                    reply = distinctGroupFallback(member, prevName, prevText, topic,
+                            roundSaid, userText, rnd);
+                roundSaid.add(reply);
+                roundSaidNamed.add(displayName(member) + "：" + reply);
                 // 引用回复：气泡下附引用块，标明在回谁的哪句
                 deliverPaced(group, reply, typing[0], member,
                         myTurn == 0 && CatVoice.wantsVoice(userText), prevQuote);
@@ -10648,8 +10659,11 @@ public class MainActivity extends Activity {
                     });
                     String reply = shortenGroupReply(groupTurnReply(member, group,
                             linkNote, topic, transcript.toString(), prevName,
-                            prevText, userText, false, rnd));
-                    if (!saidSimilar(roundSaid, reply))
+                            prevText, userText, false, rnd, roundSaidNamed, null));
+                    if (groupReplyRejected(reply, roundSaid, userText))
+                        reply = distinctGroupFallback(member, prevName, prevText, topic,
+                                roundSaid, userText, rnd);
+                    if (!groupReplyRejected(reply, roundSaid, userText))
                         deliverPaced(group, reply, typing[0], member, false, prevQuote);
                 }
             }
@@ -10657,25 +10671,49 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 本轮已说相似度：归一化后二元组重叠过高判撞话（Hermes建议）。 */
-    private boolean saidSimilar(java.util.Set<String> said, String reply) {
-        if (CatPersona.isPureEcho(reply)) return true; // 纯附和不算讨论，换人设句
-        String n = normSaid(reply);
-        if (n.isEmpty()) return true;
-        for (String o : said) {
-            if (o.equals(n)) return true;
-            java.util.Set<String> a = new java.util.HashSet<>(), b = new java.util.HashSet<>();
-            for (int i = 0; i + 1 < o.length(); i++) a.add(o.substring(i, i + 2));
-            for (int i = 0; i + 1 < n.length(); i++) b.add(n.substring(i, i + 2));
-            if (a.isEmpty() || b.isEmpty()) continue;
-            int inter = 0; for (String g : b) if (a.contains(g)) inter++;
-            if (inter * 2.0 / (a.size() + b.size()) > 0.72) return true;
-        }
-        return false;
+    /** 群聊防重复守卫：空/纯附和/与本轮已说太像/复读怡宝，一律不许发。 */
+    private boolean groupReplyRejected(String reply, java.util.List<String> roundSaid,
+                                       String userText) {
+        if (reply == null || CatPersona.normalizeCompare(reply).isEmpty()) return true;
+        if (CatPersona.isPureEcho(reply)) return true;
+        if (CatPersona.echoesUser(reply, userText)) return true;
+        return CatPersona.tooSimilar(reply, roundSaid);
     }
 
-    private String normSaid(String t) {
-        return t == null ? "" : t.replaceAll("[\\s，。！？、…~～哈哈哈诶呀]", "");
+    /**
+     * 重试后仍撞话的兜底：先抽本地人设句（最多12次），再从换角度池里挑
+     * 第一句通过守卫的；宁可换立场提问，也不把重复台词发出去。
+     */
+    private String distinctGroupFallback(Contact member, String prevName, String prevText,
+                                         String topic, java.util.List<String> roundSaid,
+                                         String userText, Random rnd) {
+        for (int i = 0; i < 12; i++) {
+            String t = shortenGroupReply(CatPersona.groupChatLine(
+                    member.id, member.name, member.persona, ownExtra(member),
+                    false, prevName, prevText, topic, rnd));
+            if (!groupReplyRejected(t, roundSaid, userText)) return t;
+        }
+        String who = prevName == null || prevName.isEmpty() ? "怡宝" : prevName;
+        String[] angles = {
+                "我换个角度想，" + who + "，这事急不来，先定个小目标怎么样",
+                "我和你们想的不太一样，我更在意先把眼前这步走稳",
+                who + "，我先问个具体的，你们最想先解决哪一件",
+                "这题我有保留意见，等我听完再站队，先说说理由嘛",
+                "我投先试小一点的方案，翻车了也好改，你们呢",
+                who + "，光聊不行呀，定个时间真去做才算数",
+                "我耳朵竖起来了，刚才那句我没听全，谁补一下重点",
+                "换我表态：开心最重要，别的都可以慢慢商量",
+                who + "，我站你这边，但我想加个小条件，先吃饱再说",
+                "这事我越想越觉得有意思，怡宝你是怎么想到的呀",
+                "我先不抢结论，抛个问题：要是反过来会怎么样",
+                who + "，你这句我记小本本上了，回头要兑现的哦"};
+        int start = Math.abs((member.id + topic).hashCode()) % angles.length;
+        for (int i = 0; i < angles.length; i++) {
+            String t = angles[(start + i) % angles.length];
+            if (!groupReplyRejected(t, roundSaid, userText)) return t;
+        }
+        // 角度池全被占（极端情况）：带自己名字的提问句，保证与已说不同
+        return displayName(member) + "冒个泡听你们说完，我再认真表态好不好";
     }
 
     /** 群聊每句更短：最多2个气泡，每泡截到一句短话。 */
@@ -10698,12 +10736,13 @@ public class MainActivity extends Activity {
     private String groupTurnReply(Contact member, Contact group, String linkNote,
                                   String topic, String transcript, String prevName,
                                   String prevText, String userText, boolean firstTurn,
-                                  Random rnd) {
+                                  Random rnd, java.util.List<String> roundSaidNamed,
+                                  String banNote) {
         String reply = "";
         try {
             reply = hasApi(member)
                     ? callGroupApi(member, history(group.id), linkNote, topic,
-                            transcript, prevName, prevText)
+                            transcript, prevName, prevText, userText, roundSaidNamed, banNote)
                     : firstTurn ? localGroupReply(member, userText, linkNote)
                     : CatPersona.groupChatLine(member.id, member.name, member.persona,
                             ownExtra(member), false, prevName, prevText, topic, rnd);
@@ -10711,14 +10750,15 @@ public class MainActivity extends Activity {
         reply = cleanGroupReply(member, reply);
         if (reply.isEmpty() || CatPersona.groupOffTopic(reply, topic, prevName)) {
             String redrawn = "";
-            if (hasApi(member)) try {
+            // 防重复重试轮不再叠加跑题重抽，控制每只猫的 API 调用次数防烧额度
+            if (hasApi(member) && banNote == null) try {
                 redrawn = cleanGroupReply(member, callGroupApi(member, history(group.id),
                         linkNote, topic,
                         transcript + "\n（你上一版跑题了，重写：引用块会标明你在回" + prevName
                                 + "接住上一句具体内容，只聊"
                                 + CatPersona.groupTopicLabel(topic)
                                 + "，不许提无关的人设日常）",
-                        prevName, prevText));
+                        prevName, prevText, userText, roundSaidNamed, banNote));
             } catch (Exception ignored) {}
             reply = !redrawn.isEmpty() && !CatPersona.groupOffTopic(redrawn, topic, prevName)
                     ? redrawn
@@ -10740,12 +10780,15 @@ public class MainActivity extends Activity {
 
     private String callGroupApi(Contact member, JSONArray history, String linkNote)
             throws Exception {
-        return callGroupApi(member, history, linkNote, null, null, null, null);
+        return callGroupApi(member, history, linkNote, null, null, null, null,
+                null, null, null);
     }
 
     private String callGroupApi(Contact member, JSONArray history, String linkNote,
                                 String topic, String transcript, String prevName,
-                                String prevText) throws Exception {
+                                String prevText, String userText,
+                                java.util.List<String> roundSaidNamed, String banNote)
+            throws Exception {
         StringBuilder names = new StringBuilder();
         for (Contact m : groupMembers()) {
             if (names.length() > 0) names.append("、");
@@ -10777,6 +10820,9 @@ public class MainActivity extends Activity {
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
                 previousMessageTime(history));
         persona += CatPersona.antiRepeatPrompt(recentAssistantOf(history));
+        // 防重复上下文：本轮其他小猫已说台词逐条列为禁重，重试时附被拦台词
+        persona += CatPersona.forbiddenPrompt(roundSaidNamed, userText);
+        if (banNote != null && !banNote.isEmpty()) persona += banNote;
         persona += shortTermPrompt(member, history);
         // 历史里标清每句话是谁说的：自己的放 assistant，其他人放 user 并带名字标记
         JSONArray transformed = new JSONArray();
@@ -11165,7 +11211,15 @@ public class MainActivity extends Activity {
 
     private String localReply(Contact c, String text, JSONArray history, String linkNote) {
         String base = localReplyBase(c, text, history, linkNote);
-        return CatPersona.flavor(c.id, c.name, c.persona, ownExtra(c), base, new Random());
+        String reply = CatPersona.flavor(c.id, c.name, c.persona, ownExtra(c), base,
+                new Random());
+        // 本地回复也过防重复守卫：和自己最近说过太像/复读怡宝就换防重复池
+        java.util.List<String> recent = recentAssistantOf(history);
+        if (CatPersona.tooSimilar(reply, recent) || CatPersona.echoesUser(reply, text)
+                || CatPersona.isRepeatOfRecent(reply, recent))
+            return CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c),
+                    false, recent, text, new Random());
+        return reply;
     }
 
     private String localReplyBase(Contact c, String text, JSONArray history, String linkNote) {
@@ -13543,6 +13597,16 @@ public class MainActivity extends Activity {
         return CatPersona.recentAssistant(roles, contents, 12);
     }
 
+    /** 历史里怡宝最后一句（防复读用）。 */
+    private String lastUserText(JSONArray history) {
+        if (history != null) for (int i = history.length() - 1; i >= 0; i--) {
+            JSONObject o = history.optJSONObject(i);
+            if (o != null && "user".equals(o.optString("role")))
+                return o.optString("content", "");
+        }
+        return "";
+    }
+
 
     /** 短期上下文锁（最近对话复述），单聊/群聊共用。 */
     private String shortTermPrompt(Contact c, JSONArray history) {
@@ -13583,16 +13647,29 @@ public class MainActivity extends Activity {
                 previousMessageTime(history));
         persona += CatPersona.antiRepeatPrompt(recentAssistantOf(history));
         persona += shortTermPrompt(c, history);
-        String reply = chatAny(c, persona, visionHistory(history));
-        maybeAutoMemory(c, history);
-        String cleaned = cleanFor(c, reply);
-        // 串人设或重复最近短句/句式：换本地防重复池接话
-        if (cleaned != null && CatPersona.isRepeatOfRecent(cleaned, recentAssistantOf(history)))
+        java.util.List<String> recent = recentAssistantOf(history);
+        String lastUser = lastUserText(history);
+        persona += CatPersona.forbiddenPrompt(null, lastUser);
+        String cleaned = null;
+        // 防重复守卫：和自己最近说过的话太像/复读怡宝，带禁令重试（最多2次）
+        for (int attempt = 0; attempt < 3; attempt++) {
+            String reply = chatAny(c, persona, visionHistory(history));
+            cleaned = cleanFor(c, reply);
+            if (cleaned != null && !CatPersona.tooSimilar(cleaned, recent)
+                    && !CatPersona.echoesUser(cleaned, lastUser)
+                    && !CatPersona.isRepeatOfRecent(cleaned, recent)) break;
+            if (attempt < 2 && cleaned != null)
+                persona += "\n【重试禁令】你上一版「"
+                        + cleaned.replaceAll("\\s+", " ")
+                        + "」和你最近说过的话太像或复读了怡宝，被系统拦下了。"
+                        + "这次换一个具体细节或新角度，按你的人设重新说，不许只换几个字。";
             cleaned = null;
+        }
+        maybeAutoMemory(c, history);
         if (cleaned != null) cleaned = CatPersona.trimSingleChat(cleaned);
         return cleaned != null ? cleaned
                 : CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c), false,
-                        recentAssistantOf(history), new Random());
+                        recent, lastUser, new Random());
     }
 
 

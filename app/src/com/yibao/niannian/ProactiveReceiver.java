@@ -986,6 +986,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
         String prevName = null, prevText = null, lastText = null, lastName = null;
         String topic = null; // 本轮话题由开场句定死，后续猫按话题链接上一句
         long now = System.currentTimeMillis();
+        java.util.List<String> roundSaid = new java.util.ArrayList<>();
         for (int i = 0; i < count; i++) {
             String[] m = members.get(i);
             String text = CatPersona.groupChatLine(m[0],
@@ -996,6 +997,15 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 text = CatPersona.groupChatLine(m[0],
                         baseName(prefs, m[0], m[1]), personaOf(prefs, m[0]),
                         ownExtra(prefs, m[0]), false, prevName, prevText, topic, rnd);
+            // 防重复上下文：本轮已说台词不许撞，撞了重抽（最多8次），仍撞就跳过这只
+            for (int tries = 0; tries < 8 && (CatPersona.tooSimilar(text, roundSaid)
+                    || CatPersona.isPureEcho(text)); tries++)
+                text = CatPersona.groupChatLine(m[0],
+                        baseName(prefs, m[0], m[1]), personaOf(prefs, m[0]),
+                        ownExtra(prefs, m[0]), i == 0, prevName, prevText, topic, rnd);
+            if (CatPersona.tooSimilar(text, roundSaid) || CatPersona.isPureEcho(text))
+                continue;
+            roundSaid.add(text);
             JSONObject o = new JSONObject();
             o.put("role", "assistant"); o.put("content", text);
             o.put("sender", m[0]); o.put("senderName", m[1]);

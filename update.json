@@ -1,1 +1,1 @@
-{"versionCode": 159, "versionName": "7.98", "apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v7.98：新增小钱包测试版（我 → 小钱包）——每月限额、虚拟余额、惊喜记录都能看，点「来一次测试惊喜」走一遍付款确认流程，只扣虚拟余额、不真扣款、不用绑银行卡。记录和进度不丢。"}
+{"apkUrl":"https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64","notes":"念念 v7.99：新增防重复上下文规则——群聊里每只小猫说的话不能一样或太像，本轮已说台词会作为禁重清单传给下一只，撞话自动换立场重说；单聊也不能重复自己刚说过的话、不能原样复读你的话。每只小猫保持自己人设和看法。记录和进度不丢。","versionCode":160,"versionName":"7.99"}

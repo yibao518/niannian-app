@@ -590,6 +590,114 @@ final class CatPersona {
     }
 
 
+    // ---------- 防重复上下文守卫（v7.99，怡宝：每个人说的话不能是一样的） ----------
+    // 归一化：只留文字数字，叠词/笑声压成一个，标点表情不算差异。
+    static String normalizeCompare(String t) {
+        if (t == null) return "";
+        String s = t.replaceAll("\\[(表情包|图片|视频|语音|画图)[^\\]]*\\]", "")
+                .toLowerCase();
+        StringBuilder sb = new StringBuilder();
+        char prev = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (!Character.isLetterOrDigit(ch)) continue;
+            if (ch == prev && (ch == '哈' || ch == '嗯' || ch == '啊'
+                    || ch == '呀' || ch == '诶' || ch == '嘿')) continue;
+            sb.append(ch);
+            prev = ch;
+        }
+        return sb.toString();
+    }
+
+    /** 两句相似度 0~1：二元组 Dice + 包含关系，短句更严。 */
+    static double similarity(String a, String b) {
+        String x = normalizeCompare(a), y = normalizeCompare(b);
+        if (x.isEmpty() || y.isEmpty()) return 0;
+        if (x.equals(y)) return 1.0;
+        String shorter = x.length() <= y.length() ? x : y;
+        String longer = x.length() <= y.length() ? y : x;
+        if (shorter.length() >= 3 && longer.contains(shorter)) {
+            double ratio = (double) shorter.length() / longer.length();
+            if (ratio >= 0.55) return Math.max(0.85, ratio);
+        }
+        if (x.length() < 2 || y.length() < 2) return 0;
+        java.util.Set<String> ga = new java.util.HashSet<>(), gb = new java.util.HashSet<>();
+        for (int i = 0; i + 1 < x.length(); i++) ga.add(x.substring(i, i + 2));
+        for (int i = 0; i + 1 < y.length(); i++) gb.add(y.substring(i, i + 2));
+        int inter = 0;
+        for (String g : gb) if (ga.contains(g)) inter++;
+        return 2.0 * inter / (ga.size() + gb.size());
+    }
+
+    /** 候选句与禁重清单任一句太像（整句或任一气泡）即判重复。 */
+    static boolean tooSimilar(String candidate, java.util.Collection<String> forbidden) {
+        if (candidate == null || normalizeCompare(candidate).isEmpty()) return true;
+        if (forbidden == null || forbidden.isEmpty()) return false;
+        java.util.List<String> parts = new ArrayList<>();
+        parts.add(candidate);
+        for (String p : candidate.split("\\n|\\|\\|\\|"))
+            if (!p.trim().isEmpty()) parts.add(p.trim());
+        for (String part : parts) {
+            String n = normalizeCompare(part);
+            if (n.isEmpty()) continue;
+            double threshold = n.length() <= 5 ? 0.85 : 0.62;
+            for (String f : forbidden) {
+                if (f == null) continue;
+                for (String fp : f.split("\\n|\\|\\|\\|")) {
+                    if (normalizeCompare(fp).isEmpty()) continue;
+                    if (similarity(part, fp) >= threshold) return true;
+                }
+            }
+        }
+        // 自己几个气泡互相重复也不行
+        for (int i = 1; i < parts.size(); i++)
+            for (int j = 1; j < i; j++)
+                if (similarity(parts.get(i), parts.get(j)) >= 0.75) return true;
+        return false;
+    }
+
+    /** 原样/近原样复读怡宝的话判废；带新内容接话不误伤。 */
+    static boolean echoesUser(String candidate, String userText) {
+        String c = normalizeCompare(candidate), u = normalizeCompare(userText);
+        if (c.isEmpty() || u.length() < 3) return false;
+        if (c.equals(u)) return true;
+        if (similarity(candidate, userText) >= 0.72) return true;
+        // 候选几乎全是怡宝原句（只加语气词/称呼）也算复读
+        if (c.contains(u) && c.length() <= u.length() + 4) return true;
+        // 去掉称呼/人称后核心句重合大半（如「好累啊怡宝」vs「我好累啊」）
+        String cc = c.replace("怡宝", "").replace("宝宝", "");
+        String uu = u.replace("我", "");
+        if (cc.length() >= 3 && uu.length() >= 3
+                && (cc.contains(uu) || uu.contains(cc))
+                && c.length() <= u.length() + 4) return true;
+        return false;
+    }
+
+    /** 生成时传给模型的本轮禁重清单：已说台词逐条列明 + 必须换立场角度。 */
+    static String forbiddenPrompt(java.util.List<String> saidWithNames, String userText) {
+        StringBuilder sb = new StringBuilder(
+                "\n【防重复上下文·硬规则】每个人说的话不能是一样的。"
+                + "下面这些话本轮已经有人说过了，你这次绝对不许说一样或高度相似的话，"
+                + "换几个字、换语气词、加哈哈都不算换；不许原样复读怡宝的话。"
+                + "你要按自己的人设接话：先回应上一句的具体内容，再亮出你自己的立场、"
+                + "选择或新角度，和别人观点不一样完全可以。");
+        if (userText != null && !userText.trim().isEmpty()) {
+            String u = userText.replaceAll("\\s+", " ").trim();
+            if (u.length() > 60) u = u.substring(0, 60);
+            sb.append("怡宝刚说：「").append(u).append("」（不许复读这句）");
+        }
+        if (saidWithNames != null && !saidWithNames.isEmpty()) {
+            sb.append("本轮已说：");
+            for (String s : saidWithNames) {
+                if (s == null || s.trim().isEmpty()) continue;
+                String one = s.replaceAll("\\s+", " ").trim();
+                if (one.length() > 60) one = one.substring(0, 60);
+                sb.append("「").append(one).append("」");
+            }
+        }
+        return sb.toString();
+    }
+
     /** 短期上下文锁：把最近对话复述进提示末尾，刚聊过的不许装没聊过。
      *  事故：念念刚推荐黄焖鸡、怡宝说吃完了，转头又问「黄焖鸡吃没吃过」。 */
     static String shortTermContextPrompt(List<String> roles, List<String> contents,
@@ -1725,14 +1833,48 @@ final class CatPersona {
         }
     }
 
-    /** 本地接话防重复版。 */
+    /** 本地接话防重复版：相似度守卫 + 不复读怡宝，实在避不开选最不像的一句。 */
     static String localChatAvoiding(String id, String name, String persona, String ownExtra,
                                     boolean group, List<String> recent, Random rnd) {
+        return localChatAvoiding(id, name, persona, ownExtra, group, recent, null, rnd);
+    }
+
+    static String localChatAvoiding(String id, String name, String persona, String ownExtra,
+                                    boolean group, List<String> recent, String userText,
+                                    Random rnd) {
         String best = null;
-        for (int i = 0; i < 12; i++) {
+        double bestScore = Double.MAX_VALUE;
+        for (int i = 0; i < 16; i++) {
             String t = localChat(id, name, persona, ownExtra, group, rnd);
-            if (!isRepeatOfRecent(t, recent)) return t;
-            if (best == null) best = t;
+            if (!tooSimilar(t, recent) && !echoesUser(t, userText)
+                    && !isRepeatOfRecent(t, recent)) return t;
+            double score = 0;
+            if (recent != null) for (String r : recent)
+                score = Math.max(score, similarity(t, r));
+            if (score < bestScore) { bestScore = score; best = t; }
+        }
+        // 本地池太小全撞话时，换角度池挑第一句通过守卫的，绝不原样重复
+        String[] angles = {
+                "换个话题问问你，今天有没有吃到好吃的",
+                "我刚想到一件事，你上次说的那个后来怎么样了",
+                "先不聊这个，你眼睛酸不酸，歇一会儿再说",
+                "给你报备一下，我刚晒了会儿太阳，整只猫暖乎乎的",
+                "你猜我今天刷到什么了，先卖个关子，你问我再说",
+                "作业先放一放，喝口水，我数着你喝完",
+                "今天的风有点凉，你出门记得把外套拉链拉好",
+                "我耳朵竖起来听你说，刚才那句再展开讲讲嘛",
+                "想起你上次笑起来的样子了，今天也要开心一点",
+                "给你留个小问题：今晚想吃什么，我帮你纠结",
+                "我把小本本翻出来了，你最近惦记的事我都记着呢",
+                "不说正事了，陪你发会儿呆也行，我趴旁边",
+                "你今天走路多不多，脚酸不酸，坐下歇歇",
+                "我刚伸了个懒腰，骨头咔咔响，你也活动一下嘛",
+                "等你忙完这一阵，我们计划点好玩的，好不好",
+                "先夸你一句，今天也辛苦啦，真的"};
+        int start = rnd.nextInt(angles.length);
+        for (int i = 0; i < angles.length; i++) {
+            String t = angles[(start + i) % angles.length];
+            if (!tooSimilar(t, recent) && !echoesUser(t, userText)) return t;
         }
         return best;
     }
