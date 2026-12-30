@@ -11639,11 +11639,12 @@ public class MainActivity extends Activity {
         java.util.List<String> recent = recentAssistantOf(history);
         if (CatPersona.tooSimilar(reply, recent) || CatPersona.echoesUser(reply, text)
                 || CatPersona.presumptionSuspect(reply, text)
+                || CatPersona.topicJumpSuspect(reply, text, recentUserContext(history))
                 || CatPersona.isRepeatOfRecent(reply, recent))
             reply = CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c),
                     false, recent, text, new Random());
-        // 念念本地回复每句话也抽牌：逐句按牌面定语气，提问第一句给明确答案
-        if (isNiannian(c))
+        // 念念本地回复：日常按以前方式不逐句抽牌；提问/表态才严格抽牌定答案
+        if (isNiannian(c) && CatPersona.isTarotQuestion(text, recentUserContext(history)))
             reply = CatPersona.tarotLocalize(reply, text,
                     recentUserContext(history), new Random());
         return reply;
@@ -14083,10 +14084,11 @@ public class MainActivity extends Activity {
         String persona = personaFor(c);
         String lastUserForTarot = lastUserText(history);
         String tarotContext = recentUserContext(history);
-        // 念念每句话都抽牌（怡宝明确要求，不受实验室塔罗开关影响）：
-        // 预抽 4 张对应最多 4 个气泡，逐条按牌面定倾向和语气；
-        // 她提问/要表态时第一张牌定答案，不许打太极。其他联系人保持原塔罗语气规则。
+        // 抽牌范围（怡宝 05:14 澄清）：日常对话按以前的塔罗语气方式
+        // （tarotDraw 一张/三张定语气，受实验室开关）；只有她提问/要他
+        // 表态选择时才严格抽牌定答案，不许打太极。
         String[] tarotAnswer = isNiannian(c)
+                && CatPersona.isTarotQuestion(lastUserForTarot, tarotContext)
                 ? CatPersona.tarotSentenceDraws(new Random(), lastUserForTarot,
                         tarotContext, 4)
                 : null;
@@ -14119,6 +14121,7 @@ public class MainActivity extends Activity {
                     && !CatPersona.tooSimilar(cleaned, recent)
                     && !CatPersona.echoesUser(cleaned, lastUser)
                     && !CatPersona.presumptionSuspect(cleaned, lastUser)
+                    && !CatPersona.topicJumpSuspect(cleaned, lastUser, tarotContext)
                     && !CatPersona.isRepeatOfRecent(cleaned, recent)) break;
             if (attempt < 3 && cleaned != null)
                 persona += evasive
@@ -14143,7 +14146,7 @@ public class MainActivity extends Activity {
                 && !cleaned.contains(tarotAnswer[3].replaceAll("正位|逆位", "")))
             cleaned = "抽到的是「" + tarotAnswer[3] + "」。\n" + cleaned;
         if (cleaned != null) return cleaned;
-        // 模型重试全被拦：念念走本地每句抽牌兜底（提问必给明确答案），其他人走原本地池
+        // 模型重试全被拦：念念提问走本地严格抽牌兜底（必给明确答案），日常走原本地池
         return tarotAnswer != null
                 ? CatPersona.tarotLocalize(
                         CatPersona.localChatAvoiding(c.id, c.name, c.persona,

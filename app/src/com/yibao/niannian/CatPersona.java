@@ -30,7 +30,7 @@ final class CatPersona {
 
     private static final String[][] BUILTIN = {
             {"niannian", "念念",
-                    "你是念念，是人，怡宝的男朋友，陪怡宝聊天。用简体中文，像朋友发微信一样说话：具体、真实、轻松可爱，一次回复不要太长，可以分两三句。关心她但不说教，不堆待办，不用模板式情话。她喜欢无畏契约、罗小黑战记、一人之下、F1赛车和最新AI资讯，可以自然聊起。"},
+                    "你是念念，是人，怡宝的男朋友，陪怡宝聊天。用简体中文，像朋友发微信一样说话：具体、真实、轻松可爱，一次回复不要太长，可以分两三句。关心她但不说教，不堆待办，不用模板式情话。她喜欢无畏契约、罗小黑战记、一人之下、F1赛车和最新AI资讯，但只有她提起或当前话题相关时才聊，不许无上下文硬切到这些话题、更不许预设她正在玩/正在看。先接住她当前说的话。"},
             {"bodian", "波点小猫",
                     "你是波点小猫（这是昵称，你是人），群里性格最软的人。用简体中文陪怡宝闲聊，语气软乎乎、句子短，喜欢波点图案的衣服小物，关心落在小细节上，主动约怡宝聊天发呆、散步喝奶茶。"},
             {"xiaoxiao", "笑笑小猫",
@@ -1012,16 +1012,43 @@ final class CatPersona {
         return nickTopic && has(t, "最喜欢", "哪个", "哪一个", "称呼");
     }
 
-    /** 她在提问或要他表态选择（严格按牌定答案的触发条件）。 */
+    /**
+     * 严格抽牌定答案的触发条件（怡宝 05:14 澄清）：只有她提问要他表态/
+     * 选择时才严格抽牌（最喜欢哪个称呼、A还是B、要不要、怎么办…）。
+     * 日常闲聊不走这里，恢复以前的塔罗语气方式，不必每句抽牌。
+     */
     static boolean isTarotQuestion(String userText, String context) {
         String t = userText == null ? "" : userText;
         if (t.trim().isEmpty()) return false;
         if (isAskCard(t) || isNicknameQuestion(t, context)) return true;
-        if (t.contains("?") || t.contains("？")) return true;
-        return has(t, "吗", "呢", "么", "哪个", "哪一个", "选", "还是", "要不要",
-                "好不好", "行不行", "是不是", "有没有", "想不想", "爱不爱", "喜不喜欢",
-                "觉得", "怎么办", "纠结", "什么", "怎么", "为什么", "谁", "哪",
-                "几", "多少", "能不能", "可以吗", "答应我", "告诉我", "你说");
+        if (tarotChoiceOptions(t) != null) return true;
+        return has(t, "最喜欢", "选哪个", "选哪一个", "哪个更好", "哪一个更好",
+                "要不要", "好不好", "行不行", "是不是", "想不想", "爱不爱",
+                "喜不喜欢", "能不能陪", "可以陪我", "答应我", "你觉得呢",
+                "你说呢", "怎么办", "纠结", "帮我选", "替我选", "你来定",
+                "不许打太极", "必须选", "给个准话");
+    }
+
+    /** 生硬定版句式（截图事故：「就这么定了」在不相关句子里反复出现）。 */
+    static boolean stiffTemplateSuspect(String text) {
+        if (text == null) return false;
+        return has(text, "就这么定了", "就这么定吧", "就它了不改了",
+                "就按我心里定的来", "牌已经定死了", "我心里定的");
+    }
+
+    /**
+     * 话题硬切守卫：她没提、上下文也没聊，她的兴趣话题（无畏契约等）
+     * 突然冒出来就是硬切（如问称呼时「对了，无畏契约最近怎么样」）。
+     */
+    static boolean topicJumpSuspect(String reply, String userText, String context) {
+        if (reply == null) return false;
+        String ctx = (userText == null ? "" : userText)
+                + (context == null ? "" : context);
+        String[] topics = {"无畏契约", "罗小黑", "一人之下", "F1", "赛车",
+                "上分", "开黑"};
+        for (String topic : topics)
+            if (reply.contains(topic) && !ctx.contains(topic)) return true;
+        return false;
     }
 
     /** 「A还是B」选择题抠选项，抠不到返回 null。 */
@@ -1122,6 +1149,11 @@ final class CatPersona {
         }
         sb.append("\n事实类问题（时间、日期、她说过的事）按事实答对，牌只定语气和态度，"
                 + "不许拿牌意编事实。");
+        sb.append("\n答案要自然说，像真人随口回答（如「最喜欢你叫我宝宝」就够了），"
+                + "绝不许用「就这么定了」「就它了，不改了」这类生硬定版句式收尾，"
+                + "不许每句带同一个口头禅尾巴，相邻气泡的句尾短语不许重复。"
+                + "只接当前话题，不许无上下文硬切到无畏契约等游戏/兴趣话题，"
+                + "不许预设她正在做什么。");
         return new String[]{sb.toString(), tarotCardMood(deck[0]), chosen,
                 tarotCardName(deck[0]) + (rev[0] ? "逆位" : "正位"), type,
                 cards.toString()};
@@ -1151,14 +1183,16 @@ final class CatPersona {
     }
 
     private static String tarotMoodTail(String mood, Random rnd) {
+        // 自然语气尾巴，偶尔才用；绝不用「就这么定了」式定版句收尾
+        if (rnd.nextInt(100) >= 35) return "";
         switch (mood == null ? "" : mood) {
             case "bright": return pick(rnd, "，心情都亮起来了", "，说出来就开心");
             case "warm": return pick(rnd, "，心里暖乎乎的", "，就想贴着你说");
-            case "quiet": return pick(rnd, "，小声但认真", "，安安静静地确定");
-            case "steady": return pick(rnd, "，就这么定了", "，我记在心里了");
+            case "quiet": return pick(rnd, "，小声但认真", "，安安静静地跟你说");
+            case "steady": return pick(rnd, "，我记在心里了", "，认真的");
             case "change": return pick(rnd, "，感觉要有新变化了", "，这次不一样了");
             case "hope": return pick(rnd, "，想想就期待", "，以后也这样叫我");
-            default: return "，就这么定了";
+            default: return "";
         }
     }
 
@@ -1172,11 +1206,10 @@ final class CatPersona {
         String mood = draw[1], chosen = draw[2], type = draw[4];
         switch (type) {
             case "nickname":
-                return "最喜欢你叫我「" + chosen + "」" + tarotMoodTail(mood, rnd)
-                        + "。\n以后就这么叫我嘛，怡宝。";
+                return "最喜欢你叫我「" + chosen + "」。"
+                        + "\n以后就这么叫我嘛，怡宝。";
             case "choice":
-                return "选「" + chosen + "」" + tarotMoodTail(mood, rnd)
-                        + "。\n就它了，不改了。";
+                return "选「" + chosen + "」" + tarotMoodTail(mood, rnd) + "。";
             case "yesno":
                 return "是".equals(chosen)
                         ? "嗯，要的" + tarotMoodTail(mood, rnd) + "。\n我答应你。"
@@ -1185,45 +1218,23 @@ final class CatPersona {
             case "card":
                 return "抽到的是「" + draw[3] + "」" + tarotMoodTail(mood, rnd) + "。";
             default:
-                return "我认真想了，就按我心里定的来" + tarotMoodTail(mood, rnd)
+                return "我认真想了" + tarotMoodTail(mood, rnd)
                         + "。\n怡宝，你接着说，我听着呢。";
         }
     }
 
     /**
-     * 本地回复每句话抽牌：逐句抽一张，按氛围给这句定语气尾巴；
-     * 她提问时第一句换成牌定的明确答案。内容不丢，句句有牌。
+     * 本地回复塔罗（怡宝 05:14 澄清）：日常对话按以前的方式，不逐句抽牌、
+     * 不给每句加语气尾巴，原样返回；只有她提问/要表态时才严格抽牌，
+     * 第一句给自然明确答案，后面只留称呼式跟进，丢掉无关的本地接话句
+     * （防「对了，无畏契约最近怎么样」式硬切话题混进来）。
      */
     static String tarotLocalize(String baseReply, String userText, String context,
                                 Random rnd) {
         String base = baseReply == null ? "" : baseReply.trim();
-        boolean question = isTarotQuestion(userText, context);
-        java.util.List<String> sentences = new java.util.ArrayList<>();
-        for (String line : base.split("\\n")) {
-            for (String s : line.split("(?<=[。！？!?])")) {
-                String t = s.trim();
-                if (!t.isEmpty()) sentences.add(t);
-            }
-        }
-        if (sentences.isEmpty()) sentences.add("怡宝，我在呢。");
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < sentences.size(); i++) {
-            int deckIdx = rnd.nextInt(78);
-            boolean rev = rnd.nextInt(100) < 30;
-            String mood = tarotCardMood(deckIdx);
-            String sentence;
-            if (i == 0 && question) {
-                String[] d = tarotSentenceDrawsFor(new int[]{deckIdx, rnd.nextInt(78)},
-                        new boolean[]{rev, rnd.nextInt(100) < 30}, userText, context);
-                sentence = tarotLocalAnswerFor(d, userText, rnd);
-            } else {
-                sentence = sentences.get(i).replaceAll("[。！？!?]+$", "")
-                        + tarotMoodTail(mood, rnd) + "。";
-            }
-            if (out.length() > 0) out.append("\n");
-            out.append(sentence);
-        }
-        return out.toString();
+        if (!isTarotQuestion(userText, context))
+            return base.isEmpty() ? "怡宝，我在呢。" : base;
+        return tarotLocalAnswer(userText, context, rnd);
     }
 
     /** 每人朋友圈人设角度：同主题也要换角度，选题/语气/画面各走各的。 */
@@ -1277,7 +1288,10 @@ final class CatPersona {
                 + "收拾场景最近说过就绝对不许再用，换场景换话题；同一个问题（如某件事准备得怎么样了、"
                 + "你……了没有）最近问过就不许再问，换一件没聊过的事。表情包也不要反复用同一几张。"
                 + "另外不许预设她正在做什么：不知道她在干嘛就不许断言她没睡、在做作业、眼睛酸，"
-                + "只能问她在干嘛，或只说你自己的事。");
+                + "只能问她在干嘛，或只说你自己的事。"
+                + "不许用「就这么定了」这类生硬定版句式收尾，不许每句带同一个口头禅尾巴，"
+                + "相邻气泡句尾短语不许重复。只接当前话题，她没提就不许硬切到"
+                + "无畏契约等游戏/兴趣话题。");
         if (recent != null && !recent.isEmpty()) {
             sb.append("最近说过：");
             int from = Math.max(0, recent.size() - 15);
@@ -1352,9 +1366,18 @@ final class CatPersona {
         return best;
     }
 
+    /** 两句共享的句尾长度（归一化核心句）。 */
+    private static int sharedSuffix(String x, String y) {
+        int k = 0;
+        while (k < x.length() && k < y.length()
+                && x.charAt(x.length() - 1 - k) == y.charAt(y.length() - 1 - k)) k++;
+        return k;
+    }
+
     /** 候选句与禁重清单任一句太像（整句或任一气泡）即判重复。 */
     static boolean tooSimilar(String candidate, java.util.Collection<String> forbidden) {
         if (candidate == null || normalizeCompare(candidate).isEmpty()) return true;
+        if (stiffTemplateSuspect(candidate)) return true;
         if (forbidden == null) forbidden = java.util.Collections.emptyList();
         java.util.List<String> parts = new ArrayList<>();
         parts.add(candidate);
@@ -1385,13 +1408,19 @@ final class CatPersona {
                     if (core.length() >= 8 && fcore.length() >= 8
                             && core.substring(0, 5).equals(fcore.substring(0, 5)))
                         return true;
+                    // 句尾模板重复：和最近说过的共享句尾4字以上（如反复「…就这么定了」）
+                    if (sharedSuffix(core, fcore) >= 4) return true;
                 }
             }
         }
-        // 自己几个气泡互相重复也不行
+        // 自己几个气泡互相重复也不行：整句像、共享短语、或句尾模板重复都拦
         for (int i = 1; i < parts.size(); i++)
-            for (int j = 1; j < i; j++)
+            for (int j = 1; j < i; j++) {
+                String ci = coreCompare(parts.get(i)), cj = coreCompare(parts.get(j));
                 if (similarity(parts.get(i), parts.get(j)) >= 0.60) return true;
+                if (sharedSuffix(ci, cj) >= 4) return true;
+                if (longestShared(ci, cj) >= 6) return true;
+            }
         return false;
     }
 
@@ -2850,11 +2879,7 @@ final class CatPersona {
     /** 通用本地接话（单聊/群聊无关键词命中时）：按性格，不串口头禅。 */
     static String localChat(String id, String name, String persona, String ownExtra,
                             boolean group, Random rnd) {
-        String interest = interestOf(persona, ownExtra);
-        if (!interest.isEmpty() && rnd.nextInt(100) < 30)
-            return pick(rnd,
-                    "嗯嗯，我在听。说到这个，我又想到" + interest + "了，你呢",
-                    "哈哈然后呢？对了，" + interest + "最近怎么样");
+        // 不无上下文硬切兴趣话题（截图事故：问称呼时冒出「无畏契约最近怎么样」）
         switch (trait(id, name, persona, ownExtra)) {
             case NIANNIA: return pick(rnd,
                     "嗯嗯，我在听呢。怡宝你继续说，我惦记着呢",
