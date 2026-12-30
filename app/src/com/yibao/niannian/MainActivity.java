@@ -11649,11 +11649,12 @@ public class MainActivity extends Activity {
                 new Random());
         // 本地回复也过防重复守卫：和自己最近说过太像/复读怡宝就换防重复池
         java.util.List<String> recent = recentAssistantOf(history);
-        if (CatPersona.tooSimilar(reply, recent) || CatPersona.echoesUser(reply, text)
+        if ((!isNiannian(c) && (CatPersona.tooSimilar(reply, recent)
+                        || CatPersona.isRepeatOfRecent(reply, recent)))
+                || CatPersona.echoesUser(reply, text)
                 || CatPersona.presumptionSuspect(reply, text)
                 || CatPersona.relevanceSuspect(reply, text, recentUserContext(history))
-                || CatPersona.topicJumpSuspect(reply, text, recentUserContext(history))
-                || CatPersona.isRepeatOfRecent(reply, recent))
+                || CatPersona.topicJumpSuspect(reply, text, recentUserContext(history)))
             reply = CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c),
                     false, recent, text, new Random());
         // 念念本地回复：日常按以前方式不逐句抽牌；提问/表态才严格抽牌定答案
@@ -14253,7 +14254,9 @@ public class MainActivity extends Activity {
         persona += LinkShare.personaNote(linkNote);
         persona += TimeSense.contextPrompt(System.currentTimeMillis(),
                 previousMessageTime(history));
-        persona += CatPersona.antiRepeatPrompt(recentAssistantOf(history));
+        // 念念单聊不设防重复守卫（怡宝 05:33 明确要求）：不塞禁重清单逼他换说法
+        if (!isNiannian(c))
+            persona += CatPersona.antiRepeatPrompt(recentAssistantOf(history));
         persona += shortTermPrompt(c, history);
         java.util.List<String> recent = recentAssistantOf(history);
         String lastUser = lastUserText(history);
@@ -14278,9 +14281,12 @@ public class MainActivity extends Activity {
                     || CatPersona.presumptionSuspect(cleaned, lastUser)
                     || CatPersona.relevanceSuspect(cleaned, lastUser, tarotContext)
                     || CatPersona.topicJumpSuspect(cleaned, lastUser, tarotContext);
-            boolean softBad = !hardBad
-                    && (CatPersona.tooSimilar(cleaned, recent)
-                    || CatPersona.isRepeatOfRecent(cleaned, recent));
+            // 念念单聊取消防重复守卫：和最近太像不拦、不重试，只留整句
+            // 一字不差连发多次的极端情况；其他联系人保留放宽后的软守卫。
+            boolean softBad = !hardBad && (isNiannian(c)
+                    ? CatPersona.exactRepeatExtreme(cleaned, recent)
+                    : CatPersona.tooSimilar(cleaned, recent)
+                            || CatPersona.isRepeatOfRecent(cleaned, recent));
             if (!hardBad && !softBad) {
                 recordReplyDiag(c, "模型 API",
                         "请求成功，第" + (attempt + 1) + "次生成通过守卫"

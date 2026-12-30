@@ -1155,6 +1155,22 @@ final class CatPersona {
         return true;
     }
 
+    /**
+     * 极端重复（念念单聊唯一保留的防重复）：整句一字不差已经连发 2 次，
+     * 再发第 3 次才拦。和最近太像、自然短句重复一律不拦。
+     */
+    static boolean exactRepeatExtreme(String candidate, List<String> recent) {
+        if (candidate == null || recent == null || recent.size() < 2) return false;
+        String n = normRepeat(candidate);
+        if (n.length() < 4) return false;
+        int cnt = 0;
+        for (int i = recent.size() - 1; i >= 0 && cnt < 2; i--) {
+            if (n.equals(normRepeat(recent.get(i)))) cnt++;
+            else break;
+        }
+        return cnt >= 2;
+    }
+
     /** 她明确要求重新抽牌（这时才许换称呼答案）。 */
     static boolean wantsRedraw(String userText) {
         return userText != null && has(userText, "重新抽", "再抽一次", "再抽一张",
