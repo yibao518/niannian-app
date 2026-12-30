@@ -21,8 +21,8 @@ import java.util.Random;
 
 /**
  * 小猫主动消息（App 内独立小猫，不是 Muse 中继）。
- * 念念最黏，白天多次主动找她聊天报备（每天约 12 条），其他小猫也轮流来找她玩
- * （每天约 4 条，boli 按闺蜜风格），合计约 16 条；避开她上课时段；深夜她打开 App 时陪聊，没打开不吵睡。
+ * 严格塔罗调度：每只猫下一次主动时间由抽牌间隔决定并持久化，到点才发、发完再抽；
+ * 没有固定间隔、不提前、不因打开 App 重置计时。念念默认有计划，其他猫聊过一轮后有自己的计划。
  * 本地话术池保底（离线也能发），填了 API Key 时先试着按人设生成，失败回落本地。
  * 消息写入对应联系人聊天记录（未读红点随之出现），并弹系统通知，点通知直达该聊天。
  */
@@ -36,9 +36,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
     private static final int REQ_HOLIDAY = 7302;
     private static final int REQ_NIGHT = 7303;
     private static final int REQ_TAROT = 7304;
-    // 深夜陪聊：22:30-9:00 她打开 App 才陪，没打开不弹窗吵睡；一晚最多 8 条
     private static final int MAX_NIGHT = 8;
-    // 每天最多 16 条（念念约 12 条最黏，其他小猫轮流约 4 条），9:00-22:30，间隔 35-55 分钟
     static final int MAX_PER_DAY = 16;
     private static final int DAY_START_MIN = 9 * 60;
     private static final int DAY_END_MIN = 22 * 60 + 30;
@@ -48,24 +46,12 @@ public class ProactiveReceiver extends BroadcastReceiver {
             {"tuanzi", "白猫团子"}, {"shuangmao", "猫咪小分队"}, {"yunyun", "晕晕小猫"},
     };
 
-    /** 她打开/回到 App 时调用：记下活跃时间，深夜就约 1 分钟内念念来陪聊。 */
+    /** 她打开/回到 App 时调用：只恢复塔罗计划，绝不重置计时、不提前发。 */
     public static void onAppOpened(Context ctx) {
         SharedPreferences prefs = ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
-        long now = System.currentTimeMillis();
-        prefs.edit().putLong("night_last_open_ts", now).apply();
+        prefs.edit().putLong("night_last_open_ts", System.currentTimeMillis()).apply();
         ensureScheduled(ctx);
         try { ProactiveService.start(ctx, null); } catch (Exception ignored) {}
-        if (!prefs.getBoolean("lab_proactive", true) || !isNight(now)) return;
-        if (nightSent(prefs) >= MAX_NIGHT) return;
-        long planned = prefs.getLong("night_next", 0);
-        if (planned > now && planned - now <= 3 * 60_000L) return; // 已排好别反复推迟
-        long last = prefs.getLong("night_last_ts", 0);
-        // 刚陪过 20 分钟内不连发；否则约 60 秒念念就来
-        long when = (now - last < 20 * 60_000L)
-                ? last + (35 + new Random().nextInt(21)) * 60_000L
-                : now + 60_000L;
-        prefs.edit().putLong("night_next", when).apply();
-        scheduleNightAt(ctx, when);
     }
 
     static boolean isNight(long t) {
@@ -104,104 +90,27 @@ public class ProactiveReceiver extends BroadcastReceiver {
         return false;
     }
 
-    /** 确保下一次主动消息已排好（打开 App / 开机 / 每次发完后调用）。 */
+    /**
+     * 严格塔罗调度：主动消息只有一条路——抽牌定间隔、持久化、到点才发、发完再抽。
+     * 打开 App/重启只恢复已有计划闹钟，不重置、不拉回、不提前；旧固定间隔闹钟全部取消。
+     */
     public static void ensureScheduled(Context ctx) {
         UsageTracker.init(ctx);
         SharedPreferences prefs = ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
         if (!prefs.getBoolean("lab_proactive", true)) return;
-        ensureHoliday(ctx, prefs);
-        restoreTarotPlan(ctx, prefs);
-        long now = System.currentTimeMillis();
-        if (!prefs.getBoolean("proactive_v7", false)) {
-            // v7.49 升级后第一次打开：白天不在上课就约 1 分钟内念念来找她，
-            // 让她马上感受到更黏；刚发过 20 分钟内才不连发。
-            SharedPreferences.Editor ed = prefs.edit()
-                    .putBoolean("proactive_v3", true)
-                    .putBoolean("proactive_v4", true)
-                    .putBoolean("proactive_v5", true)
-                    .putBoolean("proactive_v6", true)
-                    .putBoolean("proactive_v7", true)
-                    .remove("proactive_next");
-            if (sentToday(prefs) >= MAX_PER_DAY)
-                ed.putString("proactive_day", dayKey(now))
-                        .putInt("proactive_count", MAX_PER_DAY - 1);
-            ed.apply();
-            long last = prefs.getLong("proactive_last_ts", 0);
-            if (isDaytime(now) && !inClass(now) && now - last > 20 * 60_000L) {
-                long when = now + 75_000L;
-                prefs.edit().putLong("proactive_next", when).apply();
-                scheduleAt(ctx, when);
-            } else {
-                scheduleNext(ctx, prefs);
-            }
-            return;
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am != null) {
+            am.cancel(pending(ctx));
+            am.cancel(pendingHoliday(ctx));
+            am.cancel(pendingNight(ctx));
         }
-        long next = prefs.getLong("proactive_next", 0);
-        long last = prefs.getLong("proactive_last_ts", 0);
-        // 排期被系统/旧版推得太远时拉回来：白天、没上课、离上一条超 45 分钟，
-        // 打开 App 约 2 分钟就来；拉回后 next 在 2 分钟内，onResume 反复调用不会再推迟。
-        if (isDaytime(now) && !inClass(now) && sentToday(prefs) < MAX_PER_DAY
-                && now - last > 45 * 60_000L
-                && (next <= now || next - now > 60 * 60_000L)) {
-            long when = now + 120_000L;
-            prefs.edit().putLong("proactive_next", when).apply();
-            scheduleAt(ctx, when);
-            return;
-        }
-        if (next > now) {
-            scheduleAt(ctx, next);
-            return;
-        }
-        scheduleNext(ctx, prefs);
+        prefs.edit().remove("proactive_next").remove("night_next")
+                .remove("holiday_next").apply();
+        restoreTarotPlans(ctx, prefs);
     }
 
-    /**
-     * 节日问候排期：节日当天念念必发一条。
-     * 今天是节日且还没问候：早上9点前排到9点多，9-21点打开 App 后尽快补发（约1分钟后），
-     * 21点后不深夜打扰、也不补了。今天已问候则看明天是不是节日，提前排明天早上。
-     */
-    private static void ensureHoliday(Context ctx, SharedPreferences prefs) {
-        long now = System.currentTimeMillis();
-        Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(now);
-        String today = dayKey(now);
-        boolean greeted = today.equals(prefs.getString("holiday_greeted_day", ""));
-        if (!greeted && Holidays.festivalOn(cal) != null) {
-            int hour = cal.get(Calendar.HOUR_OF_DAY);
-            if (hour < 9) {
-                scheduleHolidayAt(ctx, morningOf(cal, 0));
-            } else if (hour < 21) {
-                long planned = prefs.getLong("holiday_next", 0);
-                // 已排的补发还没到就别反复推迟（onResume 会多次调用）
-                if (planned <= now || planned > now + 10 * 60000L) {
-                    planned = now + 60 * 1000L;
-                    prefs.edit().putLong("holiday_next", planned).apply();
-                }
-                scheduleHolidayAt(ctx, planned);
-            }
-            return;
-        }
-        // 今天不是节日或已问候：明天是节日就提前排明天早上9点多
-        Calendar tomorrow = (Calendar) cal.clone();
-        tomorrow.add(Calendar.DAY_OF_YEAR, 1);
-        if (Holidays.festivalOn(tomorrow) != null)
-            scheduleHolidayAt(ctx, morningOf(cal, 1));
-    }
-
-    /** 某天早上 9:05-9:50 之间一个稳定时刻（同一天每次算都一样，不乱跳）。 */
-    private static long morningOf(Calendar base, int addDays) {
-        Calendar t = (Calendar) base.clone();
-        t.add(Calendar.DAY_OF_YEAR, addDays);
-        int seed = t.get(Calendar.YEAR) * 10000 + (t.get(Calendar.MONTH) + 1) * 100
-                + t.get(Calendar.DAY_OF_MONTH);
-        int minute = 5 + (seed * 37) % 46;
-        t.set(Calendar.HOUR_OF_DAY, 9);
-        t.set(Calendar.MINUTE, minute);
-        t.set(Calendar.SECOND, 0);
-        t.set(Calendar.MILLISECOND, 0);
-        return t.getTimeInMillis();
-    }
-
+    
+    
     public static void cancel(Context ctx) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am != null) {
@@ -234,52 +143,150 @@ public class ProactiveReceiver extends BroadcastReceiver {
 
 
     private static PendingIntent pendingTarot(Context ctx) {
-        Intent i = new Intent(ctx, ProactiveReceiver.class).setAction(ACTION_TAROT);
-        return PendingIntent.getBroadcast(ctx, REQ_TAROT, i,
+        return pendingTarot(ctx, prefsCat(ctx));
+    }
+
+    private static String prefsCat(Context ctx) {
+        return ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE)
+                .getString("tarot_plan_cat", "niannian");
+    }
+
+    private static PendingIntent pendingTarot(Context ctx, String catId) {
+        Intent i = new Intent(ctx, ProactiveReceiver.class).setAction(ACTION_TAROT)
+                .setData(android.net.Uri.parse("niannian://tarot/" + catId))
+                .putExtra("tarot_cat", catId);
+        return PendingIntent.getBroadcast(ctx, REQ_TAROT + Math.abs(catId.hashCode() % 100), i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private static void scheduleTarotAt(Context ctx, long when) {
+        scheduleTarotAt(ctx, prefsCat(ctx), when);
+    }
+
+    private static void scheduleTarotAt(Context ctx, String catId, long when) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        // 闹钟级排期：setAlarmClock 不被 Doze/省电攒批，App 被杀也能到点拉起；
-        // 普通精确闹钟在小米等机型上常被电池策略吞掉，要等打开 App 才补发。
         try {
             Intent show = new Intent(ctx, MainActivity.class);
             PendingIntent showPi = PendingIntent.getActivity(ctx, REQ_TAROT, show,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             am.setAlarmClock(new AlarmManager.AlarmClockInfo(when, showPi),
-                    pendingTarot(ctx));
+                    pendingTarot(ctx, catId));
             return;
         } catch (Exception ignored) {}
         try {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pendingTarot(ctx));
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when,
+                    pendingTarot(ctx, catId));
         } catch (SecurityException e) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pendingTarot(ctx));
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when,
+                    pendingTarot(ctx, catId));
         }
     }
 
-    /** 前台服务每分钟自检：闹钟被系统吞掉时，到点计划在这里兜底触发。 */
+
+
+    static int[] classInterval(int dow) {
+        switch (dow) {
+            case Calendar.MONDAY:
+            case Calendar.WEDNESDAY:
+                return new int[]{15 * 60, 18 * 60 + 10};
+            case Calendar.THURSDAY:
+                return new int[]{9 * 60, 13 * 60, 19 * 60, 22 * 60 + 10};
+            case Calendar.FRIDAY:
+                return new int[]{19 * 60, 22 * 60 + 10};
+            default:
+                return new int[0];
+        }
+    }
+
+    static boolean inClass(long t) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(t);
+        int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+        int[] iv = classInterval(c.get(Calendar.DAY_OF_WEEK));
+        for (int i = 0; i + 1 < iv.length; i += 2)
+            if (min >= iv[i] && min < iv[i + 1]) return true;
+        return false;
+    }
+
+    private static int sentToday(SharedPreferences prefs) {
+        String today = dayKey(System.currentTimeMillis());
+        return today.equals(prefs.getString("proactive_day", ""))
+                ? prefs.getInt("proactive_count", 0) : 0;
+    }
+
+    private static String dayKey(long t) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(t);
+        return c.get(Calendar.YEAR) + "-" + (c.get(Calendar.MONTH) + 1)
+                + "-" + c.get(Calendar.DAY_OF_MONTH);
+    }
+
+    /**
+     * 开机/打开 App 恢复各猫塔罗计划：未到点只重设闹钟不改时间；
+     * 过期<=15分钟补发一次；过期太久不扎堆补发，重抽下一次。念念无计划时抽第一张。
+     */
+    private static void restoreTarotPlans(Context ctx, SharedPreferences prefs) {
+        long now = System.currentTimeMillis();
+        if (prefs.getLong("tarot_niannian_when", 0) <= 0
+                && prefs.getLong("tarot_plan_when", 0) > 0) {
+            prefs.edit().putLong("tarot_niannian_when",
+                    prefs.getLong("tarot_plan_when", 0)).apply();
+        }
+        for (String catId : tarotCats(prefs)) {
+            long when = prefs.getLong("tarot_" + catId + "_when", 0);
+            if (when > now) {
+                scheduleTarotAt(ctx, catId, when);
+            } else if (when > 0 && now - when <= 15 * 60_000L
+                    && prefs.getLong("tarot_" + catId + "_fired_for", 0) != when) {
+                scheduleTarotAt(ctx, catId, now + 5_000L);
+            } else {
+                drawAndPlan(ctx, prefs, catId, "恢复时抽牌");
+            }
+        }
+    }
+
+    /** 实验室显示用：只给时间/间隔，不剧透牌面。 */
+    public static String tarotPlanSummary(SharedPreferences prefs) {
+        long when = prefs.getLong("tarot_niannian_when",
+                prefs.getLong("tarot_plan_when", 0));
+        if (when <= 0) return "还没有计划：和念念聊一轮，她会自己抽牌定下次找你的时间。";
+        int mins = prefs.getInt("tarot_niannian_minutes",
+                prefs.getInt("tarot_plan_minutes", 0));
+        return "下次主动：" + fmtTime(when) + "（niannian，抽牌定的间隔约"
+                + mins + "分钟，牌面不剧透）";
+    }
+
+    /** 前台服务每分钟自检：只在塔罗计划到点后兜底触发，绝不提前。 */
     public static void watchdogTick(Context ctx) {
         SharedPreferences prefs = ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
         if (!prefs.getBoolean("lab_proactive", true)) return;
         long now = System.currentTimeMillis();
-        long tarotWhen = prefs.getLong("tarot_plan_when", 0);
-        if (tarotWhen > 0 && tarotWhen <= now
-                && prefs.getLong("tarot_last_fired_for", 0) != tarotWhen) {
-            prefs.edit().putLong("tarot_last_fired_for", tarotWhen).apply();
-            new Thread(() -> handleAction(ctx, ACTION_TAROT)).start();
-            return;
-        }
-        long next = prefs.getLong("proactive_next", 0);
-        if (next > 0 && next <= now && isDaytime(now)
-                && prefs.getLong("proactive_last_fired_for", 0) != next) {
-            prefs.edit().putLong("proactive_last_fired_for", next).apply();
-            new Thread(() -> handleAction(ctx, ACTION)).start();
+        for (String catId : tarotCats(prefs)) {
+            long when = prefs.getLong("tarot_" + catId + "_when", 0);
+            if (when > 0 && when <= now
+                    && prefs.getLong("tarot_" + catId + "_fired_for", 0) != when) {
+                final String cat = catId;
+                new Thread(() -> handleTarot(ctx, cat)).start();
+                return; // 一次只发一只，防扎堆
+            }
         }
     }
 
-    // ===== 塔罗计划：对话完抽一张牌定下次主动时间（牌面只存本机日志，绝不发给她看） =====
+    // ===== 塔罗计划
+
+    /** 已有塔罗计划的猫（念念必有；其他猫聊过一轮后有自己的计划）。 */
+    private static java.util.List<String> tarotCats(SharedPreferences prefs) {
+        java.util.List<String> out = new ArrayList<>();
+        for (String[] c : CATS) {
+            if ("shuangmao".equals(c[0])) continue;
+            if ("niannian".equals(c[0])
+                    || prefs.getLong("tarot_" + c[0] + "_when", 0) > 0) out.add(c[0]);
+        }
+        return out;
+    }
+
+    // ===== 塔罗计划：抽一张牌定下次主动时间（牌面只存本机日志，绝不发给她看） =====
     private static final String[] TAROT_MAJOR = {"愚者","魔术师","女祭司","女皇","皇帝","教皇",
             "恋人","战车","力量","隐者","命运之轮","正义","倒吊人","死神","节制","恶魔",
             "高塔","星星","月亮","太阳","审判","世界"};
@@ -287,7 +294,11 @@ public class ProactiveReceiver extends BroadcastReceiver {
     private static final String[] TAROT_RANKS = {"一","二","三","四","五","六","七","八","九","十",
             "侍从","骑士","王后","国王"};
 
-    /** 牌面→间隔分钟：大牌按序号散布 25-120，小牌按花色基调+点数；逆位拉长。范围 20-180。 */
+    /**
+     * 牌面→间隔分钟（严格只由牌决定，不因昼夜/上课压缩或推迟）：
+     * 大牌 25+(序号*37 mod 96)=25-120 分钟；小牌花色基调（权杖20/圣杯35/宝剑45/星币60）
+     * +点数*4（侍从11/骑士12/王后13/国王14）；逆位 ×1.25+10；钳制 20-180 分钟。
+     */
     static int tarotMinutes(int cardIndex, boolean reversed, boolean nightActive) {
         int mins;
         if (cardIndex < 22) {
@@ -295,12 +306,16 @@ public class ProactiveReceiver extends BroadcastReceiver {
         } else {
             int minor = cardIndex - 22;
             int suit = minor / 14, rank = minor % 14 + 1;
-            int[] suitBase = {20, 35, 45, 60}; // 权杖快、圣杯柔、宝剑慢想、星币稳
+            int[] suitBase = {20, 35, 45, 60};
             mins = suitBase[suit] + rank * 4;
         }
         if (reversed) mins = mins * 5 / 4 + 10;
-        if (nightActive) mins = Math.max(20, Math.min(90, mins * 3 / 5));
         return Math.max(20, Math.min(180, mins));
+    }
+
+    /** 是否到点（提前触发不许发）。 */
+    static boolean tarotDue(long planWhen, long now, long firedFor) {
+        return planWhen > 0 && now >= planWhen && firedFor != planWhen;
     }
 
     /** 牌面基调→内容方向（只影响语气话题，绝不把牌名说给她听）。 */
@@ -383,8 +398,10 @@ public class ProactiveReceiver extends BroadcastReceiver {
         long now = System.currentTimeMillis();
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(now);
-        String mood = prefs.getString("tarot_plan_mood", "");
-        String snap = prefs.getString("tarot_plan_snapshot", "");
+        String mood = prefs.getString("tarot_" + catId + "_mood",
+                prefs.getString("tarot_plan_mood", ""));
+        String snap = prefs.getString("tarot_" + catId + "_snapshot",
+                prefs.getString("tarot_plan_snapshot", ""));
         String tasks = upcomingTasks(prefs);
         return "\n【这条是计划好来找她的】内容方向：" + mood + "。"
                 + "这是内在基调，绝不提塔罗、牌名、抽牌、占卜这些词，"
@@ -409,26 +426,54 @@ public class ProactiveReceiver extends BroadcastReceiver {
         return TAROT_SUITS[minor / 14] + TAROT_RANKS[minor % 14];
     }
 
-    /** 对话结束（她发消息、小猫回复完）调用：抽牌、算时间、持久化、精确闹钟。 */
+    /**
+     * 对话结束调用：这只猫已有未到点的塔罗计划就绝不重抽重置；
+     * 没有计划（或计划已发出）才抽一次牌定下一次。
+     */
     public static void planAfterConversation(Context ctx, String catId) {
         if (catId == null || "shuangmao".equals(catId)) return;
         SharedPreferences prefs = ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
         if (!prefs.getBoolean("lab_proactive", true)) return;
+        long when = prefs.getLong("tarot_" + catId + "_when", 0);
+        if (when > System.currentTimeMillis()) {
+            scheduleTarotAt(ctx, catId, when); // 只恢复闹钟，不改时间
+            return;
+        }
         drawAndPlan(ctx, prefs, catId, "对话后抽牌");
     }
 
     private static void drawAndPlan(Context ctx, SharedPreferences prefs,
                                     String catId, String reason) {
         long now = System.currentTimeMillis();
-        long seed = now ^ (catId == null ? 0 : catId.hashCode());
-        Random rnd = new Random(seed); // 可复现：种子落盘，日志能回答为什么这个时候
-        int card = rnd.nextInt(78);
-        boolean reversed = rnd.nextBoolean();
-        boolean nightActive = isNight(now);
-        int mins = tarotMinutes(card, reversed, nightActive);
-        long when = adjustForClassAndNight(now + mins * 60_000L, card, now);
+        int card = 0, mins = 0;
+        boolean reversed = false;
+        long when = 0, seed = 0;
+        // 防扎堆：与别的猫计划相差<10分钟就重抽一张（间隔仍完全由新牌决定）
+        for (int tries = 0; tries < 6; tries++) {
+            seed = now + tries * 7919L ^ (catId == null ? 0 : catId.hashCode());
+            Random rnd = new Random(seed);
+            card = rnd.nextInt(78);
+            reversed = rnd.nextBoolean();
+            mins = tarotMinutes(card, reversed, false);
+            when = now + mins * 60_000L; // 严格按牌面间隔，不避课不压缩
+            boolean clash = false;
+            for (String other : tarotCats(prefs)) {
+                if (other.equals(catId)) continue;
+                long ow = prefs.getLong("tarot_" + other + "_when", 0);
+                if (ow > now && Math.abs(ow - when) < 10 * 60_000L) clash = true;
+            }
+            if (!clash) break;
+        }
         String cardName = tarotCardName(card) + (reversed ? "逆位" : "正位");
         prefs.edit()
+                .putLong("tarot_" + catId + "_when", when)
+                .putString("tarot_" + catId + "_card", cardName)
+                .putInt("tarot_" + catId + "_minutes", mins)
+                .putLong("tarot_" + catId + "_drawn_at", now)
+                .putLong("tarot_" + catId + "_seed", seed)
+                .putString("tarot_" + catId + "_mood", tarotMood(card, reversed))
+                .putString("tarot_" + catId + "_snapshot", tarotSnapshot(prefs, catId))
+                // 兼容旧全局键（实验室摘要/旧代码读取）
                 .putLong("tarot_plan_when", when)
                 .putString("tarot_plan_cat", catId)
                 .putString("tarot_plan_card", cardName)
@@ -441,31 +486,10 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 .apply();
         appendTarotLog(prefs, now, reason + " " + catId + " " + cardName
                 + " 间隔" + mins + "分钟 计划" + fmtTime(when));
-        scheduleTarotAt(ctx, when);
+        scheduleTarotAt(ctx, catId, when);
     }
 
-    /** 只避上课（推到下课后）；落到深夜也照发并弹通知，她没打开 App 也要收到提示。 */
-    private static long adjustForClassAndNight(long candidate, int card, long now) {
-        if (isNight(now)) return candidate; // 深夜时段照牌走，到点直接发+通知
-        for (int guard = 0; guard < 4; guard++) {
-            Calendar c = Calendar.getInstance();
-            c.setTimeInMillis(candidate);
-            int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
-            int[] iv = classInterval(c.get(Calendar.DAY_OF_WEEK));
-            boolean moved = false;
-            for (int i = 0; i + 1 < iv.length; i += 2) {
-                if (min >= iv[i] && min < iv[i + 1]) {
-                    candidate = atMinute(candidate, iv[i + 1] + 10 + card % 16)
-                            .getTimeInMillis();
-                    moved = true;
-                    break;
-                }
-            }
-            if (!moved) break;
-        }
-        return candidate <= now ? now + 20 * 60_000L : candidate;
-    }
-
+    
     private static String fmtTime(long t) {
         Calendar c = Calendar.getInstance();
         c.setTimeInMillis(t);
@@ -483,172 +507,8 @@ public class ProactiveReceiver extends BroadcastReceiver {
         } catch (Exception ignored) {}
     }
 
-    /** 开机/打开 App 时恢复塔罗计划闹钟；已过期就尽快补发，没打开 App 也发+通知。 */
-    private static void restoreTarotPlan(Context ctx, SharedPreferences prefs) {
-        long when = prefs.getLong("tarot_plan_when", 0);
-        if (when <= 0) return;
-        long now = System.currentTimeMillis();
-        scheduleTarotAt(ctx, when > now ? when : now + 60_000L);
-    }
-
-    /** 实验室显示用：只给时间/间隔，不剧透牌面。 */
-    public static String tarotPlanSummary(SharedPreferences prefs) {
-        long when = prefs.getLong("tarot_plan_when", 0);
-        if (when <= 0) return "还没有计划：和念念聊一轮，她会自己抽牌定下次找你的时间。";
-        String cat = prefs.getString("tarot_plan_cat", "niannian");
-        int mins = prefs.getInt("tarot_plan_minutes", 0);
-        return "下次主动：" + fmtTime(when) + "（" + cat + "，抽牌定的间隔约"
-                + mins + "分钟，牌面不剧透）";
-    }
-
-    private static boolean isDaytime(long t) {
-        Calendar c = Calendar.getInstance();
-        c.setTimeInMillis(t);
-        int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
-        return min >= DAY_START_MIN && min < DAY_END_MIN;
-    }
-
-    private static void scheduleAt(Context ctx, long when) {
-        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
-        // 精确闹钟：旧版非精确闹钟会被系统攒批推迟，她等半天没消息。
-        // USE_EXACT_ALARM 已声明；万一被系统拒就回落非精确，不崩。
-        try {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending(ctx));
-        } catch (SecurityException e) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending(ctx));
-        }
-    }
-
-    private static void scheduleNightAt(Context ctx, long when) {
-        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
-        try {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pendingNight(ctx));
-        } catch (SecurityException e) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pendingNight(ctx));
-        }
-    }
-
-    private static void scheduleHolidayAt(Context ctx, long when) {
-        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pendingHoliday(ctx));
-    }
-
-    /** 今天已发次数（按本地日期记）。 */
-    private static int sentToday(SharedPreferences prefs) {
-        String today = dayKey(System.currentTimeMillis());
-        return today.equals(prefs.getString("proactive_day", ""))
-                ? prefs.getInt("proactive_count", 0) : 0;
-    }
-
-    private static String dayKey(long t) {
-        Calendar c = Calendar.getInstance();
-        c.setTimeInMillis(t);
-        return c.get(Calendar.YEAR) + "-" + (c.get(Calendar.MONTH) + 1)
-                + "-" + c.get(Calendar.DAY_OF_MONTH);
-    }
-
-    /** 她上课时段（她的时钟，分钟）：周一下午/周三下午校企、周四上午+晚上、周五晚上。 */
-    static int[] classInterval(int dow) {
-        // 返回当天全部上课区间拼成的数组 [起1,止1,起2,止2...]，没课返回空
-        switch (dow) {
-            case Calendar.MONDAY:
-            case Calendar.WEDNESDAY:
-                return new int[]{15 * 60, 18 * 60 + 10};
-            case Calendar.THURSDAY:
-                return new int[]{9 * 60, 13 * 60, 19 * 60, 22 * 60 + 10};
-            case Calendar.FRIDAY:
-                return new int[]{19 * 60, 22 * 60 + 10};
-            default:
-                return new int[0];
-        }
-    }
-
-    static boolean inClass(long t) {
-        Calendar c = Calendar.getInstance();
-        c.setTimeInMillis(t);
-        int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
-        int[] iv = classInterval(c.get(Calendar.DAY_OF_WEEK));
-        for (int i = 0; i + 1 < iv.length; i += 2)
-            if (min >= iv[i] && min < iv[i + 1]) return true;
-        return false;
-    }
-
-    /**
-     * 算下一次时间：白天约每小时一条黏人报备。
-     * 今天第一条尽快（打开 App 后 5-15 分钟内），之后间隔 35-55 分钟；
-     * 落进上课时段就推到下课后，超过 22:30 或今天满 16 条就明天早上。
-     */
-    static long computeNext(long now, int sentToday, Random rnd) {
-        Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(now);
-        int minNow = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
-        long candidate;
-        if (sentToday >= MAX_PER_DAY || minNow >= DAY_END_MIN) {
-            candidate = tomorrowMorning(now, rnd);
-        } else if (minNow < DAY_START_MIN) {
-            Calendar t = atMinute(now, DAY_START_MIN + rnd.nextInt(50));
-            candidate = t.getTimeInMillis();
-        } else if (sentToday == 0) {
-            candidate = now + (5 + rnd.nextInt(11)) * 60_000L;
-        } else {
-            candidate = now + (35 + rnd.nextInt(21)) * 60_000L;
-        }
-        // 避开上课：推到下课后 10-25 分钟；推过 22:30 就明天早上
-        for (int guard = 0; guard < 4; guard++) {
-            Calendar c = Calendar.getInstance();
-            c.setTimeInMillis(candidate);
-            int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
-            if (min >= DAY_END_MIN) return tomorrowMorning(now, rnd);
-            int[] iv = classInterval(c.get(Calendar.DAY_OF_WEEK));
-            boolean moved = false;
-            for (int i = 0; i + 1 < iv.length; i += 2) {
-                if (min >= iv[i] && min < iv[i + 1]) {
-                    candidate = atMinute(candidate, iv[i + 1] + 10 + rnd.nextInt(15))
-                            .getTimeInMillis();
-                    moved = true;
-                    break;
-                }
-            }
-            if (!moved) break;
-        }
-        Calendar c = Calendar.getInstance();
-        c.setTimeInMillis(candidate);
-        int min = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
-        if (min >= DAY_END_MIN || candidate <= now) return tomorrowMorning(now, rnd);
-        return candidate;
-    }
-
-    private static Calendar atMinute(long base, int minuteOfDay) {
-        Calendar t = Calendar.getInstance();
-        t.setTimeInMillis(base);
-        t.set(Calendar.HOUR_OF_DAY, minuteOfDay / 60);
-        t.set(Calendar.MINUTE, minuteOfDay % 60);
-        t.set(Calendar.SECOND, 0);
-        t.set(Calendar.MILLISECOND, 0);
-        return t;
-    }
-
-    private static long tomorrowMorning(long now, Random rnd) {
-        Calendar t = atMinute(now, DAY_START_MIN + rnd.nextInt(50));
-        t.add(Calendar.DAY_OF_YEAR, 1);
-        return t.getTimeInMillis();
-    }
-
-    private static void scheduleNext(Context ctx, SharedPreferences prefs) {
-        long now = System.currentTimeMillis();
-        long last = prefs.getLong("proactive_last_ts", 0);
-        // 刚发过不久就从那条之后算间隔，避免升级重排时连发
-        long base = (last > 0 && now - last < 35 * 60_000L
-                && dayKey(last).equals(dayKey(now))) ? last : now;
-        long when = computeNext(base, sentToday(prefs), new Random());
-        if (when <= now) when = computeNext(now, sentToday(prefs), new Random());
-        prefs.edit().putLong("proactive_next", when).apply();
-        scheduleAt(ctx, when);
-    }
-
+    
+    
     @Override
     public void onReceive(Context context, Intent intent) {
         final Context ctx = context.getApplicationContext();
@@ -667,91 +527,51 @@ public class ProactiveReceiver extends BroadcastReceiver {
         }).start();
     }
 
-    /** 真正处理到点动作（前台服务线程或接收器兜底线程调用，同步执行）。 */
+    /** 真正处理到点动作：只有塔罗计划到点才发，旧固定间隔动作一律作废。 */
     public static void handleAction(Context context, String action) {
         final Context ctx = context.getApplicationContext();
-        ProactiveReceiver self = new ProactiveReceiver();
-        final SharedPreferences prefs =
-                ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
+        SharedPreferences prefs = ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
         if (!prefs.getBoolean("lab_proactive", true)) return;
-        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        boolean holiday = ACTION_HOLIDAY.equals(action);
-        boolean night = ACTION_NIGHT.equals(action);
-        if (ACTION_TAROT.equals(action)) {
-            long now = System.currentTimeMillis();
-            String catId = prefs.getString("tarot_plan_cat", "niannian");
-            boolean nightNow = isNight(now);
-            // 塔罗到点直接发：没打开 App 也发，并弹系统通知提示她（不顺延、不因满额取消）
-            if (!nightNow && inClass(now)) { // 只保留白天避上课，推到下课后
-                long when = adjustForClassAndNight(now + 20 * 60_000L, 0, now);
-                prefs.edit().putLong("tarot_plan_when", when).apply();
-                appendTarotLog(prefs, now, "上课中，推到" + fmtTime(when));
-                scheduleTarotAt(ctx, when);
-                return;
-            }
-            prefs.edit().putLong("tarot_last_fired_for",
-                    prefs.getLong("tarot_plan_when", 0)).apply();
-            try {
-                self.deliver(ctx, prefs, false, nightNow, catId, true);
-                appendTarotLog(prefs, System.currentTimeMillis(),
-                        "已按计划发出 " + catId);
-            } catch (Exception ignored) {
-            } finally {
-                drawAndPlan(ctx, prefs, catId, "发出后抽牌");
-            }
+        if (!ACTION_TAROT.equals(action)) {
+            ensureScheduled(ctx); // 旧白天/深夜/节日固定闹钟不再发消息
             return;
         }
-        if (night) {
-            long now = System.currentTimeMillis();
-            // 她没在用 App（不在前台且 25 分钟内没打开过）就不弹窗吵睡，等她下次打开再陪
-            boolean active = appForeground(ctx)
-                    || now - prefs.getLong("night_last_open_ts", 0) < 25 * 60_000L;
-            long tarotWhen = prefs.getLong("tarot_plan_when", 0);
-            if (tarotWhen > now && tarotWhen - now < 60 * 60_000L) {
-                prefs.edit().remove("night_next").apply(); return; // 让塔罗计划先发，不叠发
-            }
-            if (!isNight(now) || !active || nightSent(prefs) >= MAX_NIGHT) {
-                prefs.edit().remove("night_next").apply();
-                return;
-            }
-            try { self.deliver(ctx, prefs, false, true); }
-            catch (Exception ignored) {
-            } finally {
-                    // 之后间隔 35-55 分钟再来；到时她不在用就自动停，不轰炸
-                    long when = System.currentTimeMillis()
-                            + (35 + new Random().nextInt(21)) * 60_000L;
-                    if (isNight(when) && nightSent(prefs) < MAX_NIGHT) {
-                        prefs.edit().putLong("night_next", when).apply();
-                        scheduleNightAt(ctx, when);
-                    } else {
-                        prefs.edit().remove("night_next").apply();
-                    }
-            }
+        // 找最早到点的猫；没到点（提前触发）只重设闹钟，绝不提前发
+        long now = System.currentTimeMillis();
+        String dueCat = null;
+        long dueWhen = Long.MAX_VALUE;
+        for (String catId : tarotCats(prefs)) {
+            long when = prefs.getLong("tarot_" + catId + "_when", 0);
+            if (tarotDue(when, now, prefs.getLong("tarot_" + catId + "_fired_for", 0))
+                    && when < dueWhen) { dueWhen = when; dueCat = catId; }
+        }
+        if (dueCat == null) {
+            restoreTarotPlans(ctx, prefs);
             return;
         }
-        if (holiday) {
-            // 节日问候不占每天报备额度，但深夜不发、已问候不重复
-            String today = dayKey(System.currentTimeMillis());
-            if (hour < 8 || hour >= 22
-                    || Holidays.festivalToday(System.currentTimeMillis()) == null
-                    || today.equals(prefs.getString("holiday_greeted_day", ""))) {
-                ensureHoliday(ctx, prefs);
-                return;
-            }
-        } else if (hour < 9 || hour >= 23 || sentToday(prefs) >= MAX_PER_DAY
-                || inClass(System.currentTimeMillis())
-                || (prefs.getLong("tarot_plan_when", 0) > System.currentTimeMillis()
-                        && prefs.getLong("tarot_plan_when", 0)
-                                - System.currentTimeMillis() < 60 * 60_000L)) {
-            scheduleNext(ctx, prefs); // 深夜/已满额/她在上课：只改期不发
+        handleTarot(ctx, dueCat);
+    }
+
+    /** 某只猫塔罗到点：发一条，发完立刻抽下一张定下一次。 */
+    public static void handleTarot(Context context, String catId) {
+        final Context ctx = context.getApplicationContext();
+        ProactiveReceiver self = new ProactiveReceiver();
+        SharedPreferences prefs = ctx.getSharedPreferences("niannian", Context.MODE_PRIVATE);
+        if (!prefs.getBoolean("lab_proactive", true)) return;
+        long now = System.currentTimeMillis();
+        long when = prefs.getLong("tarot_" + catId + "_when", 0);
+        if (!tarotDue(when, now, prefs.getLong("tarot_" + catId + "_fired_for", 0))) {
+            if (when > now) scheduleTarotAt(ctx, catId, when); // 提前触发不发
             return;
         }
+        prefs.edit().putLong("tarot_" + catId + "_fired_for", when)
+                .putLong("tarot_last_fired_for", when).apply();
         try {
-            self.deliver(ctx, prefs, holiday);
+            self.deliver(ctx, prefs, false, isNight(now), catId, true);
+            appendTarotLog(prefs, System.currentTimeMillis(), "已按计划发出 " + catId);
         } catch (Exception ignored) {
         } finally {
-            if (holiday) ensureHoliday(ctx, prefs);
-            else scheduleNext(ctx, prefs);
+            drawAndPlan(ctx, prefs, catId, "发出后抽牌");
         }
     }
 
@@ -997,13 +817,15 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 text = CatPersona.groupChatLine(m[0],
                         baseName(prefs, m[0], m[1]), personaOf(prefs, m[0]),
                         ownExtra(prefs, m[0]), false, prevName, prevText, topic, rnd);
-            // 防重复上下文：本轮已说台词不许撞，撞了重抽（最多8次），仍撞就跳过这只
-            for (int tries = 0; tries < 8 && (CatPersona.tooSimilar(text, roundSaid)
+            // 防重复上下文：本轮已说+群里最近说过都不许撞，撞了重抽，仍撞就跳过这只
+            java.util.List<String> groupRecent = new java.util.ArrayList<>(roundSaid);
+            groupRecent.addAll(recentAssistant(prefs, "shuangmao"));
+            for (int tries = 0; tries < 8 && (CatPersona.tooSimilar(text, groupRecent)
                     || CatPersona.isPureEcho(text)); tries++)
                 text = CatPersona.groupChatLine(m[0],
                         baseName(prefs, m[0], m[1]), personaOf(prefs, m[0]),
                         ownExtra(prefs, m[0]), i == 0, prevName, prevText, topic, rnd);
-            if (CatPersona.tooSimilar(text, roundSaid) || CatPersona.isPureEcho(text))
+            if (CatPersona.tooSimilar(text, groupRecent) || CatPersona.isPureEcho(text))
                 continue;
             roundSaid.add(text);
             JSONObject o = new JSONObject();
@@ -1293,9 +1115,16 @@ public class ProactiveReceiver extends BroadcastReceiver {
         if (cleaned != null && extraPrompt != null
                 && (cleaned.contains("塔罗") || cleaned.contains("抽牌")
                         || cleaned.contains("牌面"))) return null;
-        if (cleaned != null && CatPersona.isRepeatOfRecent(cleaned,
-                recentAssistant(prefs, historyId))) return null;
-        return cleaned;
+        java.util.List<String> recentForGuard = recentAssistant(prefs, historyId);
+        java.util.List<String> recentPro = recentProactive(prefs, historyId);
+        if (cleaned != null && (CatPersona.isRepeatOfRecent(cleaned, recentForGuard)
+                || CatPersona.tooSimilar(cleaned, recentForGuard)
+                || CatPersona.templateRepeat(cleaned, recentPro, true)
+                || CatPersona.templateRepeat(cleaned, recentForGuard, false)
+                || CatPersona.presumptionSuspect(cleaned,
+                        recentUserContext(prefs, historyId)))) return null;
+        return cleaned == null ? null
+                : CatPersona.stripRecentStickers(cleaned, recentForGuard);
     }
 
 
@@ -1317,6 +1146,36 @@ public class ProactiveReceiver extends BroadcastReceiver {
         return CatPersona.shortTermContextPrompt(roles, contents, selfName);
     }
 
+    /** 取最近主动消息（模板守卫用：同一场景/问题短期内不许再出现）。 */
+    private java.util.List<String> recentProactive(SharedPreferences prefs, String historyId) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        try {
+            JSONArray stored = new JSONArray(prefs.getString("history_" + historyId, "[]"));
+            for (int i = stored.length() - 1; i >= 0 && out.size() < 20; i--) {
+                JSONObject o = stored.optJSONObject(i);
+                if (o != null && o.optBoolean("proactive", false))
+                    out.add(0, o.optString("content", ""));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    /** 她近1小时说过的话（预设守卫放行依据；没说过就不许断言她在做什么）。 */
+    private String recentUserContext(SharedPreferences prefs, String historyId) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            JSONArray stored = new JSONArray(prefs.getString("history_" + historyId, "[]"));
+            long cutoff = System.currentTimeMillis() - 3600_000L;
+            for (int i = 0; i < stored.length(); i++) {
+                JSONObject o = stored.optJSONObject(i);
+                if (o != null && "user".equals(o.optString("role"))
+                        && o.optLong("time", 0) >= cutoff)
+                    sb.append(o.optString("content", "")).append("\n");
+            }
+        } catch (Exception ignored) {}
+        return sb.toString();
+    }
+
     /** 取这只猫最近说过的话（防重复用）。 */
     private java.util.List<String> recentAssistant(SharedPreferences prefs, String historyId) {
         java.util.List<String> roles = new java.util.ArrayList<>();
@@ -1330,7 +1189,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 contents.add(o.optString("content", ""));
             }
         } catch (Exception ignored) {}
-        return CatPersona.recentAssistant(roles, contents, 12);
+        return CatPersona.recentAssistant(roles, contents, 30);
     }
 
     private String first(SharedPreferences prefs, String a, String b) {
@@ -1351,7 +1210,8 @@ public class ProactiveReceiver extends BroadcastReceiver {
     /** 塔罗本地回落（模型不可用时）：按牌面基调和当时情境选一句，不提牌。 */
     private String tarotLocalText(SharedPreferences prefs, String id, String name,
                                   String historyId, Random rnd) {
-        String mood = prefs.getString("tarot_plan_mood", "");
+        String mood = prefs.getString("tarot_" + id + "_mood",
+                prefs.getString("tarot_plan_mood", ""));
         long now = System.currentTimeMillis();
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         String[] pool;
@@ -1387,9 +1247,21 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 t = t + "。" + tasks.split("；")[0] + "，准备得怎么样了";
             if (hour < 5 && !t.contains("睡") && rnd.nextInt(2) == 0)
                 t = t + "。这么晚了，困不困呀";
-            if (!CatPersona.isRepeatOfRecent(t, recent)) return t;
+            if (!CatPersona.isRepeatOfRecent(t, recent)
+                    && !CatPersona.tooSimilar(t, recent)
+                    && !CatPersona.templateRepeat(t, recentProactive(prefs, historyId), true)
+                    && !CatPersona.presumptionSuspect(t, recentUserContext(prefs, historyId)))
+                return t;
         }
-        return pool[rnd.nextInt(pool.length)];
+        // 全撞时挑最不像的一句，绝不随机发一句重复的
+        String best = pool[0];
+        double bestScore = Double.MAX_VALUE;
+        for (String t : pool) {
+            double score = 0;
+            for (String r : recent) score = Math.max(score, CatPersona.similarity(t, r));
+            if (score < bestScore) { bestScore = score; best = t; }
+        }
+        return best;
     }
 
     private void notify(Context ctx, String id, String name, String text) {

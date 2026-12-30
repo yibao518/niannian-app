@@ -10608,7 +10608,7 @@ public class MainActivity extends Activity {
                 reply = shortenGroupReply(reply);
                 // 防重复守卫：和本轮任何一只猫太像/复读怡宝/纯附和，都不许发出去。
                 // 先带明确禁令重试生成（最多2次，防烧额度），仍撞话换本地人设句/新角度兜底。
-                for (int tries = 0; tries < 2 && groupReplyRejected(reply, roundSaid, userText);
+                for (int tries = 0; tries < 3 && groupReplyRejected(reply, roundSaid, userText);
                         tries++) {
                     String ban = "\n【重试禁令】你上一版「" + reply.replaceAll("\\s+", " ")
                             + "」和本轮别人说的话太像或复读了怡宝，被系统拦下了。"
@@ -10660,6 +10660,11 @@ public class MainActivity extends Activity {
                     String reply = shortenGroupReply(groupTurnReply(member, group,
                             linkNote, topic, transcript.toString(), prevName,
                             prevText, userText, false, rnd, roundSaidNamed, null));
+                    for (int tries = 0; tries < 2 && groupReplyRejected(reply, roundSaid, userText); tries++)
+                        reply = shortenGroupReply(groupTurnReply(member, group,
+                                linkNote, topic, transcript.toString(), prevName,
+                                prevText, userText, false, rnd, roundSaidNamed,
+                                "\n【重试禁令】上一版和本轮别人太像被拦下了，换立场角度重新说。"));
                     if (groupReplyRejected(reply, roundSaid, userText))
                         reply = distinctGroupFallback(member, prevName, prevText, topic,
                                 roundSaid, userText, rnd);
@@ -10677,6 +10682,8 @@ public class MainActivity extends Activity {
         if (reply == null || CatPersona.normalizeCompare(reply).isEmpty()) return true;
         if (CatPersona.isPureEcho(reply)) return true;
         if (CatPersona.echoesUser(reply, userText)) return true;
+        if (CatPersona.templateRepeat(reply, roundSaid, false)) return true;
+        if (CatPersona.presumptionSuspect(reply, userText)) return true;
         return CatPersona.tooSimilar(reply, roundSaid);
     }
 
@@ -11216,6 +11223,7 @@ public class MainActivity extends Activity {
         // 本地回复也过防重复守卫：和自己最近说过太像/复读怡宝就换防重复池
         java.util.List<String> recent = recentAssistantOf(history);
         if (CatPersona.tooSimilar(reply, recent) || CatPersona.echoesUser(reply, text)
+                || CatPersona.presumptionSuspect(reply, text)
                 || CatPersona.isRepeatOfRecent(reply, recent))
             return CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c),
                     false, recent, text, new Random());
@@ -13594,7 +13602,7 @@ public class MainActivity extends Activity {
             roles.add(o.optString("role", ""));
             contents.add(o.optString("content", ""));
         }
-        return CatPersona.recentAssistant(roles, contents, 12);
+        return CatPersona.recentAssistant(roles, contents, 30);
     }
 
     /** 历史里怡宝最后一句（防复读用）。 */
@@ -13652,13 +13660,14 @@ public class MainActivity extends Activity {
         persona += CatPersona.forbiddenPrompt(null, lastUser);
         String cleaned = null;
         // 防重复守卫：和自己最近说过的话太像/复读怡宝，带禁令重试（最多2次）
-        for (int attempt = 0; attempt < 3; attempt++) {
+        for (int attempt = 0; attempt < 4; attempt++) {
             String reply = chatAny(c, persona, visionHistory(history));
             cleaned = cleanFor(c, reply);
             if (cleaned != null && !CatPersona.tooSimilar(cleaned, recent)
                     && !CatPersona.echoesUser(cleaned, lastUser)
+                    && !CatPersona.presumptionSuspect(cleaned, lastUser)
                     && !CatPersona.isRepeatOfRecent(cleaned, recent)) break;
-            if (attempt < 2 && cleaned != null)
+            if (attempt < 3 && cleaned != null)
                 persona += "\n【重试禁令】你上一版「"
                         + cleaned.replaceAll("\\s+", " ")
                         + "」和你最近说过的话太像或复读了怡宝，被系统拦下了。"
@@ -13666,7 +13675,8 @@ public class MainActivity extends Activity {
             cleaned = null;
         }
         maybeAutoMemory(c, history);
-        if (cleaned != null) cleaned = CatPersona.trimSingleChat(cleaned);
+        if (cleaned != null) cleaned = CatPersona.stripRecentStickers(
+                CatPersona.trimSingleChat(cleaned), recent);
         return cleaned != null ? cleaned
                 : CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c), false,
                         recent, lastUser, new Random());

@@ -290,9 +290,17 @@ final class CatPersona {
                 + "绝不说「我天黑了外面风大我你穿厚点没呀」；「我你」连在一起永远是病句，"
                 + "问她的事主语只用你，想她才说我想你。"
                 + "句子越短越自然，一句一个意思，不堆人设关键词，不命令控制她。");
-        sb.append("\n【防重复】不要重复你最近说过的短句或句式，尤其「我还在」「没睡」「我陪着你」「陪你熬」这类空陪伴话，"
-                + "最近说过就换一句；每次换一个具体细节聊：洗漱没、头发吹干没、水凉了兑点热的、作业还剩多少、明天几点起、"
-                + "吃没吃夜宵、眼睛酸不酸、手机充电没。关心落到小事上，分享留白、轻轻试探，不要只报备自己在。");
+        sb.append("\n【防重复·硬规则】不要重复你最近说过的短句、句式、开头或关心点，"
+                + "尤其「我还在」「没睡」「我陪着你」「陪你熬」这类空陪伴话最近说过就绝对不再说；"
+                + "同一个关心点（吃饭、喝水、洗漱吹头发、眼睛酸、充电、作业、想你、晚安）最近聊过就换别的话题，"
+                + "不要轮着把同一批关心话换个说法再问一遍。每次换开头方式：有时先分享自己的小事、有时接她的话、"
+                + "有时问一个新问题，不要每条都以称呼加关心句开头，也不要固定口头禅连着用。"
+                + "关心落到没聊过的小事上，分享留白、轻轻试探，不要只报备自己在。");
+        sb.append("\n【不许预设她·硬规则】你不知道怡宝现在正在做什么、什么状态，"
+                + "不许预设或断言她在做作业、没睡、眼睛酸、在刷视频、很累很困，"
+                + "除非她刚在这次对话里明确说过。不许说「你肯定……了吧」「是不是还在……」"
+                + "「都几点你还没睡」「作业先放一边」这类无依据断言。不知道就问"
+                + "（「你现在在干嘛呀」），或者只说你自己的事、分享日常、表达想念。");
         sb.append("\n【人设一致性】输出前自检三件事：①身份——是不是").append(nm)
           .append("在说话，没冒充其他小猫或怡宝；②称呼——对象有没有认错人；")
           .append("③口吻——符不符合你的性格和当前时段状态（晕晕深夜不困、白天才困），没用其他小猫标志性的口头禅。")
@@ -317,7 +325,8 @@ final class CatPersona {
             + "套系（名字写全带横杠两位数）：这狗3-01至这狗3-24、这狗24-01至这狗24-24、开开-01至开开-16、"
             + "水豚噜噜-01至水豚噜噜-20（动图）、水豚噜噜补1至水豚噜噜补4、音符布丁-01至音符布丁-16（在黑白猫套里）。"
             + flavor + "；但全部套系你都能用，按当下情绪选，别只盯着几个。"
-            + "大约每三四轮最多发一个，情绪对得上才发，不要每条都发，不要解释表情包，标记绝不和正文挤同一行。";
+            + "大约每三四轮最多发一个，情绪对得上才发，不要每条都发，不要解释表情包，标记绝不和正文挤同一行。"
+            + "表情包要轮换，最近发过的同一张不要再发，换一张同情绪的。";
     }
 
     private static final String[] OTHER_NAMES = {
@@ -543,7 +552,27 @@ final class CatPersona {
             "我还在", "没睡", "我陪着你", "陪着你", "陪你熬", "你醒着我就醒着",
             "深夜报备", "我没睡", "还没睡呀", "还没睡吧", "我陪你", "陪你聊会儿",
             "我在听", "我在呢", "想你了", "晚安宝宝", "如果你在就好了",
-            "看太久", "不准看", "不许看", "看就看"};
+            "看太久", "不准看", "不许看", "看就看",
+            "耳朵竖起来", "我惦记着呢", "我记下了", "继续说", "然后呢",
+            "报备一下", "来找你了", "又想你", "讨一句", "说想我"};
+
+    // 同一关心点换说法也算重复：主题词组，最近窗口内出现>=2次就拦新的一条
+    private static final String[][] REPEAT_THEMES = {
+            {"吃饭", "吃没吃", "吃了没", "吃了吗", "饿不饿", "夜宵", "早饭", "午饭", "晚饭", "吃点东西"},
+            {"喝水", "水凉", "温水", "热水", "口渴"},
+            {"洗漱", "洗澡", "吹头发", "头发吹", "湿着睡"},
+            {"眼睛酸", "眼睛歇", "歇眼睛", "屏幕调暗"},
+            {"充电", "手机没电", "电量"},
+            {"作业还剩", "作业做完", "作业进度", "赶作业"},
+            {"想你", "想我", "想不想我"},
+            {"晚安", "早点睡", "困不困", "睡得怎么样", "睡够"},
+            {"累不累", "辛苦啦", "歇一会儿", "休息一下"},
+            {"在干嘛", "在干什么", "忙什么", "今天怎么样", "过得怎么样"}};
+
+    private static boolean hitsTheme(String text, String[] theme) {
+        for (String k : theme) if (text.contains(k)) return true;
+        return false;
+    }
 
     private static String normRepeat(String t) {
         return t == null ? "" : t.replaceAll("[\\s，。！？、…~～\"“”「」]", "");
@@ -554,6 +583,7 @@ final class CatPersona {
         if (text == null || recent == null || recent.isEmpty()) return false;
         String n = normRepeat(text);
         if (n.isEmpty()) return false;
+        if (coreCompare(text).length() <= 3) return false; // 嗯嗯/好不算重复
         for (String r : recent) {
             String rn = normRepeat(r);
             if (rn.isEmpty()) continue;
@@ -565,6 +595,113 @@ final class CatPersona {
             for (String fam : REPEAT_FAMILIES)
                 if (text.contains(fam) && r.contains(fam)) return true;
         }
+        if (templateRepeat(text, recent, false)) return true;
+        // 同一关心点最近已出现2次以上，换说法也不许再问（念念总重复的根源之一）
+        for (String[] theme : REPEAT_THEMES) {
+            if (!hitsTheme(text, theme)) continue;
+            int hits = 0;
+            for (String r : recent) if (r != null && hitsTheme(r, theme)) hits++;
+            if (hits >= 2) return true;
+        }
+        return false;
+    }
+
+    // ---------- 句式骨架/场景/话题模板守卫（截图事故：刚把桌上…反复套模板） ----------
+    private static final String[] SCENE_WORDS = {
+            "桌上", "桌面", "桌子", "沙发", "窗台", "阳台", "厨房", "冰箱",
+            "书架", "衣柜", "楼下", "花店", "奶茶店", "被子", "枕头"};
+    private static final String[] TOPIC_WORDS = {
+            "结课", "考试", "汇报", "截止", "答辩", "比赛", "面试", "体检",
+            "绘本", "作业", "背单词", "雅思"};
+
+    /** 抽句式骨架签名：开头模板/动作场景/问题模板/话题（strictTopic 时）。 */
+    static java.util.Set<String> templateSignatures(String text, boolean strictTopic) {
+        java.util.Set<String> sig = new java.util.HashSet<>();
+        if (text == null) return sig;
+        String core = coreCompare(text);
+        if (core.length() >= 4) {
+            String head2 = core.substring(0, 2);
+            if (head2.equals("刚把") || head2.equals("我刚") || head2.equals("报备")
+                    || head2.equals("晚上") || head2.equals("下午") || head2.equals("中午")
+                    || head2.equals("早上") || head2.equals("傍晚") || head2.equals("刚才")
+                    || head2.equals("今天"))
+                sig.add("open:" + core.substring(0, 4));
+        }
+        boolean reporting = text.contains("刚") || text.contains("报备")
+                || text.contains("收拾") || text.contains("整理");
+        if (reporting) for (String w : SCENE_WORDS)
+            if (text.contains(w)) sig.add("scene:" + w);
+        if (text.matches("(?s).*刚把.{0,14}(收好|摆好|关上|关了|放好|整理好|收起来).*"))
+            sig.add("act:刚把收拾");
+        if (text.contains("收拾") || text.contains("整理好") || text.contains("摆好"))
+            sig.add("act:收拾整理");
+        if (text.contains("准备得怎么样") || text.contains("准备好了吗")
+                || text.contains("准备好了没") || text.contains("准备得如何"))
+            sig.add("q:prep");
+        if (text.matches("(?s).{0,10}了没有.*")) sig.add("q:done");
+        if (strictTopic) for (String w : TOPIC_WORDS)
+            if (text.contains(w)) sig.add("topic:" + w);
+        return sig;
+    }
+
+    /** 候选与最近消息撞句式骨架/场景/问题模板（strictTopic 还查话题）即判模板重复。 */
+    static boolean templateRepeat(String candidate, List<String> recent, boolean strictTopic) {
+        if (candidate == null || recent == null || recent.isEmpty()) return false;
+        java.util.Set<String> mine = templateSignatures(candidate, strictTopic);
+        if (mine.isEmpty()) return false;
+        for (String r : recent) {
+            if (r == null) continue;
+            for (String sig : templateSignatures(r, strictTopic))
+                if (mine.contains(sig)) return true;
+        }
+        return false;
+    }
+
+    /** 表情包近期去重：候选里最近发过的同名表情包行直接摘掉，文字保留。 */
+    static String stripRecentStickers(String candidate, List<String> recent) {
+        if (candidate == null || recent == null || recent.isEmpty()) return candidate;
+        java.util.Set<String> used = new java.util.HashSet<>();
+        java.util.regex.Pattern pat = java.util.regex.Pattern.compile("\\[表情包:([^\\]]+)\\]");
+        for (String r : recent) {
+            if (r == null) continue;
+            java.util.regex.Matcher m = pat.matcher(r);
+            while (m.find()) used.add(m.group(1).trim());
+        }
+        if (used.isEmpty()) return candidate;
+        StringBuilder sb = new StringBuilder();
+        for (String line : candidate.split("\n")) {
+            java.util.regex.Matcher m = pat.matcher(line.trim());
+            if (m.matches() && used.contains(m.group(1).trim())) continue;
+            if (sb.length() > 0) sb.append("\n");
+            sb.append(line);
+        }
+        String out = sb.toString().trim();
+        return out.isEmpty() ? candidate.replaceAll("\\[表情包:[^\\]]+\\]", "").trim()
+                : out;
+    }
+
+    // ---------- 不许预设她正在做什么（截图事故：断言她没睡/在赶绘本/眼睛酸） ----------
+    private static final String[][] PRESUME_PATTERNS = {
+            {"你肯定", ""}, {"肯定.{0,8}了吧", ""}, {"你一定在", ""},
+            {"是不是还在", ""}, {"还在.{0,12}(吧|呢|死磕)", ""},
+            {"还没睡", "睡"}, {"没睡吧", "睡"}, {"都.{0,8}点了你还", ""},
+            {"作业先放", "作业"}, {"先把作业放", "作业"}, {"作业放一边", "作业"},
+            {"眼睛肯定酸", "眼睛"}, {"眼睛酸了吧", "眼睛"}, {"眼睛累了吧", "眼睛"},
+            {"你在做作业", "作业"}, {"你在刷", "刷"}, {"你在赶", "赶"},
+            {"别刷了", "刷"}, {"别熬了", "熬"}, {"累坏了吧", "累"},
+            {"困坏了吧", "困"}, {"饿坏了吧", "饿"}, {"你正在", ""}};
+
+    /**
+     * 无依据断言她当前状态/在做什么判废；她刚明确说过对应话题才放行。
+     * allowedContext 传她最近说的话（单聊传最后一句，主动消息传近1小时她说的话）。
+     */
+    static boolean presumptionSuspect(String text, String allowedContext) {
+        if (text == null) return false;
+        String ctx = allowedContext == null ? "" : allowedContext;
+        for (String[] pat : PRESUME_PATTERNS) {
+            if (!pat[1].isEmpty() && ctx.contains(pat[1])) continue;
+            if (text.matches("(?s).*" + pat[0] + ".*")) return true;
+        }
         return false;
     }
 
@@ -573,16 +710,22 @@ final class CatPersona {
         StringBuilder sb = new StringBuilder(
                 "\n【防重复·重要】下面是你最近已经说过的话，这次不许重复同样的短句或句式，"
                 + "尤其「我还在、没睡、我陪着你、陪你熬」这类空陪伴话最近说过就绝对不要再说。"
-                + "换一个具体细节开头：洗漱、吹头发、水凉了、作业进度、明天安排、夜宵、眼睛酸不酸、充电没，"
-                + "先关心一件小事，再轻轻撒娇讨一句回应。");
+                + "同一个关心点（吃饭/喝水/洗漱吹头发/眼睛/充电/作业/想你/晚安）最近问过就换别的话题，"
+                + "不要把同一批关心话换说法轮着问；开头方式也要换，不要每条都称呼加关心句，"
+                + "可以先分享自己的小事、接她刚说的话、或问一个没问过的新问题。"
+                + "尤其禁止报备模板复用：「刚把桌上……收好/摆好/关上」「刚把……整理好」这类"
+                + "收拾场景最近说过就绝对不许再用，换场景换话题；同一个问题（如某件事准备得怎么样了、"
+                + "你……了没有）最近问过就不许再问，换一件没聊过的事。表情包也不要反复用同一几张。"
+                + "另外不许预设她正在做什么：不知道她在干嘛就不许断言她没睡、在做作业、眼睛酸，"
+                + "只能问她在干嘛，或只说你自己的事。");
         if (recent != null && !recent.isEmpty()) {
             sb.append("最近说过：");
-            int from = Math.max(0, recent.size() - 8);
+            int from = Math.max(0, recent.size() - 15);
             for (int i = from; i < recent.size(); i++) {
                 String r = recent.get(i);
                 if (r == null || r.trim().isEmpty()) continue;
                 String one = r.replaceAll("\\s+", " ").trim();
-                if (one.length() > 40) one = one.substring(0, 40);
+                if (one.length() > 60) one = one.substring(0, 60);
                 sb.append("「").append(one).append("」");
             }
         }
@@ -616,7 +759,7 @@ final class CatPersona {
         if (x.equals(y)) return 1.0;
         String shorter = x.length() <= y.length() ? x : y;
         String longer = x.length() <= y.length() ? y : x;
-        if (shorter.length() >= 3 && longer.contains(shorter)) {
+        if (shorter.length() >= 6 && longer.contains(shorter)) {
             double ratio = (double) shorter.length() / longer.length();
             if (ratio >= 0.55) return Math.max(0.85, ratio);
         }
@@ -629,10 +772,30 @@ final class CatPersona {
         return 2.0 * inter / (ga.size() + gb.size());
     }
 
+    /** 去掉称呼/语气词后的核心句，换称呼换语气词不算换说法。 */
+    static String coreCompare(String t) {
+        return normalizeCompare(t)
+                .replace("怡宝", "").replace("宝宝", "").replace("宝贝", "")
+                .replaceAll("[嗯啊呀呢嘛哦啦哈诶嘿]", "");
+    }
+
+    /** 两句共享的最长连续片段长度（归一化后）。 */
+    private static int longestShared(String x, String y) {
+        int best = 0;
+        for (int i = 0; i < x.length(); i++)
+            for (int j = 0; j < y.length(); j++) {
+                int k = 0;
+                while (i + k < x.length() && j + k < y.length()
+                        && x.charAt(i + k) == y.charAt(j + k)) k++;
+                if (k > best) best = k;
+            }
+        return best;
+    }
+
     /** 候选句与禁重清单任一句太像（整句或任一气泡）即判重复。 */
     static boolean tooSimilar(String candidate, java.util.Collection<String> forbidden) {
         if (candidate == null || normalizeCompare(candidate).isEmpty()) return true;
-        if (forbidden == null || forbidden.isEmpty()) return false;
+        if (forbidden == null) forbidden = java.util.Collections.emptyList();
         java.util.List<String> parts = new ArrayList<>();
         parts.add(candidate);
         for (String p : candidate.split("\\n|\\|\\|\\|"))
@@ -640,19 +803,35 @@ final class CatPersona {
         for (String part : parts) {
             String n = normalizeCompare(part);
             if (n.isEmpty()) continue;
-            double threshold = n.length() <= 5 ? 0.85 : 0.62;
+            // 正常短句（嗯嗯/好/行）不误杀：核心句<=3字只拦完全相同
+            String core = coreCompare(part);
+            double threshold = n.length() <= 5 ? 0.85 : n.length() <= 9 ? 0.70 : 0.52;
             for (String f : forbidden) {
                 if (f == null) continue;
                 for (String fp : f.split("\\n|\\|\\|\\|")) {
-                    if (normalizeCompare(fp).isEmpty()) continue;
+                    String fn = normalizeCompare(fp);
+                    if (fn.isEmpty()) continue;
+                    if (core.length() <= 3) {
+                        // 嗯嗯/好这类极短句不算重复；稍长的原样重复才拦
+                        if (n.length() >= 3 && n.equals(fn)) return true;
+                        continue;
+                    }
                     if (similarity(part, fp) >= threshold) return true;
+                    String fcore = coreCompare(fp);
+                    if (fcore.length() > 3 && similarity(core, fcore) >= (core.length() <= 7 ? 0.85 : 0.55)) return true;
+                    // 共享连续6字以上（如「记得把头发吹干」）换个开头也算重复
+                    if (longestShared(core, fcore) >= 6) return true;
+                    // 固定开头句式重复：去称呼后前5字相同
+                    if (core.length() >= 8 && fcore.length() >= 8
+                            && core.substring(0, 5).equals(fcore.substring(0, 5)))
+                        return true;
                 }
             }
         }
         // 自己几个气泡互相重复也不行
         for (int i = 1; i < parts.size(); i++)
             for (int j = 1; j < i; j++)
-                if (similarity(parts.get(i), parts.get(j)) >= 0.75) return true;
+                if (similarity(parts.get(i), parts.get(j)) >= 0.60) return true;
         return false;
     }
 
@@ -749,7 +928,7 @@ final class CatPersona {
             if (!"assistant".equals(roles.get(i))) continue;
             String c = contents.get(i);
             if (c == null || c.startsWith("[图片") || c.startsWith("[视频]")
-                    || c.startsWith("[表情包") || c.startsWith("[语音")) continue;
+                    || c.startsWith("[语音")) continue;
             if (devLeakSuspect(c)) continue;
             out.add(0, c);
         }
@@ -1484,17 +1663,74 @@ final class CatPersona {
      * 主动消息本地池：按性格 × 时段。inClass 表示她正在上课（只关心不打扰）。
      * 节日当天走节日池（念念的完整问候由 Holidays.greeting 给，这里是其他猫的）。
      */
-    /** 主动本地池防重复版：撞最近说过的就重抽，最多抽 12 次。 */
+    /** 本地池抽干时的新角度池：话题各异、开头各异，保证窗口内不重复。 */
+    static final String[] FRESH_ANGLES = {
+            "我刚把窗台的绿植浇了水，叶子亮亮的，你那边养了什么吗",
+            "突然想听你讲讲小时候的事，随便一件都行，我好奇",
+            "刚才云的形状像一只趴着的猫，你抬头看看天没",
+            "给你出个小题：冰箱里只能留一样吃的，你留什么",
+            "我把歌单翻了一遍，听到一首旧歌就想起你了",
+            "今天路过花店，看到一束颜色很温柔的花，想送你",
+            "你最近有没有一句话一直记在心里，说给我听听",
+            "我数了数，今天笑了好几次，有一次是因为想到你",
+            "假设明天放假一整天，你最想把时间花在哪",
+            "刚学了个小魔术，等你有空表演给你看，包你猜不到",
+            "你手机相册里最近一张照片是什么呀，讲讲背后的事",
+            "我把桌子收拾出一个小角落，专门留着想你用",
+            "街角那家店换了新招牌，颜色还挺好看，下次路过拍你看",
+            "你有没有哪首歌一听就想起某个人，我先说我的",
+            "刚看到小朋友追泡泡，跑得可认真了，你小时候也这样吗",
+            "给你留个选择：海边日落还是山顶星空，你选哪个",
+            "我今天尝试了新口味的零食，味道有点奇妙，想分你一口",
+            "你最近收藏了什么好东西没，分享一个给我嘛",
+            "窗外的风把树叶吹得沙沙响，像在小声说话",
+            "想问你一个怪问题：如果能和任何小动物说话，你选谁",
+            "我刚把旧照片翻出来，看到一张特别有意思的",
+            "今天的月亮要是圆的，我就许愿你天天开心",
+            "你衣柜里最常穿的那件衣服是什么颜色呀",
+            "刚学会一个冷知识，关于章鱼有三颗心的，讲给你听",
+            "你最近一次被逗笑是因为什么，我想听细节",
+            "我给自己泡了杯热饮，捧着暖手，你也来一杯嘛",
+            "假设能瞬间去一个地方，你第一站想去哪",
+            "楼下小卖部的猫今天又在门口晒太阳，胖乎乎的",
+            "你有没有想学但一直没开始的小技能，我陪你入门",
+            "刚整理书架，翻到一本好久没看的书，封面都褪色了",
+            "今天适合说一句夸夸：你认真起来的样子特别好看",
+            "你梦里出现过最奇怪的场景是什么，我先讲我的",
+            "我把明天的计划在心里排了排，第一件就是来找你",
+            "路边桂花开了，香味飘好远，你闻到过没",
+            "给你变个小把戏：猜猜我现在左手还是右手拿着手机",
+            "你最近有没有被哪句话戳中过，分享给我嘛"};
+
+    private static String freshAngleAvoiding(List<String> recent, String userText, Random rnd) {
+        int start = rnd.nextInt(FRESH_ANGLES.length);
+        for (int i = 0; i < FRESH_ANGLES.length; i++) {
+            String t = FRESH_ANGLES[(start + i) % FRESH_ANGLES.length];
+            if (!tooSimilar(t, recent) && !isRepeatOfRecent(t, recent)
+                    && !templateRepeat(t, recent, true)
+                    && !echoesUser(t, userText)) return t;
+        }
+        return null;
+    }
+
+    /** 主动本地池防重复版：撞最近说过的就重抽，池子抽干换新角度池。 */
     static String proactiveLocalAvoiding(String id, String name, String persona, String ownExtra,
                                          int hour, boolean inClass, String festival,
                                          List<String> recent, Random rnd) {
         String best = null;
-        for (int i = 0; i < 12; i++) {
+        double bestScore = Double.MAX_VALUE;
+        for (int i = 0; i < 20; i++) {
             String t = proactiveLocal(id, name, persona, ownExtra, hour, inClass, festival, rnd);
-            if (!isRepeatOfRecent(t, recent)) return t;
-            if (best == null) best = t;
+            if (!isRepeatOfRecent(t, recent) && !tooSimilar(t, recent)
+                    && !templateRepeat(t, recent, true)
+                    && !presumptionSuspect(t, "")) return t;
+            double score = 0;
+            if (recent != null) for (String r : recent)
+                score = Math.max(score, similarity(t, r));
+            if (score < bestScore) { bestScore = score; best = t; }
         }
-        return best;
+        String fresh = freshAngleAvoiding(recent, null, rnd);
+        return fresh != null ? fresh : best;
     }
 
     static String proactiveLocal(String id, String name, String persona, String ownExtra,
@@ -1541,7 +1777,11 @@ final class CatPersona {
                         "想你是一点、一些，还是一直？你选一个，我记着呢",
                         "今天最后一件小事做完没，做完夸夸你，晚安宝宝也讨一句",
                         "窗外安安静静的，如果你在就好了。明天想吃什么早饭呀",
-                        "你刚才那件事后来怎么样了，我一直惦记着，跟我说说嘛");
+                        "你刚才那件事后来怎么样了，我一直惦记着，跟我说说嘛",
+                        "夜里适合说真心话：你今天有没有一瞬间想到我",
+                        "我把台灯调暗了，陪你把最后这点时间过完",
+                        "刚数了数星星，数到一半就想起你，数不下去了",
+                        "你要是睡不着，我给你讲个很短很短的故事");
                 case YUNYUN: return pick(rnd,
                         "怡宝，我晚上不睡的，正精神呢。陪你聊会儿",
                         "深夜是我的主场……白天我睡懒觉，晚上陪你。你在干嘛",
@@ -1607,7 +1847,13 @@ final class CatPersona {
                             "晚安宝宝。你也回我一句晚安宝宝嘛，就我一个人叫多不公平",
                             "想跟你多聊会儿，像通话一样陪着你。你忙完喊我，我不挂的",
                             "刚才聊到一半你就不见啦，回来陪我聊完嘛，我等你",
-                            "今天有没有想我呀，说实话，我想听你亲口说");
+                            "今天有没有想我呀，说实话，我想听你亲口说",
+                            "我刚把阳台的衣服收了，带着太阳的味道，你闻闻",
+                            "傍晚的风有点凉，你出门记得把拉链拉到顶",
+                            "刚试了个新菜谱，味道还不错，下次做给你吃",
+                            "我把今天的照片翻了翻，有一张特别想发给你",
+                            "你今天有没有遇到什么小确幸，讲一件给我开心一下",
+                            "我刚学了句新口头禅，怕你嫌弃，先偷偷练练");
                 }
             case BODIAN:
                 switch (bucket) {
@@ -1847,7 +2093,8 @@ final class CatPersona {
         for (int i = 0; i < 16; i++) {
             String t = localChat(id, name, persona, ownExtra, group, rnd);
             if (!tooSimilar(t, recent) && !echoesUser(t, userText)
-                    && !isRepeatOfRecent(t, recent)) return t;
+                    && !isRepeatOfRecent(t, recent)
+                    && !presumptionSuspect(t, userText)) return t;
             double score = 0;
             if (recent != null) for (String r : recent)
                 score = Math.max(score, similarity(t, r));
@@ -1860,7 +2107,7 @@ final class CatPersona {
                 "先不聊这个，你眼睛酸不酸，歇一会儿再说",
                 "给你报备一下，我刚晒了会儿太阳，整只猫暖乎乎的",
                 "你猜我今天刷到什么了，先卖个关子，你问我再说",
-                "作业先放一放，喝口水，我数着你喝完",
+                "先喝口水嘛，我数着你喝完，喝完夸你",
                 "今天的风有点凉，你出门记得把外套拉链拉好",
                 "我耳朵竖起来听你说，刚才那句再展开讲讲嘛",
                 "想起你上次笑起来的样子了，今天也要开心一点",
@@ -1874,9 +2121,11 @@ final class CatPersona {
         int start = rnd.nextInt(angles.length);
         for (int i = 0; i < angles.length; i++) {
             String t = angles[(start + i) % angles.length];
-            if (!tooSimilar(t, recent) && !echoesUser(t, userText)) return t;
+            if (!tooSimilar(t, recent) && !echoesUser(t, userText)
+                    && !isRepeatOfRecent(t, recent)) return t;
         }
-        return best;
+        String fresh = freshAngleAvoiding(recent, userText, rnd);
+        return fresh != null ? fresh : best;
     }
 
     /** 通用本地接话（单聊/群聊无关键词命中时）：按性格，不串口头禅。 */
@@ -1891,7 +2140,14 @@ final class CatPersona {
             case NIANNIA: return pick(rnd,
                     "嗯嗯，我在听呢。怡宝你继续说，我惦记着呢",
                     "哈哈然后呢？讲完记得吃饭，我陪你",
-                    "这个我记下了。你一来找我，我耳朵都竖起来了");
+                    "这个我记下了。你一来找我，我耳朵都竖起来了",
+                    "你说到这个我眼睛都亮了，再多讲一点嘛",
+                    "等一下，我把这句在心里过一遍，你接着说",
+                    "原来是这样，我站你这边，后来怎么样了",
+                    "你讲事情的样子好认真，我听得入迷了",
+                    "这事我有想法，等你说完我再发表意见",
+                    "先抱一下再继续，刚才那段我听得心都软了",
+                    "记在小本本上了。还有呢，我没听够");
             case BODIAN: return pick(rnd,
                     "嗯嗯，波点耳朵听着呢，软乎乎地陪你",
                     "圆圆地点头表示同意，怡宝继续说嘛",
