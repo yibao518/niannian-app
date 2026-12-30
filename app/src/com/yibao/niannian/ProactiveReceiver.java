@@ -688,8 +688,13 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 ? prefs.getInt("link_share_count", 1) : 0;
         boolean xiaoxiao = "xiaoxiao".equals(genId);
         if (!asGreeting && !forceNotify && linkCount < 2
-                && rnd.nextInt(100) < (xiaoxiao ? 85 : 20)) {
-            LinkShare.Share fetched = LinkShare.fetchShare(prefs, rnd, xiaoxiao);
+                && rnd.nextInt(100) < (xiaoxiao ? 85 : 30)) {
+            // 按各自爱好发视频（笑笑搞笑、boli 治愈、小白美食、晕晕深夜音乐、
+            // 波点手工、念念心动日常），搜不到真实视频再退普通链接，不编造
+            String trait = CatPersona.trait(genId, baseName(prefs, genId, genName),
+                    personaOf(prefs, genId), ownExtra(prefs, genId));
+            LinkShare.Share fetched = LinkShare.fetchVideoShare(prefs, rnd, trait);
+            if (fetched == null) fetched = LinkShare.fetchShare(prefs, rnd, xiaoxiao);
             if (fetched != null) {
                 // 分享文案按发言猫的性格说
                 text = fetched.forCat(genId, baseName(prefs, genId, genName),
@@ -707,7 +712,7 @@ public class ProactiveReceiver extends BroadcastReceiver {
                     : forceNotify ? tarotLocalText(prefs, genId, genName, id, rnd)
                     : localText(prefs, genId, genName, id, rnd);
         text = text.trim();
-        int cap = text.contains("http") ? 400 : 120;
+        int cap = text.contains("http") || text.contains("[视频分享:") ? 600 : 120;
         if (text.length() > cap) { // 只在句界截断，不留残句
             int cut = -1;
             for (char end : new char[]{'。','！','？','!','?'})

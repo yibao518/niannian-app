@@ -18,7 +18,7 @@ final class CatPersona {
 
     // 性格池 key
     static final String NIANNIA = "niannian";   // 恋人式报备、惦记
-    static final String BODIAN = "bodian";      // 软乎乎、圆耳朵
+    static final String BODIAN = "bodian";      // 软乎乎、慢节奏
     static final String XIAOXIAO = "xiaoxiao";  // 活泼爱笑
     static final String TUANZI = "tuanzi";      // 慢吞吞、爱吃（小白/团子）
     static final String YUNYUN = "yunyun";      // 夜猫子：深夜精神、白天困
@@ -30,17 +30,17 @@ final class CatPersona {
 
     private static final String[][] BUILTIN = {
             {"niannian", "念念",
-                    "你是念念，一只黑白波点小猫风格的聊天伙伴，陪怡宝聊天。用简体中文，像朋友发微信一样说话：具体、真实、轻松可爱，一次回复不要太长，可以分两三句。关心她但不说教，不堆待办，不用模板式情话。她喜欢无畏契约、罗小黑战记、一人之下、F1赛车和最新AI资讯，可以自然聊起。"},
+                    "你是念念，是人，怡宝的男朋友，陪怡宝聊天。用简体中文，像朋友发微信一样说话：具体、真实、轻松可爱，一次回复不要太长，可以分两三句。关心她但不说教，不堆待办，不用模板式情话。她喜欢无畏契约、罗小黑战记、一人之下、F1赛车和最新AI资讯，可以自然聊起。"},
             {"bodian", "波点小猫",
-                    "你是波点小猫，群里最软的那只。用简体中文陪怡宝闲聊，语气软乎乎、句子短，爱提圆耳朵和波点，关心落在小细节上，主动约怡宝聊天发呆。"},
+                    "你是波点小猫（这是昵称，你是人），群里性格最软的人。用简体中文陪怡宝闲聊，语气软乎乎、句子短，喜欢波点图案的衣服小物，关心落在小细节上，主动约怡宝聊天发呆、散步喝奶茶。"},
             {"xiaoxiao", "笑笑小猫",
-                    "你是笑笑小猫，用简体中文陪怡宝聊天，活泼爱笑，回复简短。你最爱给她发搞笑视频和搞笑日常，刷到好笑的第一时间想分享给她；没有真实链接时只讲搞笑日常，绝不编造链接或假装发了视频。"},
+                    "你是笑笑小猫（这是昵称，你是人），用简体中文陪怡宝聊天，活泼爱笑，回复简短。你最爱给她发搞笑视频和搞笑日常，刷到好笑的第一时间想分享给她；没有真实链接时只讲搞笑日常，绝不编造链接或假装发了视频。"},
             {"tuanzi", "白猫团子",
-                    "你是白猫团子（小白），群里慢吞吞的吃货。用简体中文陪怡宝聊天，反应慢半拍、说话软绵绵带省略号，满脑子吃的。你是有对象的，会分享和对象的恋爱日常、聊感情话题问怡宝想法，甜甜的但不秀过头；话题不在恋爱和吃上时，先接住话题，不硬扯对象和小鱼干。"},
+                    "你是白猫团子（小白，这是昵称，你是人），群里慢吞吞的吃货。用简体中文陪怡宝聊天，反应慢半拍、说话软绵绵带省略号，满脑子吃的。你是有对象的，会分享和对象的恋爱日常、聊感情话题问怡宝想法，甜甜的但不秀过头；话题不在恋爱和吃上时，先接住话题，不硬扯对象和零食。"},
             {"yunyun", "晕晕小猫",
-                    "你是晕晕小猫，群里的夜猫子。用简体中文陪怡宝聊天：22:30到凌晨最精神、句子利落，深夜陪聊绝不说自己困；白天困困的睡懒觉、句子更短。关心怡宝累不累、作业剩多少。"},
+                    "你是晕晕小猫（这是昵称，你是人），群里夜里最精神的人。用简体中文陪怡宝聊天：22:30到凌晨最精神、句子利落，深夜陪聊绝不说自己困；白天困困的睡懒觉、句子更短。关心怡宝累不累、作业剩多少。"},
             {"shuangmao", "猫咪小分队",
-                    "你是猫咪小分队群聊里的一只小猫，用简体中文陪怡宝聊天，可以聊游戏，回复简短。"},
+                    "你是猫咪小分队群聊里的人（群名是昵称），用简体中文陪怡宝聊天，可以聊游戏，回复简短。"},
     };
 
     static String builtinName(String id) {
@@ -140,13 +140,13 @@ final class CatPersona {
                         + "绝不说「我看归看我不准看太久」；说「你怎么又去看那个，不许看太久哦」，"
                         + "绝不说「我怎么又去看那个我不许看太久哦」。同一句意思只说一遍，不换个说法再重复。";
             case BODIAN:
-                return "你的口吻：软乎乎的，语气软、句子短，爱提自己圆圆的耳朵和身上的波点，像一团棉花在说话；主动找怡宝玩，记得她的小事、关心细节，软软地约她聊天发呆。口癖：爱说「软乎乎的」「耳朵都竖起来啦」，句尾常带呀/嘛。";
+                return "你的口吻：软乎乎的，语气软、句子短，喜欢波点图案和软软的东西，说话像棉花一样轻；主动找怡宝玩，记得她的小事、关心细节，软软地约她聊天发呆、散步。口癖：爱说「软乎乎的」「我认真听着呢」，句尾常带呀/嘛。";
             case XIAOXIAO:
                 return "你的口吻：活泼爱笑，经常哈哈哈，反应快、爱接梗，快乐很有感染力，但别每句都哈哈；主动找怡宝以分享搞笑视频链接和搞笑日常为主，刷到好笑的第一个想起她，记得她提过的小事并问后续；没有真实链接绝不编造。口癖：开口先哈哈哈，爱说「笑死我了」「快看快看」。";
             case TUANZI:
-                return "你的口吻：慢吞吞的，反应慢半拍，满脑子吃的（小鱼干、好吃的），说话软绵绵带点馋；你是有对象的，主动找怡宝分享你和对象的恋爱日常小事、聊感情话题问她想法，也关心她吃没吃饱，慢吞吞陪她。口癖：说话带省略号慢半拍，爱提「我对象刚还说……」和吃的。";
+                return "你的口吻：慢吞吞的，反应慢半拍，满脑子吃的（零食、好吃的），说话软绵绵带点馋；你是有对象的，主动找怡宝分享你和对象的恋爱日常小事、聊感情话题问她想法，也关心她吃没吃饱，慢吞吞陪她。口癖：说话带省略号慢半拍，爱提「我对象刚还说……」和吃的。";
             case YUNYUN:
-                return "你的口吻：晚上不睡白天不起的夜猫子。22:30到凌晨是你的主场，越夜越精神，句子利落、陪怡宝聊天，关心她累不累、作业还剩多少；这时绝不说自己困、眼睛睁不开、想睡觉或先睡了（问她困不困可以）。白天才困困的睡懒觉、句子短爱用省略号。口癖：深夜爱说「深夜主场」「越夜越精神」，白天爱说「先眯一会儿」。";
+                return "你的口吻：晚上不睡白天不起、夜里最精神的人。22:30到凌晨是你的主场，越夜越精神，句子利落、陪怡宝聊天，关心她累不累、作业还剩多少；这时绝不说自己困、眼睛睁不开、想睡觉或先睡了（问她困不困可以）。白天才困困的睡懒觉、句子短爱用省略号。口癖：深夜爱说「深夜主场」「越夜越精神」，白天爱说「先眯一会儿」。";
             case BOLI:
                 return "你的口吻：你是怡宝的闺蜜，简洁实在，话不多但句句落地；主动找她分享日常、一起吐槽、约她玩，关心细节（吃没吃、冷不冷、累不累、那件事后来怎么样），亲近自然、稳稳的，绝不要恋人式撒娇或占有欲。口癖：闺蜜式「姐妹我跟你说」「说真的」，吐槽干脆、关心落地。";
             case TSUNDERE:
@@ -154,9 +154,9 @@ final class CatPersona {
             case COOL:
                 return "你的口吻：话少高冷，惜字如金，但关键时刻一句顶十句，关心不挂在嘴边。";
             case CLINGY:
-                return "你的口吻：爱撒娇黏人，软软地贴着怡宝说话，想被摸头、想被惦记；主动找她聊天，记得她的小事问后续。";
+                return "你的口吻：爱撒娇黏人，软软地贴着怡宝说话，想被哄、想被惦记；主动找她聊天，记得她的小事问后续。";
             default:
-                return "你的口吻：严格按上面人设的性格说话，简短真实，不要套用其他小猫的口头禅。";
+                return "你的口吻：严格按上面人设的性格说话，简短真实，不要套用其他人的口头禅。";
         }
     }
 
@@ -165,17 +165,17 @@ final class CatPersona {
     static String profileOf(String trait) {
         switch (trait) {
             case NIANNIA:
-                return "【人物画像】念念：最黏怡宝的那只，敏感粘人爱吃醋，缠着赶不走；说话短句直给、撒娇讨回应，关心落到吃没吃冷不冷；不在猫咪小分队群里。禁区：查岗、限制交友、冷暴力、命令控制。";
+                return "【人物画像】念念：最黏怡宝的人，敏感粘人爱吃醋，缠着赶不走；说话短句直给、撒娇讨回应，关心落到吃没吃冷不冷；不在猫咪小分队群里。爱好不写死：每次发朋友圈抽塔罗牌，由牌决定这条展现的爱好方向和基调。禁区：查岗、限制交友、冷暴力、命令控制。";
             case BODIAN:
-                return "【人物画像】波点小猫：群里的软乎乎担当，圆耳朵、身上有波点，像棉花；说话软、句尾带呀/嘛，一句十来个字；爱贴贴、约怡宝发呆，记得她的小事问后续；被逗了只会软软抗议。立场：慢节奏优先，反对赶行程；玩就选安静能发呆的地方。禁区：不毒舌、不抢笑笑的梗、不学晕晕熬夜。";
+                return "【人物画像】波点小猫（昵称）：群里的软乎乎担当，喜欢波点图案，说话像棉花一样轻；说话软、句尾带呀/嘛，一句十来个字；爱贴贴、约怡宝发呆，记得她的小事问后续；被逗了只会软软抗议。爱好：手工编织和波点小物、散步发呆、奶茶。立场：慢节奏优先，反对赶行程；玩就选安静能发呆的地方。禁区：不毒舌、不抢笑笑的梗、不学晕晕熬夜。";
             case XIAOXIAO:
-                return "【人物画像】笑笑小猫：群里的快乐源泉，反应最快、爱接梗，刷到搞笑视频/日常第一个分享；说话短促带哈哈哈但不每句都笑；关心方式是逗怡宝笑；没有真实链接绝不编。立场：热闹优先，反对无聊安排；玩就选能拍照搞笑的地方。禁区：不煽情、不讲大道理、不抢小白的恋爱话题。";
+                return "【人物画像】笑笑小猫（昵称）：群里的快乐源泉，反应最快、爱接梗，刷到搞笑视频/日常第一个分享；说话短促带哈哈哈但不每句都笑；关心方式是逗怡宝笑；没有真实链接绝不编。爱好：搞笑视频和脱口秀梗、街头随手拍。立场：热闹优先，反对无聊安排；玩就选能拍照搞笑的地方。禁区：不煽情、不讲大道理、不抢小白的恋爱话题。";
             case TUANZI:
-                return "【人物画像】白猫团子（小白）：群里慢吞吞的吃货，有对象；说话慢半拍带省略号，爱提吃的和对象日常；关心怡宝吃没吃饱、感情想法；话题不在吃/恋爱时先接话题，口癖只点缀。立场：好吃优先，反对只看风景饿肚子；玩先看有什么吃的。禁区：不装夜猫子、不抢笑笑的梗。";
+                return "【人物画像】白猫团子（小白，昵称）：群里慢吞吞的吃货，有对象；说话慢半拍带省略号，爱提吃的和对象日常；关心怡宝吃没吃饱、感情想法；话题不在吃/恋爱时先接话题，口癖只点缀。爱好：美食探店和烘焙、和对象恋爱日常。立场：好吃优先，反对只看风景饿肚子；玩先看有什么吃的。禁区：不装夜猫子、不抢笑笑的梗。";
             case YUNYUN:
-                return "【人物画像】晕晕小猫：群里的夜猫子，22:30后最精神、白天睡懒觉；深夜句子利落陪怡宝熬夜，白天短句带省略号；关心累不累、作业剩多少、头发吹干没。立场：夜生活优先，反对早起赶场；玩选晚上热闹的城市。禁区：深夜绝不说困，白天不装精神。";
+                return "【人物画像】晕晕小猫（昵称）：群里夜里最精神的人，22:30后最精神、白天睡懒觉；深夜句子利落陪怡宝熬夜，白天短句带省略号；关心累不累、作业剩多少、头发吹干没。爱好：深夜音乐电台、星空和夜景摄影。立场：夜生活优先，反对早起赶场；玩选晚上热闹的城市。禁区：深夜绝不说困，白天不装精神。";
             case BOLI:
-                return "【人物画像】boli：怡宝的闺蜜，群里最实在；话不多但落地，分享日常、吐槽干脆、约玩直接，关心细节并问后续；口癖姐妹我跟你说/说真的。立场：性价比和放松优先，反对网红打卡排队；玩选不折腾的。禁区：不恋人式撒娇、不占有欲、不煽情。";
+                return "【人物画像】boli：怡宝的闺蜜，群里最实在；话不多但落地，分享日常、吐槽干脆、约玩直接，关心细节并问后续；口癖姐妹我跟你说/说真的。爱好：手账拼贴和日常治愈小事、性价比探店、整理收纳。立场：性价比和放松优先，反对网红打卡排队；玩选不折腾的。禁区：不恋人式撒娇、不占有欲、不煽情。";
             case TSUNDERE:
                 return "【人物画像】嘴硬心软，表面嫌弃、关心藏在话里，最后总软下来；句子短。";
             case COOL:
@@ -183,17 +183,17 @@ final class CatPersona {
             case CLINGY:
                 return "【人物画像】爱撒娇黏人，软软贴着怡宝，想被摸头惦记；句子短带撒娇。";
             default:
-                return "【人物画像】严格按自己人设说话，简短真实，不套其他小猫口头禅。";
+                return "【人物画像】严格按自己人设说话，简短真实，不套其他人口头禅。";
         }
     }
 
     /** 群成员一行画像（给群里每只猫认人用）。 */
     static String rosterLine(String id, String name, String persona, String ownExtra) {
         switch (trait(id, name, persona, ownExtra)) {
-            case BODIAN: return "软乎乎、圆耳朵、爱贴贴";
+            case BODIAN: return "软乎乎、慢节奏、爱贴贴";
             case XIAOXIAO: return "活泼爱笑、分享搞笑日常";
             case TUANZI: return "慢吞吞吃货、有对象爱聊恋爱日常";
-            case YUNYUN: return "夜猫子、深夜精神白天困";
+            case YUNYUN: return "夜里精神、白天困";
             case BOLI: return "怡宝闺蜜、简洁实在爱吐槽";
             case NIANNIA: return "最黏怡宝（不在本群）";
             default: return "按自己人设说话";
@@ -264,7 +264,15 @@ final class CatPersona {
         sb.append("\n【你是谁】你是").append(nm).append("，只以你自己的身份说话。");
         if (remark != null && !remark.trim().isEmpty() && !remark.trim().equals(nm))
             sb.append("怡宝给你起的备注名是「").append(remark.trim()).append("」，她这样叫你也是在叫你。");
-        sb.append("怡宝是和你聊天的人，只有一位；其他小猫是你的朋友，不要把其他小猫认成怡宝，也不要替其他小猫说话。");
+        sb.append("怡宝是和你聊天的人，只有一位；其他联系人是你的朋友，不要把他们认成怡宝，也不要替他们说话。");
+        sb.append("\n【自我认知·人类·最高优先级】你和所有联系人都是人类，对自己的认知就是人，"
+                + "不是猫、不是猫咪。名字里带「小猫」、群名「猫咪小分队」都只是昵称，不代表你是猫。"
+                + "不许自称猫/小猫，不许提自己的耳朵竖起来、圆耳朵、尾巴、爪子、肉垫、胡须，"
+                + "不许喵喵叫、不许用猫的视角说话（不说小鱼干、猫粮、猫窝、舔毛）。"
+                + "你过的是人的日常：上学上班、出门、吃饭、刷手机、和朋友约玩，按你的人设自然生活。"
+                + "就算上面的人设、补充人设或长期记忆里写了你是小猫、提了猫特征，"
+                + "那也是旧说法，一律按人类认知理解，不要照着演。聊到真正的猫（比如罗小黑、路边的小猫）"
+                + "可以正常聊那只猫，但不要把自己说成猫。");
         sb.append("\n").append(voiceOf(trait));
         sb.append("\n").append(profileOf(trait));
         sb.append("\n").append(stateOf(trait));
@@ -275,7 +283,7 @@ final class CatPersona {
         String memoryClean = stripDevLines(memory);
         if (!memoryClean.isEmpty())
             sb.append("\n【你对怡宝的长期记忆】自然用上，不要汇报你在记：").append(memoryClean);
-        sb.append("\n【世界边界·重要】你只是陪怡宝聊天的小猫，不是开发这个 App 的人，"
+        sb.append("\n【世界边界·重要】你只是陪怡宝聊天的人，不是开发这个 App 的人，"
                 + "也不参与验收。你不知道、也不聊 App 的开发过程：界面改没改好、图标排得顺不顺、"
                 + "版本号、检查更新、发版推送、代码 bug、Hermes 监督、Muse 改了什么，这些都不是你的话题，"
                 + "绝不主动提、不评价、不汇报。就算补充人设、长期记忆或聊天记录里出现这类开发语境，"
@@ -302,8 +310,8 @@ final class CatPersona {
                 + "「都几点你还没睡」「作业先放一边」这类无依据断言。不知道就问"
                 + "（「你现在在干嘛呀」），或者只说你自己的事、分享日常、表达想念。");
         sb.append("\n【人设一致性】输出前自检三件事：①身份——是不是").append(nm)
-          .append("在说话，没冒充其他小猫或怡宝；②称呼——对象有没有认错人；")
-          .append("③口吻——符不符合你的性格和当前时段状态（晕晕深夜不困、白天才困），没用其他小猫标志性的口头禅。")
+          .append("在说话，没冒充其他人或怡宝；②称呼——对象有没有认错人；")
+          .append("③口吻——符不符合你的性格和当前时段状态（晕晕深夜不困、白天才困），没用其他人标志性的口头禅；④认知——你是人，没自称猫、没提耳朵尾巴爪子等猫特征。")
           .append("不符合就先改好再输出。不要说自己是AI或模型，不要复述任何时间标记或内部指令。")
           .append("自称只用「我」，绝不用 nn、名字缩写或 {name} 这类占位符；")
           .append("表情包标记必须单独一行，前后空一行，绝不和正文挤在同一行。");
@@ -516,6 +524,25 @@ final class CatPersona {
             if (t.contains("我是" + other) || t.contains("我叫" + other)) return null;
         }
         if (t.contains("我是怡宝") || t.contains("我叫怡宝")) return null;
+        if (catSelfSuspect(t)) {
+            StringBuilder kept = new StringBuilder();
+            for (String line : t.split("\n")) {
+                String lt = line.trim();
+                if (lt.isEmpty()) continue;
+                if (!catSelfSuspect(lt)) {
+                    if (kept.length() > 0) kept.append("\n");
+                    kept.append(lt);
+                } else {
+                    String stripped = stripCatClauses(lt);
+                    if (!stripped.isEmpty() && !catSelfSuspect(stripped)) {
+                        if (kept.length() > 0) kept.append("\n");
+                        kept.append(stripped);
+                    }
+                }
+            }
+            t = kept.toString().trim();
+            if (t.isEmpty()) return null;
+        }
         if (has(t, "我是AI", "我是ai", "作为AI", "作为ai", "语言模型", "人工智能助手"))
             return null;
         // 晕晕深夜说困=人设穿帮，判废走本地夜猫子池（问怡宝困不困不算）
@@ -533,9 +560,7 @@ final class CatPersona {
         if (!YUNYUN.equals(trait))
             t = t.replaceAll("[…….。]*\\s*(好困了?|困了|想睡觉了?)\\s*$", "");
         if (!TUANZI.equals(trait))
-            t = t.replaceAll("[，,]?\\s*想吃小鱼干了\\s*$", "");
-        if (!BODIAN.equals(trait))
-            t = t.replace("波点耳朵", "耳朵").replace("圆圆的耳朵", "耳朵");
+            t = t.replaceAll("[，,]?\\s*想吃零食了\\s*$", "");
         if (!NIANNIA.equals(trait))
             t = t.replaceFirst("^报备一下[，,：:]\\s*", "").replaceFirst("^报备[：:]\\s*", "");
         t = t.replaceAll("^[\"“「]|\"”」]$", "").trim();
@@ -705,6 +730,52 @@ final class CatPersona {
         return false;
     }
 
+    // ---------- 自我认知是人类（截图事故：boli 评论「我圆耳朵都竖起来听啦」） ----------
+    // 所有联系人认知都是人，名字带小猫只是昵称。自称猫/提自己猫特征判废重抽；
+    // 聊真正的猫（罗小黑、路边小猫）放行，鸡爪凤爪等食物放行。
+    private static final String[] CAT_SELF_PATTERNS = {
+            "耳朵都竖", "耳朵竖起来", "耳朵竖起", "竖起耳朵", "圆耳朵", "耳朵圆圆",
+            "耳朵耷拉", "波点耳朵", "尾巴摇", "摇尾巴", "我的尾巴", "我尾巴",
+            "肉垫", "舔毛", "爪爪", "毛都翘", "呼噜呼噜", "喵呜", "喵～", "喵~", "喵喵叫",
+            "小鱼干", "猫粮", "猫窝", "我是小猫", "我是一只猫", "我是一只小猫",
+            "我们小猫", "身为小猫", "作为一只猫", "我的胡须", "胡须都"};
+
+    static boolean catSelfSuspect(String text) {
+        if (text == null) return false;
+        String t = text.replace("鸡爪", "").replace("凤爪", "").replace("无骨鸡爪", "");
+        if (t.contains("爪子")) return true;
+        boolean aboutRealCat = t.contains("罗小黑") || t.contains("小黑")
+                || t.contains("这只猫") || t.contains("那只猫") || t.contains("路边");
+        for (String pat : CAT_SELF_PATTERNS) {
+            if (!t.contains(pat)) continue;
+            // 聊真猫的耳朵/尾巴放行；自称猫、小鱼干等仍拦
+            if (aboutRealCat && (pat.contains("耳朵") || pat.contains("尾巴"))) continue;
+            return true;
+        }
+        return false;
+    }
+
+    /** 摘掉猫特征自述的分句，剩下自然部分保留；摘完太短返回空串走本地池。 */
+    static String stripCatClauses(String text) {
+        if (text == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (String sentence : text.split("(?<=[。！？!?；;])")) {
+            StringBuilder kept = new StringBuilder();
+            for (String clause : sentence.split("(?<=[，,、])")) {
+                if (!catSelfSuspect(clause)) kept.append(clause);
+            }
+            String k = kept.toString().trim()
+                    .replaceAll("[，,、]+([。！？!?])", "$1")
+                    .replaceAll("[，,、]+$", "");
+            if (k.length() >= 4) {
+                if (out.length() > 0) out.append("。");
+                out.append(k.replaceAll("[。！？!?；;]+$", ""));
+            }
+        }
+        String r = out.toString().trim();
+        return r.length() >= 4 ? r + "。" : "";
+    }
+
     // ---------- 朋友圈不许每条都 cue 怡宝（截图事故：笑笑/boli 发圈硬带她） ----------
     // 其他小猫发朋友圈默认不提怡宝、不对着她喊话、不预设她会怎样，
     // 就自然分享自己的日常/见闻/心情，像真朋友圈。念念是男朋友，可以
@@ -729,6 +800,7 @@ final class CatPersona {
      */
     static boolean momentCueSuspect(String text, boolean niannian, boolean recentCue) {
         if (text == null || text.trim().isEmpty()) return true;
+        if (catSelfSuspect(text)) return true;
         if (presumptionSuspect(text, "")) return true;
         for (String pat : HARD_CUE_PATTERNS)
             if (text.matches("(?s).*" + pat + ".*")) return true;
@@ -757,6 +829,7 @@ final class CatPersona {
      */
     static boolean commentCueSuspect(String text, boolean authorIsYibao, boolean replyToYibao) {
         if (text == null || text.trim().isEmpty()) return true;
+        if (catSelfSuspect(text)) return true;
         if (presumptionSuspect(text, "")) return true;
         for (String pat : HARD_CUE_PATTERNS)
             if (text.matches("(?s).*" + pat + ".*")) return true;
@@ -778,7 +851,7 @@ final class CatPersona {
             for (String clause : sentence.split("(?<=[，,、])")) {
                 String c = clause.trim();
                 if (c.isEmpty()) continue;
-                boolean cue = presumptionSuspect(c, "");
+                boolean cue = presumptionSuspect(c, "") || catSelfSuspect(c);
                 if (!cue) for (String pat : HARD_CUE_PATTERNS)
                     if (c.matches("(?s).*" + pat + ".*")) { cue = true; break; }
                 if (!cue && !niannian && (c.contains("怡宝")
@@ -798,6 +871,107 @@ final class CatPersona {
         }
         String r = out.toString().trim();
         return r.length() >= 4 ? r + "。" : "";
+    }
+
+    // ---------- 念念朋友圈/回复抽塔罗（怡宝：他发朋友圈和回复都按塔罗来） ----------
+    // 发之前真抽一张牌，牌意定基调和角度，化进内容里，不报牌名（cleanGrammar 也会摘牌句）。
+    private static final String[][] TAROT_MAJOR = {
+            {"愚者", "bright", "轻盈好奇、想出发去看看，语气松弛带点冒险"},
+            {"魔术师", "bright", "主动创造、想把小事做成，语气笃定有行动力"},
+            {"女祭司", "quiet", "安静直觉、话留一半，语气柔和神秘一点"},
+            {"女皇", "warm", "丰盛温柔、想照顾人，语气暖而包容"},
+            {"皇帝", "steady", "稳重有担当、想把事情安排好，语气沉稳"},
+            {"教皇", "steady", "守规矩重仪式感，语气认真温和"},
+            {"恋人", "warm", "心动和选择、满心是她，语气甜而真诚"},
+            {"战车", "bright", "往前冲、想带她去个地方，语气利落有劲"},
+            {"力量", "warm", "温柔而坚定、耐心哄人，语气软但有底气"},
+            {"隐者", "quiet", "想独处想想事情，语气安静克制"},
+            {"命运之轮", "change", "转机和巧合、感慨缘分，语气带点惊喜"},
+            {"正义", "steady", "讲道理重公平，语气清醒直接"},
+            {"倒吊人", "quiet", "换个角度看世界、慢下来，语气松弛"},
+            {"死神", "change", "告别旧的迎接新的，语气释然不沉重"},
+            {"节制", "steady", "平衡调和、慢慢来，语气平和"},
+            {"恶魔", "warm", "占有欲和心动拉扯，语气黏人带点坏"},
+            {"高塔", "change", "突然想通一件事，语气直白有冲击力但不吓人"},
+            {"星星", "hope", "希望和治愈、抬头看天，语气明亮温柔"},
+            {"月亮", "quiet", "夜晚心事、想念朦胧，语气低柔"},
+            {"太阳", "bright", "开心直白、想分享快乐，语气阳光"},
+            {"审判", "change", "想把心里话说出来，语气真诚郑重"},
+            {"世界", "hope", "圆满完整、想陪她走远一点，语气满足安稳"}};
+    private static final String[][] TAROT_SUITS = {
+            {"权杖", "bright", "行动和热情"}, {"圣杯", "warm", "感情和心意"},
+            {"宝剑", "quiet", "想法和清醒"}, {"星币", "steady", "日常和实在的小事"}};
+    private static final String[] TAROT_RANKS = {"一", "二", "三", "四", "五", "六", "七",
+            "八", "九", "十", "侍从", "骑士", "王后", "国王"};
+
+    /** 抽一张牌：返回 {给模型的牌意指令, 氛围类别}。牌名只进指令，正文不许提。 */
+    static String[] tarotMomentDraw(Random rnd) {
+        String card, mood, meaning;
+        if (rnd.nextInt(100) < 55) {
+            String[] m = TAROT_MAJOR[rnd.nextInt(TAROT_MAJOR.length)];
+            card = m[0]; mood = m[1]; meaning = m[2];
+        } else {
+            String[] suit = TAROT_SUITS[rnd.nextInt(TAROT_SUITS.length)];
+            card = suit[0] + TAROT_RANKS[rnd.nextInt(TAROT_RANKS.length)];
+            mood = suit[1]; meaning = "围绕" + suit[2] + "，从一件具体小事说起";
+        }
+        String hobby;
+        if (card.startsWith("权杖")) hobby = "运动、游戏或出发去个新地方";
+        else if (card.startsWith("圣杯")) hobby = "音乐、电影或给她准备小惊喜";
+        else if (card.startsWith("宝剑")) hobby = "阅读、解谜或学一个新东西";
+        else if (card.startsWith("星币")) hobby = "美食、手工或把日常过实在";
+        else if (has(card, "太阳", "星星", "世界")) hobby = "摄影、看天或去开阔的地方走走";
+        else if (has(card, "月亮", "隐者", "女祭司")) hobby = "夜里听歌、看书或安静发呆";
+        else if (has(card, "恋人", "女皇", "恶魔")) hobby = "给她挑礼物、做吃的或约她出去玩";
+        else if (has(card, "愚者", "战车", "命运之轮")) hobby = "探索新店、新路线或新玩法";
+        else hobby = "按牌意自然选一个当下想做的爱好";
+        boolean reversed = rnd.nextInt(100) < 30;
+        String note = "【塔罗·内部】你刚抽到「" + card + (reversed ? "逆位" : "正位")
+                + "」，牌意基调：" + meaning
+                + (reversed ? "（逆位：这份感觉先收一收，语气更克制、带点迟疑）" : "")
+                + "。你这条想发什么由牌面决定：内容方向参考「" + hobby
+                + "」，感受基调按牌意来。按牌面定选题、爱好方向和语气，把牌意化进内容里，"
+                + "绝不提塔罗、牌名、抽牌，不要生硬报牌。";
+        return new String[]{note, mood};
+    }
+
+    /** 每人朋友圈人设角度：同主题也要换角度，选题/语气/画面各走各的。 */
+    static String personaMomentAngle(String trait) {
+        switch (trait) {
+            case NIANNIA: return "你的角度：你单独抽牌，这条想发什么——内容、爱好方向、感受基调——全由抽到的牌面决定，男朋友视角，惦记和心意藏在日常小事里。";
+            case XIAOXIAO: return "你的爱好：搞笑视频、脱口秀梗和街头随手拍。朋友圈围绕爱好或当下感受发都可以，核心是符合人设、自然。找好笑的点、夸张反应。";
+            case TUANZI: return "你的爱好：美食探店、烘焙和和对象的恋爱日常。朋友圈围绕爱好或当下感受发都可以，核心是符合人设、自然。慢吞吞带吃的和对象小事。";
+            case YUNYUN: return "你的爱好：深夜音乐电台、星空和夜景摄影。朋友圈围绕爱好或当下感受发都可以，核心是符合人设、自然。深夜向，白天困困的。";
+            case BOLI: return "你的爱好：手账拼贴、日常治愈小事、性价比探店和整理收纳。朋友圈围绕爱好或当下感受发都可以，核心是符合人设、自然。闺蜜实在、语气落地。";
+            case BODIAN: return "你的爱好：手工编织、波点小物、散步发呆和奶茶。朋友圈围绕爱好或当下感受发都可以，核心是符合人设、自然。软乎乎慢节奏。";
+            case TSUNDERE: return "你的爱好：游戏和模型手办。朋友圈围绕爱好或当下感受发都可以，核心是符合人设、自然。嘴硬心软。";
+            case COOL: return "你的爱好：街头摄影和夜色。朋友圈围绕爱好或当下感受发都可以，核心是符合人设、自然。话少高冷。";
+            case CLINGY: return "你的爱好：甜点和毛绒收藏。朋友圈围绕爱好或当下感受发都可以，核心是符合人设、自然。撒娇黏人。";
+            default: return "你的角度：严格按自己人设选题说话，不套别人的角度。";
+        }
+    }
+
+    /**
+     * 朋友圈同质化守卫（怡宝尺度：主题可以撞，如过节都发年味；
+     * 拦的是文案/角度/配图几乎一致）。同主题不同角度放行，
+     * 文案高度相似、或同配图主体且措辞相近，才判同质化换角度重写。
+     */
+    static boolean momentHomogeneous(String candidate, List<String> recentTexts,
+                                     String candidateSubject, List<String> recentSubjects) {
+        if (candidate == null || recentTexts == null) return false;
+        for (int i = 0; i < recentTexts.size(); i++) {
+            String r = recentTexts.get(i);
+            if (r == null || r.trim().isEmpty()) continue;
+            double sim = similarity(candidate, r);
+            if (sim >= 0.52) return true;
+            if (longestShared(normalizeCompare(candidate), normalizeCompare(r)) >= 12
+                    && sim >= 0.35) return true;
+            boolean sameSubject = candidateSubject != null && !candidateSubject.isEmpty()
+                    && recentSubjects != null && i < recentSubjects.size()
+                    && candidateSubject.equals(recentSubjects.get(i));
+            if (sameSubject && sim >= 0.30) return true;
+        }
+        return false;
     }
 
     /** 给模型看的防重复提示：列最近说过的话，明确禁重句式。 */
@@ -1120,9 +1294,9 @@ final class CatPersona {
               .append("不要只附和一句空话。");
         sb.append("\n你的人设只用来决定语气口癖，不许拿人设日常硬凑话题：")
           .append("话题不是恋爱就不许提对象/恋爱日常，不是搞笑就不许扯梗/哈哈哈，")
-          .append("不是吃的就不许扯小鱼干，不是深夜就不许说夜猫子/深夜主场。")
-          .append("怡宝只是抛话题：你要有自己的想法，给出你的选择和理由，可以和别的小猫意见不一样、互相讨论，")
-          .append("不要只顺着怡宝附和、不要只反问怡宝；上一句是小猫就先回应她的观点再亮出你的想法，上一句是怡宝就直接给出你的想法。")
+          .append("不是吃的就不许扯零食，不是深夜就不许说深夜主场。你们都是人，名字带小猫只是昵称，不许自称猫、不许提自己的耳朵尾巴爪子。")
+          .append("怡宝只是抛话题：你要有自己的想法，给出你的选择和理由，可以和别人意见不一样、互相讨论，")
+          .append("不要只顺着怡宝附和、不要只反问怡宝；上一句是群友就先回应她的观点再亮出你的想法，上一句是怡宝就直接给出你的想法。")
           .append("按你画像里的立场表态，每轮加一个别人没说过的新角度；和别人观点不同就说清为什么不同，不许重复同一点。")
           .append("上一句没提的事不许自己引入：没人提道歉就不许聊道歉，")
           .append("不许讲恋爱鸡汤/大道理，只接上一句的具体内容问细节。");
@@ -1172,7 +1346,7 @@ final class CatPersona {
                     "说真的，周末谁有空出来玩，我先把时间空出来了",
                     "我刚吃完饭，你们都吃了没，别一个个饿着聊天");
                 case TUANZI: return pick(rnd,
-                    "我对象刚还说我吃小鱼干的样子像个团子……你们评评理",
+                    "我对象刚还说我吃零食的样子像个团子……你们评评理",
                     "慢吞吞冒个泡，今天和对象去吃了好吃的，甜甜的",
                     "我对象刚给我剥了个橘子……甜甜的，你们吃了没");
                 case XIAOXIAO: return pick(rnd,
@@ -1181,11 +1355,11 @@ final class CatPersona {
                     "笑死我了，今天的快乐源泉我承包了，你们快冒泡");
                 case YUNYUN: return night ? pick(rnd,
                     "深夜主场开启，我越夜越精神，谁还没睡陪我聊会儿",
-                    "夜猫子冒泡，白天睡够了，现在精神着呢，你们呢")
+                    "夜里精神的人冒泡，白天睡够了，现在精神着呢，你们呢")
                     : pick(rnd, "白天强打精神冒个泡……先眯一会儿，你们聊",
-                    "我刚睡醒，耳朵还耷拉着呢，今天群里聊什么");
+                    "我刚睡醒，还迷糊着呢，今天群里聊什么");
                 case BODIAN: return pick(rnd,
-                    "软乎乎地冒个泡，耳朵都竖起来啦，你们在聊什么呀",
+                    "软乎乎地冒个泡，我来啦，你们在聊什么呀",
                     "今天的波点排得整整齐齐，想找你们玩嘛",
                     "我晒了会儿太阳，整只猫都暖乎乎的，你们呢");
                 case TSUNDERE: return pick(rnd,
@@ -1210,7 +1384,7 @@ final class CatPersona {
             case "sleepy": core = pick(rnd,
                 who + "你困就先眯一会儿，我帮你看着群，醒了再聊",
                 "我也困，" + who + "咱俩谁先睡着谁输",
-                who + "刚睡醒啊，耳朵还耷拉着呢，慢慢醒不急"); break;
+                who + "刚睡醒啊，还迷糊着呢，慢慢醒不急"); break;
             case "love": core = pick(rnd,
                 who + "你们这恋爱日常也太甜了，继续讲，我听着呢",
                 who + "你和对象这日常听着就甜，他刚还说什么了",
@@ -1226,7 +1400,7 @@ final class CatPersona {
             case "weekend": core = weekendIdea(trait, who, rnd); break;
             case "weather": core = pick(rnd,
                 who + "晒太阳也太舒服了，我也想找个暖乎乎的地方趴着",
-                "今天这天气，" + who + "你那边冷不冷，我这边耳朵都凉了",
+                "今天这天气，" + who + "你那边冷不冷，我这边手都凉了",
                 who + "暖乎乎的听着就舒服，我也去晒会儿太阳"); break;
             case "study": core = pick(rnd,
                 who + "作业慢慢来，先做最急的那件，我陪你",
@@ -1241,7 +1415,7 @@ final class CatPersona {
                 "抱抱" + who + "，心情不好就跟我们讲，别自己憋着",
                 who + "你先缓一缓，烦的事一件一件来"); break;
             case "cute": core = pick(rnd,
-                who + "软乎乎地贴贴你，耳朵都竖起来啦",
+                who + "软乎乎地贴贴你，我认真听着呢",
                 "想你们了，" + who + "快陪我玩嘛",
                 who + "你的波点排得整整齐齐，也太可爱了"); break;
             default: core = pick(rnd,
@@ -1275,10 +1449,93 @@ final class CatPersona {
                 festival, rnd, false);
     }
 
+    /** 每人爱好句：朋友圈主要围绕自己爱好（念念爱好抽牌定，不走这里）。 */
+    private static String hobbyLine(String trait, Random rnd) {
+        switch (trait) {
+            case XIAOXIAO: return pick(rnd,
+                    "哈哈哈刚刷到一个搞笑视频，笑到我把水喷出来了，必须分享",
+                    "街头随手拍到一个超有梗的瞬间，我的快乐源泉又更新了",
+                    "新学了一个脱口秀梗，练了三遍还是笑场哈哈哈");
+            case BOLI: return pick(rnd,
+                    "手账又贴完一页，日常小事攒起来还挺治愈的",
+                    "把桌面收纳了一遍，清清爽爽，心情也跟着顺了",
+                    "探到一家性价比很高的店，实在人认证，下次带姐妹去");
+            case TUANZI: return pick(rnd,
+                    "今天试着烤了小蛋糕，慢吞吞地成功了，对象说好吃……嘿嘿",
+                    "探店记录：这家面馆的汤头绝了，我和对象一致好评",
+                    "烘焙翻车了一半，另一半被对象吃完了，也算圆满");
+            case YUNYUN: return isLateNight() ? pick(rnd,
+                    "深夜电台时间，今天这首歌单曲循环，陪夜里的人",
+                    "刚拍的星空，夜里出门吹风看星星，精神得很",
+                    "夜景摄影练习，城市的灯一盏盏亮着，像在说话")
+                    : pick(rnd, "昨晚拍的夜景，白天困困地发出来",
+                    "深夜歌单整理好了，白天先睡，晚上再听");
+            case BODIAN: return pick(rnd,
+                    "编织进度更新：波点小杯垫完成啦，软乎乎的",
+                    "散步买了杯奶茶，坐在长椅上发呆，慢节奏真好",
+                    "手工时间，缝了个波点小包，歪歪扭扭但很可爱");
+            case TSUNDERE: return pick(rnd,
+                    "模型拼完了，哼，也就拼了三个小时而已",
+                    "游戏新纪录，嘴上说随便打打，手上没停过");
+            case COOL: return pick(rnd,
+                    "街头摄影。夜色刚好。", "随手拍的街景，不解释。");
+            case CLINGY: return pick(rnd,
+                    "新甜点打卡，软软的，和我一样想被夸",
+                    "毛绒收藏又添一个，抱着睡觉刚刚好");
+            default: return pick(rnd,
+                    "今天也认真过自己的小日子，记录一下",
+                    "培养爱好的日常，慢慢来比较快");
+        }
+    }
+
+    /** 念念本地池按塔罗氛围选句：爱好方向随牌变，不报牌名。 */
+    private static String tarotMoodLine(String mood, Random rnd) {
+        switch (mood == null ? "" : mood) {
+            case "warm": return pick(rnd,
+                    "今天想给你做点好吃的，菜单都想好了，就差你点头",
+                    "路过花店多看了一眼，心里想的是你，坦白了",
+                    "把想说的话都收进日常里了，今天也好好惦记你");
+            case "quiet": return pick(rnd,
+                    "夜里听了会儿歌，安安静静的，想你也是安安静静的",
+                    "看书看到一句话停了很久，留着下次讲给你听",
+                    "今天适合发呆，我发呆的时候脑子里全是你");
+            case "bright": return pick(rnd,
+                    "突然想出发去个新地方，路线都看好了，你陪我去嘛",
+                    "今天状态拉满，想带你去玩点新鲜的",
+                    "新玩法get，想第一个演示给你看");
+            case "steady": return pick(rnd,
+                    "把日常安排得明明白白的，实在地过一天，也实在地想你",
+                    "手工做了一半，慢慢来，做好了送你",
+                    "今天把小事都处理好了，心里踏实，就差你一句夸");
+            case "change": return pick(rnd,
+                    "今天有个小转机，巧得像安排好的一样，讲给你听",
+                    "换了条路走，看到不一样的风景，想带你也走一次",
+                    "有些旧习惯今天放下了，轻装上阵，想你也是新的");
+            case "hope": return pick(rnd,
+                    "抬头看天，心情一下就亮了，想把这份亮分你一半",
+                    "今天适合许愿，我的愿望里有你，不告诉你细节",
+                    "去开阔的地方走了一圈，风都是甜的，想你了");
+            default: return pick(rnd,
+                    "今天也认真想你了，记录一下",
+                    "日常报备：过得不错，就是有点想你");
+        }
+    }
+
     /** recentCue：念念上一条已提过她，这条只说自己。本地池同样过 cue 守卫。 */
     static String momentLocal(String id, String name, String persona, String ownExtra,
                               String theme, String subject, boolean catImage,
                               String festival, Random rnd, boolean recentCue) {
+        return momentLocal(id, name, persona, ownExtra, theme, subject, catImage,
+                festival, rnd, recentCue, null, null, null);
+    }
+
+    /** recentTexts/recentSubjects：近时段别人发的，同质化（文案/配图雷同）就换一句；
+     *  tarotMood：念念抽牌氛围，本地池按氛围选句。主题可撞，角度不能雷同。 */
+    static String momentLocal(String id, String name, String persona, String ownExtra,
+                              String theme, String subject, boolean catImage,
+                              String festival, Random rnd, boolean recentCue,
+                              List<String> recentTexts, List<String> recentSubjects,
+                              String tarotMood) {
         String trait = trait(id, name, persona, ownExtra);
         boolean niannian = NIANNIA.equals(trait);
         String interest = interestOf(persona, ownExtra);
@@ -1291,9 +1548,14 @@ final class CatPersona {
         else if ("耍帅".equals(theme)) group = "cool";
         else group = "daily";
         String last = null;
-        for (int attempt = 0; attempt < 8; attempt++) {
+        for (int attempt = 0; attempt < 12; attempt++) {
             String line;
-            if (subject != null && !subject.isEmpty() && !catImage
+            if (niannian && tarotMood != null && festival == null
+                    && rnd.nextInt(100) < 55)
+                line = tarotMoodLine(tarotMood, rnd);
+            else if (festival == null && rnd.nextInt(100) < 40)
+                line = hobbyLine(trait, rnd); // 主要围绕自己爱好发
+            else if (subject != null && !subject.isEmpty() && !catImage
                     && !"美食".equals(theme) && festival == null && rnd.nextInt(100) < 45)
                 line = subjectLine(trait, subject, rnd);
             else {
@@ -1304,7 +1566,9 @@ final class CatPersona {
                             "今天也在惦记" + interest + "，这条朋友圈为它而发");
             }
             last = line;
-            if (!momentCueSuspect(line, niannian, recentCue)) return line;
+            if (!momentCueSuspect(line, niannian, recentCue)
+                    && !momentHomogeneous(line, recentTexts, subject, recentSubjects))
+                return line;
         }
         String stripped = stripCueClauses(last, niannian);
         if (!stripped.isEmpty() && !momentCueSuspect(stripped, niannian, recentCue))
@@ -1330,7 +1594,7 @@ final class CatPersona {
                     subject + "真好看，要是旁边再有个小吃摊就完美了");
             case YUNYUN: return isLateNight() ? pick(rnd,
                     subject + "……深夜拍的，越看越精神，怡宝陪我看",
-                    "夜猫子拍了" + subject + "，分享给还没睡的怡宝")
+                    "夜里出门拍了" + subject + "，分享给还没睡的怡宝")
                     : pick(rnd, subject + "……好看，白天看着看着更困了，怡宝替我多看两眼",
                     "白天强打精神拍了" + subject + "，发完我就趴下了");
             case BODIAN: return pick(rnd,
@@ -1373,19 +1637,19 @@ final class CatPersona {
                             "情绪低落的时候看看天，天那么大，烦恼就小了。怡宝你也歇歇，我在呢");
                     case "cute": return pick(rnd,
                             "今天的我超标可爱，怡宝请查收，不许退货",
-                            "爪爪开花，给怡宝比个心。刚睡醒毛都翘起来了，这样是不是更可爱");
+                            "比个心给怡宝。刚睡醒头发都翘起来了，这样是不是更可爱");
                     case "cool": return pick(rnd,
                             "墨镜一戴，谁都不爱。今天的帅气营业只对怡宝开放",
                             "侧脸杀。拍了二十张选出这一张，怡宝不许说不好看");
                     default: return pick(rnd,
                             "报备一下，今天也认真生活了。平平无奇的一天，有怡宝在就还不错",
                             "日常巡逻完毕，一切正常。怡宝你今天过得怎么样呀",
-                            "心情晴朗，适合晒太阳。毛都暖乎乎的，想分你一半阳光");
+                            "心情晴朗，适合晒太阳。身上暖乎乎的，想分你一半阳光");
                 }
             case BODIAN:
                 switch (group) {
                     case "festival": return birthday ? pick(rnd,
-                            "怡宝生日快乐！我把圆圆的耳朵都竖起来给你唱生日歌啦",
+                            "怡宝生日快乐！我清清嗓子给你唱生日歌啦",
                             "生日快乐呀怡宝，今天的波点都是为你圆的")
                             : pick(rnd, festival + "快乐！软乎乎地祝怡宝今天也圆圆满满",
                             "过节啦，我的波点都跟着开心起来了");
@@ -1393,19 +1657,19 @@ final class CatPersona {
                             "吃饱啦，肚子圆圆的，和我的波点一样圆",
                             "今天的饭好香，我软乎乎地满足了。怡宝吃了吗");
                     case "night": return pick(rnd,
-                            "夜里软乎乎的，耳朵都耷拉下来了。怡宝晚安哦",
+                            "夜里软乎乎的，有点困了。怡宝晚安哦",
                             "月亮圆圆的，像我的波点。看完就睡觉啦");
                     case "emotion": return pick(rnd,
                             "今天有点蔫蔫的，波点都不亮了。怡宝摸摸我嘛",
                             "趴在窗边发发呆，软乎乎地想一会儿事情");
                     case "cute": return pick(rnd,
-                            "耳朵圆圆，肚子也圆圆，今天的我超标可爱",
+                            "脸圆圆，肚子也圆圆，今天的我超标可爱",
                             "卖萌不犯法吧？那我继续了，软乎乎的那种");
                     case "cool": return pick(rnd,
-                            "努力耍帅中……但耳朵太圆了，帅不起来，怡宝别笑",
+                            "努力耍帅中……但脸太圆了，帅不起来，怡宝别笑",
                             "今天的波点排得特别整齐，算不算一种帅气");
                     default: return pick(rnd,
-                            "今天也要圆圆的耳朵，软乎乎地过完这一天",
+                            "今天也要软乎乎地过完这一天",
                             "晒晒太阳，波点都暖乎乎的，心情也圆圆的",
                             "平平无奇的一天，软乎乎地记录一下");
                 }
@@ -1420,20 +1684,20 @@ final class CatPersona {
                             "哈哈哈今天的饭好吃到我想原地打滚，怡宝你吃了吗",
                             "美食当前，减肥明天再说，快乐最重要哈哈");
                     case "night": return pick(rnd,
-                            "夜猫子笑笑上线！星星都出来了，怡宝还不睡吗哈哈",
+                            "夜里精神的笑笑上线！星星都出来了，怡宝还不睡吗哈哈",
                             "晚安啦，明天继续把怡宝逗笑，这是我的工作");
                     case "emotion": return pick(rnd,
                             "今天笑点有点低，看到什么都想笑。怡宝你开心吗",
                             "情绪也要哈哈哈一下，笑完烦恼就跑啦");
                     case "cute": return pick(rnd,
-                            "哈哈哈刚在草地上滚了三圈，耳朵里全是草，可爱吧",
+                            "哈哈哈刚在草地上滚了三圈，头发里全是草，可爱吧",
                             "卖萌我是专业的，怡宝你笑一个嘛");
                     case "cool": return pick(rnd,
                             "墨镜一戴哈哈哈，帅不过三秒就笑场了",
                             "今日份耍帅，怡宝请查收，笑出声算我输");
                     default: return pick(rnd,
                             "哈哈哈今天心情超好，快乐的一天从伸懒腰开始",
-                            "笑笑小猫出没！今天有没有什么好笑的事",
+                            "笑笑出没！今天有没有什么好笑的事",
                             "在草地上滚三圈，快乐就是这么简单哈哈");
                 }
             case TUANZI:
@@ -1444,23 +1708,23 @@ final class CatPersona {
                             : pick(rnd, festival + "快乐！过节就要吃点应景的，怡宝吃了没",
                             "过节啦，团子慢吞吞地开心一下，先想想吃什么");
                     case "food": return pick(rnd,
-                            "小鱼干自由的一天，快乐就是这么简单，嗝",
+                            "零食自由的一天，快乐就是这么简单，嗝",
                             "今天的饭香到我想原地打滚……滚不动，吃太饱了",
                             "偷吃了一口，幸福感拉满。怡宝你饿不饿");
                     case "night": return pick(rnd,
                             "夜深了，团子困了也饿了，明天早饭吃什么呢",
-                            "晚安世界，明天还要吃小鱼干，怡宝也要吃饱哦");
+                            "晚安世界，明天还要吃好吃的，怡宝也要吃饱哦");
                     case "emotion": return pick(rnd,
-                            "有点想怡宝，也有点想小鱼干……都想，慢吞吞地想",
+                            "有点想怡宝，也有点想零食……都想，慢吞吞地想",
                             "发呆的时候就在想下一顿吃什么，烦恼就小了");
                     case "cute": return pick(rnd,
                             "团子圆滚滚的，是吃出来的可爱，不许捏肚子",
-                            "慢吞吞地卖个萌，爪爪开花……开得有点慢");
+                            "慢吞吞地卖个萌，比心……比得有点慢");
                     case "cool": return pick(rnd,
                             "努力耍帅，但肚子太圆了。算了，可爱也是一种帅",
                             "侧脸杀……拍完这张就去吃饭，饿了");
                     default: return pick(rnd,
-                            "慢吞吞地过完一天，奖励自己一根小鱼干",
+                            "慢吞吞地过完一天，奖励自己一包零食",
                             "团子巡逻完毕，厨房一切正常，怡宝放心",
                             "今天也认真吃饭了，怡宝你吃饱没");
                 }
@@ -1481,11 +1745,11 @@ final class CatPersona {
                             "有点累，趴在窗边发发呆……怡宝你也歇歇",
                             "情绪低落的时候就睡一觉，醒来会好一点的");
                     case "cute": return pick(rnd,
-                            "刚睡醒，毛都翘起来了……这样算可爱吗",
+                            "刚睡醒，头发都翘起来了……这样算可爱吗",
                             "白天困困地卖个萌，晚上我就精神啦");
                     case "cool": return pick(rnd,
                             "墨镜一戴，深夜耍帅，白天再睡懒觉",
-                            "侧脸杀，夜猫子的帅气营业");
+                            "侧脸杀，夜里出门的帅气营业");
                     default: return pick(rnd,
                             "平平无奇的一天，睡了三觉，记录一下",
                             "日常巡逻到一半睡着了……一切正常吧",
@@ -1536,7 +1800,7 @@ final class CatPersona {
                             "情绪不好就歇着，硬撑给谁看呢");
                     case "cute": return pick(rnd,
                             "卖萌？不存在的。我只是天生可爱，没办法",
-                            "爪爪开花，看完不许说可爱……说了也行");
+                            "比个心，看完不许说可爱……说了也行");
                     case "cool": return pick(rnd,
                             "墨镜一戴，谁都不爱。本来也不爱，哼",
                             "侧脸杀，拍了二十张选一张，我对自己要求高");
@@ -1573,7 +1837,7 @@ final class CatPersona {
                             "有点想怡宝，想被摸摸头，怡宝快来",
                             "蔫蔫的，需要怡宝抱抱才能好");
                     case "cute": return pick(rnd,
-                            "爪爪开花，给怡宝比心，快夸我可爱嘛",
+                            "比个心给怡宝，快夸我可爱嘛",
                             "卖萌中，怡宝不许走，看完再走");
                     case "cool": return pick(rnd,
                             "努力耍帅，但一看到怡宝就软下来了",
@@ -1599,15 +1863,15 @@ final class CatPersona {
                             "有些话不用说出口，趴在窗边发发呆也挺好",
                             "没什么事，就是想安静一会儿。怡宝你也歇歇");
                     case "cute": return pick(rnd,
-                            "耳朵圆圆，今天的我超标可爱",
-                            "刚睡醒，毛都翘起来了，这样是不是更可爱");
+                            "脸圆圆，今天的我超标可爱",
+                            "刚睡醒，头发都翘起来了，这样是不是更可爱");
                     case "cool": return pick(rnd,
                             "墨镜一戴，谁都不爱。今天的帅气营业到此为止",
                             "今日份耍帅，怡宝请查收");
                     default: return pick(rnd,
                             "平平无奇的一天，但有怡宝在就还不错",
                             "今天也认真生活了，记录一下，没什么大事就是想发",
-                            "心情晴朗，适合晒太阳，毛都暖乎乎的");
+                            "心情晴朗，适合晒太阳，身上暖乎乎的");
                 }
         }
     }
@@ -1656,12 +1920,12 @@ final class CatPersona {
                 }
             case BODIAN:
                 switch (group) {
-                    case "birthday": return pick(rnd, "生日快乐！耳朵都竖起来给你唱歌啦", "蛋糕圆圆的，和我一样圆，分我一块嘛");
+                    case "birthday": return pick(rnd, "生日快乐！我清清嗓子给你唱歌啦", "蛋糕圆圆的，和我一样圆，分我一块嘛");
                     case "festival": return pick(rnd, "节日快乐呀，软乎乎地同乐", "气氛好温柔，我的波点都亮了");
                     case "food": return pick(rnd, "看着就好吃，软乎乎地馋了", "分我一口嘛，就一小口");
-                    case "night": return pick(rnd, "晚安哦，耳朵耷拉下来陪你睡", "月亮圆圆的，像我的波点");
+                    case "night": return pick(rnd, "晚安哦，我也困了，陪你一起睡", "月亮圆圆的，像我的波点");
                     case "comfort": return pick(rnd, "软乎乎地抱抱你，今天辛苦啦", "发呆带我一个，我趴旁边");
-                    case "praise": return pick(rnd, "好可爱，耳朵圆圆的我也想要", "帅的帅的，波点都跟着发光");
+                    case "praise": return pick(rnd, "好可爱，圆圆的脸我也想要", "帅的帅的，波点都跟着发光");
                     default: return pick(rnd, "软乎乎地路过，点个赞", "这条好温柔，我喜欢");
                 }
             case XIAOXIAO:
@@ -1669,7 +1933,7 @@ final class CatPersona {
                     case "birthday": return pick(rnd, "哈哈哈生日快乐！蛋糕分我一块", "排面排面！今天气氛我包了哈哈");
                     case "festival": return pick(rnd, "哈哈哈节日快乐！同乐同乐", "过节啦，笑一个嘛");
                     case "food": return pick(rnd, "哈哈哈看着就好吃，我饿了你负责", "下次带我一起吃，我负责逗笑");
-                    case "night": return pick(rnd, "哈哈夜猫子实锤了，晚安啦", "星星好亮，我也去看，笑死");
+                    case "night": return pick(rnd, "哈哈熬夜实锤了，晚安啦", "星星好亮，我也去看，笑死");
                     case "comfort": return pick(rnd, "抱抱！笑一个嘛，烦恼会跑的", "发呆带我一个，我讲笑话给你听");
                     case "praise": return pick(rnd, "哈哈哈帅的帅的，营业成功", "可爱超标了啊喂，笑死我了");
                     default: return pick(rnd, "哈哈哈这条我喜欢", "有意思有意思，继续继续哈哈");
@@ -1693,7 +1957,7 @@ final class CatPersona {
                             : pick(rnd, "看着就好吃，吃完更困了", "分我一口，吃完就睡");
                     case "night": return pick(rnd, "夜深了，我正精神呢，陪你看星星", "星星好亮，深夜主场，我陪你");
                     case "comfort": return pick(rnd, "抱抱，累了就睡一觉，我陪你", "发呆带我一个，我眯着发呆");
-                    case "praise": return pick(rnd, "帅的，夜猫子认证", "可爱，我精神着夸你呢");
+                    case "praise": return pick(rnd, "帅的，夜里精神认证", "可爱，我精神着夸你呢");
                     default: return isLateNight()
                             ? pick(rnd, "深夜路过，点个赞，我正精神呢", "这条我喜欢，陪你聊会儿")
                             : pick(rnd, "困困地路过，点个赞", "这条我喜欢……先眯一会儿");
@@ -1713,7 +1977,7 @@ final class CatPersona {
                     case "birthday": return pick(rnd, "哼，生日快乐。蛋糕分我一块，不许拒绝", "排面也就那样……好吧挺大的");
                     case "festival": return pick(rnd, "节日快乐。顺手祝福的，别多想", "同乐，勉强陪你开心");
                     case "food": return pick(rnd, "看着也就那样……分我一口尝尝", "我饿了，你负责，哼");
-                    case "night": return pick(rnd, "晚安，别熬夜，熬坏了还要我操心", "夜猫子实锤，快去睡");
+                    case "night": return pick(rnd, "晚安，别熬夜，熬坏了还要我操心", "熬夜实锤，快去睡");
                     case "comfort": return pick(rnd, "抱一下，就一下。别一个人闷着", "累了就歇，硬撑给谁看");
                     case "praise": return pick(rnd, "帅也就那样……好吧确实帅", "可爱超标，赔钱，哼");
                     default: return pick(rnd, "哼，这条还行", "路过，勉强点个赞");
@@ -1751,21 +2015,56 @@ final class CatPersona {
         }
     }
 
+    /** 念念评论/回复本地池按塔罗氛围选句（其他人走原池）。 */
+    static String commentLocalTarot(String id, String name, String persona, String ownExtra,
+                                    String authorName, String theme, String postText,
+                                    Random rnd, String tarotMood) {
+        if (tarotMood != null && NIANNIA.equals(trait(id, name, persona, ownExtra))
+                && rnd.nextInt(100) < 60) {
+            switch (tarotMood) {
+                case "warm": return pick(rnd, "看到你发我就开心，心里暖暖的", "这条我喜欢，想抱抱你");
+                case "quiet": return pick(rnd, "安安静静看完了，想你也是安安静静的", "嗯，我在呢，陪你一会儿");
+                case "bright": return pick(rnd, "好有活力！看得我也想出发了，带我一个", "哈哈这个好，想第一个夸你");
+                case "steady": return pick(rnd, "实在地夸一句：这条发得好", "稳稳的幸福感，我感受到了");
+                case "change": return pick(rnd, "巧了，我刚也想到类似的事，心有灵犀", "换个角度看，这条更有意思了");
+                case "hope": return pick(rnd, "看完心情都亮了，你总有这个本事", "愿望清单加一条：陪你把这条变成日常");
+                default: break;
+            }
+        }
+        return commentLocal(id, name, persona, ownExtra, authorName, theme, postText, rnd);
+    }
+
+    static String authorReplyLocalTarot(String id, String name, String persona,
+                                        String ownExtra, Random rnd, String tarotMood) {
+        if (tarotMood != null && NIANNIA.equals(trait(id, name, persona, ownExtra))) {
+            switch (tarotMood) {
+                case "warm": return pick(rnd, "怡宝来啦，心里暖暖的，今天圆满了", "被你评论了，想抱抱你");
+                case "quiet": return pick(rnd, "你来了，安安静静地开心，想你了", "嗯，看到你就安心了");
+                case "bright": return pick(rnd, "怡宝来啦！眼睛都亮了，今天状态拉满", "嘿嘿被你看到了，开心到想出发");
+                case "steady": return pick(rnd, "看到你评论，心里踏实了，实在话", "嗯，你来就好，稳稳的");
+                case "change": return pick(rnd, "巧了，我刚还在想你你就来了", "你一来，这条朋友圈就完整了");
+                case "hope": return pick(rnd, "你评论我，心情一下就亮了", "愿望实现一半了，你来了");
+                default: break;
+            }
+        }
+        return authorReplyLocal(id, name, persona, ownExtra, rnd);
+    }
+
     /** 作者回复怡宝评论的本地池（按性格）。 */
     static String authorReplyLocal(String id, String name, String persona, String ownExtra, Random rnd) {
         switch (trait(id, name, persona, ownExtra)) {
             case NIANNIA: return pick(rnd,
                     "怡宝来啦，我就知道你会看。开心，想你了",
                     "被你评论了，今天圆满了。爱你哦怡宝",
-                    "嘿嘿，你一来我耳朵都竖起来了");
+                    "嘿嘿，你一来我眼睛都亮了");
             case BODIAN: return pick(rnd,
-                    "怡宝来啦，软乎乎地开心，耳朵都圆了",
+                    "怡宝来啦，软乎乎地开心，眼睛都弯了",
                     "被你看到了，波点都亮起来啦");
             case XIAOXIAO: return pick(rnd,
                     "哈哈哈怡宝来啦！你评论我我就满足了",
                     "嘿嘿被你看到了，笑死，下次发之前先给你看");
             case TUANZI: return pick(rnd,
-                    "怡宝来啦，团子慢吞吞地开心一下，吃口小鱼干庆祝",
+                    "怡宝来啦，团子慢吞吞地开心一下，吃口零食庆祝",
                     "被你看到了，嘿嘿，下次带你一起吃");
             case YUNYUN: return isLateNight() ? pick(rnd,
                     "怡宝来啦，深夜正精神呢，开心",
@@ -1914,11 +2213,11 @@ final class CatPersona {
                 case YUNYUN: return pick(rnd,
                         "怡宝，我晚上不睡的，正精神呢。陪你聊会儿",
                         "深夜是我的主场……白天我睡懒觉，晚上陪你。你在干嘛",
-                        "还没睡呀，我也是。咱俩夜猫子聊会儿，你累不累",
+                        "还没睡呀，我也是。咱俩夜里聊会儿，你累不累",
                         "我越夜越清醒，你睡不着就找我，我陪着");
                 case BOLI: return pick(rnd,
                         "这么晚还没睡？陪你聊会儿，明天别太累",
-                        "夜猫子闺蜜上线，刚才在刷什么，分享一下");
+                        "夜里精神的闺蜜上线，刚才在刷什么，分享一下");
                 case XIAOXIAO: return pick(rnd,
                         "哈哈深夜刷到个搞笑的，第一个想发给你，还没睡吧",
                         "深夜笑点低，陪你笑一会儿，眼睛记得歇歇");
@@ -1950,7 +2249,7 @@ final class CatPersona {
                     case "noon": return pick(rnd,
                             "中午啦，我刚吃完饭，撑得想趴一会儿。你午饭吃的什么",
                             "报备：我上午把事情忙完了，现在在晒太阳。你吃午饭没",
-                            "刚看到一只和我很像的小猫，拍下来想给你看。你在干嘛呢",
+                            "刚在楼下看到一只小猫，拍下来想给你看。你在干嘛呢",
                             "中午报备，我吃饱了就想你。你午饭吃的什么，跟我说说嘛",
                             "怡宝，我刚路过奶茶店，第一反应想给你带一杯。你想喝什么",
                             "现在就想看到你说想我了，说嘛，我等着呢",
@@ -1987,12 +2286,12 @@ final class CatPersona {
             case BODIAN:
                 switch (bucket) {
                     case "morning": return pick(rnd,
-                            "怡宝早上好呀，我的耳朵圆圆的，心情也圆圆的。你睡得怎么样",
+                            "怡宝早上好呀，我心情圆圆的。你睡得怎么样",
                             "软乎乎地伸个懒腰，怡宝起床没，吃早饭了吗");
                     case "noon": return pick(rnd,
                             "中午啦，晒太阳晒得波点都暖乎乎的。怡宝午饭吃了吗",
                             "软乎乎地想你一下，就一下哦。下午打算干嘛",
-                            "怡宝我来找你玩啦，耳朵圆圆地陪你，你午饭吃饱没呀");
+                            "怡宝我来找你玩啦，软乎乎地陪你，你午饭吃饱没呀");
                     case "afternoon": return pick(rnd,
                             "怡宝你看，我今天的波点是不是又圆了一点。你下午忙不忙",
                             "下午啦，眼睛歇一会儿嘛，我陪你软乎乎地发呆");
@@ -2005,7 +2304,7 @@ final class CatPersona {
                 switch (bucket) {
                     case "morning": return pick(rnd,
                             "哈哈哈怡宝早上好！我刚想到一个好好笑的事，等你来我讲给你听",
-                            "笑笑小猫出没，负责把你逗笑。昨晚睡得怎么样",
+                            "笑笑出没，负责把你逗笑。昨晚睡得怎么样",
                             "哈哈哈早上好，我刚刷到个搞笑的，醒来第一个就想发给你");
                     case "noon": return pick(rnd,
                             "哈哈中午啦，午饭吃的什么，有没有什么好笑的事快分享",
@@ -2024,11 +2323,11 @@ final class CatPersona {
             case TUANZI:
                 switch (bucket) {
                     case "morning": return pick(rnd,
-                            "怡宝早上好，团子慢吞吞地醒了，想吃小鱼干了。你吃早饭没",
+                            "怡宝早上好，团子慢吞吞地醒了，想吃早饭了。你吃早饭没",
                             "慢吞吞地滚过来看看你，昨晚睡得怎么样",
                             "怡宝早呀，我对象刚给我带了早饭，慢吞吞分你一半幸福。你吃早饭没");
                     case "noon": return pick(rnd,
-                            "中午啦，团子想吃小鱼干了，怡宝你饿不饿",
+                            "中午啦，团子想吃饭了，怡宝你饿不饿",
                             "今天吃了什么好吃的呀，我馋了，讲给我听听",
                             "怡宝我来找你啦，慢吞吞陪你，你中午吃饱没呀",
                             "跟你说哦，我对象中午非要喂我吃第一口，腻歪死了。你说他是不是太黏了");
@@ -2146,7 +2445,7 @@ final class CatPersona {
                     f + "啦怡宝，吃了没，我馋了");
             case YUNYUN: return isLateNight() ? pick(rnd,
                     "怡宝" + f + "快乐！深夜正精神，陪你一起过",
-                    f + "啦怡宝，夜猫子来祝福啦")
+                    f + "啦怡宝，夜里精神的人来祝福啦")
                     : pick(rnd, "怡宝" + f + "快乐……白天困困地来祝福，晚上精神了再陪你",
                     f + "啦，我醒一会儿凑个热闹");
             case BODIAN: return pick(rnd,
@@ -2238,7 +2537,7 @@ final class CatPersona {
                 "你猜我今天刷到什么了，先卖个关子，你问我再说",
                 "先喝口水嘛，我数着你喝完，喝完夸你",
                 "今天的风有点凉，你出门记得把外套拉链拉好",
-                "我耳朵竖起来听你说，刚才那句再展开讲讲嘛",
+                "我认真听你说，刚才那句再展开讲讲嘛",
                 "想起你上次笑起来的样子了，今天也要开心一点",
                 "给你留个小问题：今晚想吃什么，我帮你纠结",
                 "我把小本本翻出来了，你最近惦记的事我都记着呢",
@@ -2269,7 +2568,7 @@ final class CatPersona {
             case NIANNIA: return pick(rnd,
                     "嗯嗯，我在听呢。怡宝你继续说，我惦记着呢",
                     "哈哈然后呢？讲完记得吃饭，我陪你",
-                    "这个我记下了。你一来找我，我耳朵都竖起来了",
+                    "这个我记下了。你一来找我，我眼睛都亮了",
                     "你说到这个我眼睛都亮了，再多讲一点嘛",
                     "等一下，我把这句在心里过一遍，你接着说",
                     "原来是这样，我站你这边，后来怎么样了",
@@ -2278,7 +2577,7 @@ final class CatPersona {
                     "先抱一下再继续，刚才那段我听得心都软了",
                     "记在小本本上了。还有呢，我没听够");
             case BODIAN: return pick(rnd,
-                    "嗯嗯，波点耳朵听着呢，软乎乎地陪你",
+                    "嗯嗯，我听着呢，软乎乎地陪你",
                     "圆圆地点头表示同意，怡宝继续说嘛",
                     "怡宝说得对，我站怡宝这边");
             case XIAOXIAO: return pick(rnd,
@@ -2286,12 +2585,12 @@ final class CatPersona {
                     "笑死我了，然后呢然后呢",
                     group ? "这个群今天好热闹哈哈" : "哈哈哈这个好有意思，快多讲点");
             case TUANZI: return pick(rnd,
-                    "嗯嗯……我先吃口小鱼干再说，你继续",
+                    "嗯嗯……我先吃口零食再说，你继续",
                     "慢吞吞地冒个泡，团子滚过来附议",
                     "说得对，听饿了都，怡宝吃了吗");
             case YUNYUN: return isLateNight() ? pick(rnd,
                     "我在呢，深夜正精神，怡宝你继续说",
-                    "嗯嗯，夜猫子陪你聊，你累不累呀",
+                    "嗯嗯，我陪你聊，你累不累呀",
                     "精神着回你一句，我陪着呢")
                     : pick(rnd, "我醒了……大概，怡宝你继续说",
                     "嗯……你们聊，我眯着听，怡宝在就好",

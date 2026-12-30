@@ -33,23 +33,133 @@ final class LinkShare {
 
     static final class Share {
         final String topic, title, url, why;
+        final boolean video;
+        final String coverUrl, platform;
         Share(String topic, String title, String url, String why) {
-            this.topic = topic; this.title = title; this.url = url; this.why = why;
+            this(topic, title, url, why, isVideoUrl(url), "", platformOf(url));
         }
-        /** 主动消息正文：为什么想起她 + 标题 + 链接（why 已按分享猫性格说）。 */
-        String message() { return why + "\n《" + title + "》\n" + url; }
+        Share(String topic, String title, String url, String why,
+              boolean video, String coverUrl, String platform) {
+            this.topic = topic; this.title = title; this.url = url; this.why = why;
+            this.video = video;
+            this.coverUrl = coverUrl == null ? "" : coverUrl;
+            this.platform = platform == null ? "" : platform;
+        }
+        /** 主动消息正文：视频走视频气泡标记（封面+标题+平台，点击跳原链接），
+         *  普通链接为什么想起她 + 标题 + 链接。 */
+        String message() {
+            if (video) return why + "\n[视频分享:" + title.replace("|", "｜")
+                    + "|" + url + "|" + coverUrl + "|" + platform + "]";
+            return why + "\n《" + title + "》\n" + url;
+        }
 
-        /** 按分享这只猫的性格重说「为什么想起她」，标题/链接不变。 */
+        /** 按分享这人的性格重说「为什么想起她」，标题/链接不变。 */
         Share forCat(String id, String name, String persona, String ownExtra, Random rnd) {
             return new Share(topic, title, url,
-                    CatPersona.linkWhy(id, name, persona, ownExtra, topic, why, rnd));
+                    CatPersona.linkWhy(id, name, persona, ownExtra, topic, why, rnd),
+                    video, coverUrl, platform);
         }
     }
 
+    static boolean isVideoUrl(String url) {
+        if (url == null) return false;
+        String u = url.toLowerCase(java.util.Locale.US);
+        return u.contains("douyin.com") || u.contains("bilibili.com")
+                || u.contains("b23.tv") || u.contains("kuaishou.com");
+    }
+
+    static String platformOf(String url) {
+        if (url == null) return "";
+        String u = url.toLowerCase(java.util.Locale.US);
+        if (u.contains("douyin.com")) return "抖音";
+        if (u.contains("bilibili.com") || u.contains("b23.tv")) return "哔哩哔哩";
+        if (u.contains("kuaishou.com")) return "快手";
+        if (u.contains("xiaohongshu.com")) return "小红书";
+        return "";
+    }
+
+    // 每人爱好视频选题：{话题名, 搜索词, 理由芯}
+    private static final String[][] VIDEO_TOPICS_XIAOXIAO = {
+            {"搞笑视频", "搞笑视频 抖音 热门", "哈哈哈刷到个超搞笑的视频，第一个就想发给你|这个搞笑视频我笑到打滚"},
+            {"搞笑日常", "搞笑日常 视频 哔哩哔哩", "哈哈哈这个搞笑日常也太好笑了|刷到个搞笑日常，笑死我了发你看看"}};
+    private static final String[][] VIDEO_TOPICS_BOLI = {
+            {"治愈日常", "治愈日常 vlog 视频 哔哩哔哩", "刷到个很治愈的日常视频，看完心里顺了|这个日常视频好舒服，分享给你"},
+            {"手账收纳", "手账拼贴 收纳 视频 哔哩哔哩", "这个手账视频好解压，我看完想立刻整理桌面|收纳视频看得人心里清清爽爽"}};
+    private static final String[][] VIDEO_TOPICS_TUANZI = {
+            {"美食探店", "美食探店 视频 抖音", "刷到个美食视频，看饿了，想带你一起去吃|这家店看着好好吃，慢吞吞地馋了"},
+            {"烘焙日常", "烘焙 蛋糕 视频 哔哩哔哩", "烘焙视频看得我手痒，下次烤给你吃|这个蛋糕做法看着不难，我想试试"}};
+    private static final String[][] VIDEO_TOPICS_YUNYUN = {
+            {"深夜音乐", "深夜音乐 电台 视频 哔哩哔哩", "夜里刷到的歌，陪还没睡的人，你听听|深夜歌单更新了，这首最对味"},
+            {"星空夜景", "星空 夜景 延时 视频 哔哩哔哩", "星空延时也太美了，夜里看正好|刚刷到的夜景，陪你看星星"}};
+    private static final String[][] VIDEO_TOPICS_BODIAN = {
+            {"手工编织", "手工编织 教程 视频 哔哩哔哩", "编织视频好治愈，我又想开新坑了|这个手工看着软乎乎的，分享给你"},
+            {"散步日常", "散步 日常 vlog 视频", "散步日常视频，慢节奏看着好舒服|这个日常好温柔，像奶茶一样"}};
+    private static final String[][] VIDEO_TOPICS_NIANNIA = {
+            {"心动日常", "情侣日常 治愈 视频 哔哩哔哩", "刷到个视频就想起你，忍不住发给你|这个视频看完更想你了，坦白"},
+            {"音乐分享", "好听的歌 分享 视频 哔哩哔哩", "听到一首想分享给你的歌|这首歌的氛围像我今天想你的样子"}};
+    private static final String[][] VIDEO_TOPICS_DEFAULT = {
+            {"日常视频", "日常 vlog 视频 哔哩哔哩", "刷到个有意思的视频，分享给你|这个视频不错，你看看"}};
+
+    private static String[][] videoTopicsFor(String trait) {
+        switch (trait == null ? "" : trait) {
+            case CatPersona.XIAOXIAO: return VIDEO_TOPICS_XIAOXIAO;
+            case CatPersona.BOLI: return VIDEO_TOPICS_BOLI;
+            case CatPersona.TUANZI: return VIDEO_TOPICS_TUANZI;
+            case CatPersona.YUNYUN: return VIDEO_TOPICS_YUNYUN;
+            case CatPersona.BODIAN: return VIDEO_TOPICS_BODIAN;
+            case CatPersona.NIANNIA: return VIDEO_TOPICS_NIANNIA;
+            default: return VIDEO_TOPICS_DEFAULT;
+        }
+    }
+
+    /**
+     * 按爱好搜公开真实视频链接（抖音/B站等平台页，不盗链直链），
+     * 验证能打开、抓封面图（og:image）才分享；搜不到返回 null 不编。
+     */
+    static Share fetchVideoShare(SharedPreferences prefs, Random rnd, String trait) {
+        String[][] topics = videoTopicsFor(trait);
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < topics.length; i++) order.add(i);
+        java.util.Collections.shuffle(order, rnd);
+        java.util.Set<String> shared = sharedUrls(prefs);
+        for (int t = 0; t < order.size(); t++) {
+            String[] topic = topics[order.get(t)];
+            List<String[]> items;
+            try {
+                String rss = httpGet("https://www.bing.com/search?format=rss&q="
+                        + URLEncoder.encode(topic[1], "UTF-8"), 200_000);
+                items = parseRss(rss);
+            } catch (Exception e) { continue; }
+            items.sort((a, b) -> Integer.compare(domainScore(b[1]), domainScore(a[1])));
+            int tried = 0;
+            for (String[] item : items) {
+                String title = item[0].trim(), url = cleanUrl(item[1].trim());
+                if (title.length() < 4 || !url.startsWith("https://")) continue;
+                if (!isVideoUrl(url) || shared.contains(url) || badDomain(url)) continue;
+                if (++tried > 5) break;
+                if (!reachable(url)) continue;
+                Meta meta = fetchMeta(url);
+                String cover = meta == null ? "" : meta.coverUrl;
+                String realTitle = meta != null && !meta.title.isEmpty()
+                        ? meta.title : title;
+                String[] whys = topic[2].split("\\|");
+                Share sh = new Share(topic[0], shorten(realTitle, 60), url,
+                        whys[rnd.nextInt(whys.length)], true, cover, platformOf(url));
+                rememberShared(prefs, url);
+                return sh;
+            }
+        }
+        return null;
+    }
+
     static final class Meta {
-        final String title, desc, finalUrl;
+        final String title, desc, finalUrl, coverUrl;
         Meta(String title, String desc, String finalUrl) {
+            this(title, desc, finalUrl, "");
+        }
+        Meta(String title, String desc, String finalUrl, String coverUrl) {
             this.title = title; this.desc = desc; this.finalUrl = finalUrl;
+            this.coverUrl = coverUrl == null ? "" : coverUrl;
         }
     }
 
@@ -218,8 +328,12 @@ final class LinkShare {
         if (desc.isEmpty()) desc = metaContent(html, "description");
         title = cleanText(title);
         desc = cleanText(desc);
+        String cover = metaContent(html, "og:image");
+        if (cover.isEmpty()) cover = metaContent(html, "twitter:image");
+        cover = cleanText(cover);
+        if (!cover.startsWith("http")) cover = "";
         if (title.isEmpty() && desc.isEmpty()) return null;
-        return new Meta(shorten(title, 80), shorten(desc, 160), finalUrl);
+        return new Meta(shorten(title, 80), shorten(desc, 160), finalUrl, cover);
     }
 
     private static String metaContent(String html, String key) {

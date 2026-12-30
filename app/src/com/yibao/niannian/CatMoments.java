@@ -12,6 +12,24 @@ import java.util.Random;
 final class CatMoments {
     private CatMoments() {}
 
+    /** 微信九宫格列数：1 张大图、2/4 张田字（2 列）、其余 3 列。 */
+    static int momentGridCols(int n) {
+        if (n <= 1) return 1;
+        if (n == 2 || n == 4) return 2;
+        return 3;
+    }
+
+    /** 他们发朋友圈配图张数 varied：多为 1-3 张，偶尔 4/6，极少 9，不每条单图也不每条九图。 */
+    static int momentImageCount(Random rnd) {
+        int r = rnd.nextInt(100);
+        if (r < 45) return 1;
+        if (r < 68) return 2;
+        if (r < 84) return 3;
+        if (r < 92) return 4;
+        if (r < 97) return 6;
+        return 9;
+    }
+
     static final String[] THEMES = {"心情", "耍帅", "可爱", "情绪", "日常", "美食", "夜晚"};
 
     /** 今天是节日就发节日帖（每只猫当天至多一条节日帖由调用方控制），否则随机主题。 */
@@ -23,6 +41,80 @@ final class CatMoments {
         if ((hour >= 22 || hour < 6) && rnd.nextInt(100) < 55)
             return rnd.nextBoolean() ? "夜晚" : "情绪";
         return THEMES[rnd.nextInt(THEMES.length)];
+    }
+
+    /** 按人设选题：朋友圈主要围绕自己爱好，主题权重各走各的（节日主题可撞）。 */
+    static String pickThemeFor(String trait, long now, Random rnd, boolean holidayAlreadyPosted) {
+        String fest = Holidays.festivalToday(now);
+        if (fest != null && !holidayAlreadyPosted) return "节日:" + fest;
+        String[] pool;
+        switch (trait == null ? "" : trait) {
+            case CatPersona.XIAOXIAO: pool = new String[]{"搞笑", "搞笑", "日常", "心情", "可爱"}; break;
+            case CatPersona.TUANZI: pool = new String[]{"美食", "美食", "恋爱日常", "日常", "可爱"}; break;
+            case CatPersona.YUNYUN: pool = new String[]{"夜晚", "夜晚", "音乐", "情绪", "日常"}; break;
+            case CatPersona.BOLI: pool = new String[]{"治愈日常", "治愈日常", "日常", "美食", "心情"}; break;
+            case CatPersona.BODIAN: pool = new String[]{"手工", "日常", "可爱", "心情", "美食"}; break;
+            case CatPersona.NIANNIA: pool = new String[]{"日常", "心情", "情绪", "夜晚", "美食"}; break;
+            case CatPersona.COOL: pool = new String[]{"街景", "夜晚", "日常", "情绪"}; break;
+            case CatPersona.TSUNDERE: pool = new String[]{"游戏", "日常", "耍帅", "心情"}; break;
+            case CatPersona.CLINGY: pool = new String[]{"可爱", "美食", "日常", "心情"}; break;
+            default: pool = THEMES; break;
+        }
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        if (CatPersona.YUNYUN.equals(trait) && (hour >= 22 || hour < 6))
+            return rnd.nextBoolean() ? "夜晚" : "音乐";
+        return pool[rnd.nextInt(pool.length)];
+    }
+
+    /** 按人设定配图角度：同节日也换画面（念念浪漫、小白吃食、笑笑搞怪、boli 治愈…）。 */
+    static ImagePlan planImageFor(String trait, String theme, Random rnd) {
+        if (theme != null && theme.startsWith("节日:")) {
+            switch (trait == null ? "" : trait) {
+                case CatPersona.TUANZI: return pick(rnd, new String[][]{
+                        {"festival food table dinner", "节日餐桌和好吃的"},
+                        {"sweet dumplings festival food", "应景的节日小吃"}});
+                case CatPersona.XIAOXIAO: return pick(rnd, new String[][]{
+                        {"funny festival decoration street", "搞怪的节日装饰"},
+                        {"colorful festival balloons funny", "彩色节日气球"}});
+                case CatPersona.BOLI: return pick(rnd, new String[][]{
+                        {"cozy festival home decoration", "家里温馨的节日小角落"},
+                        {"festival tea table cozy", "节日茶桌小确幸"}});
+                case CatPersona.YUNYUN: return pick(rnd, new String[][]{
+                        {"festival night lights sky", "节日夜空和灯火"},
+                        {"lanterns night festival sky", "夜空下的花灯"}});
+                case CatPersona.BODIAN: return pick(rnd, new String[][]{
+                        {"handmade festival decoration craft", "手工做的节日小装饰"},
+                        {"soft festival lights bokeh", "软软的节日光斑"}});
+                case CatPersona.NIANNIA: return pick(rnd, new String[][]{
+                        {"romantic festival lights evening", "浪漫的节日灯火"},
+                        {"festival fireworks couple silhouette", "烟花下的剪影"}});
+                default: break;
+            }
+        }
+        switch (theme == null ? "" : theme) {
+            case "搞笑": return pick(rnd, new String[][]{
+                    {"funny street moment candid", "街头搞笑瞬间"},
+                    {"funny animal moment", "搞笑动物瞬间"}});
+            case "恋爱日常": return pick(rnd, new String[][]{
+                    {"couple cafe date table", "约会咖啡馆桌面"},
+                    {"two cups coffee heart latte", "两杯咖啡和拉花"}});
+            case "音乐": return pick(rnd, new String[][]{
+                    {"headphones night music city", "夜里戴耳机听歌"},
+                    {"vinyl record player cozy", "黑胶唱片机"}});
+            case "治愈日常": return pick(rnd, new String[][]{
+                    {"journal scrapbook desk cozy", "手账和桌面小角落"},
+                    {"morning sunlight plant window", "窗边晨光和绿植"}});
+            case "手工": return pick(rnd, new String[][]{
+                    {"knitting yarn handmade craft", "编织毛线和手工"},
+                    {"handmade polka dot fabric", "波点布料手工"}});
+            case "街景": return pick(rnd, new String[][]{
+                    {"city street photography evening", "傍晚街景摄影"},
+                    {"old street alley light shadow", "老街光影"}});
+            case "游戏": return pick(rnd, new String[][]{
+                    {"gaming setup desk neon", "游戏桌面"},
+                    {"model figure collection shelf", "模型手办架"}});
+            default: return planImage(theme, rnd);
+        }
     }
 
     /** 一次配图计划：搜图关键词 + 中文主体描述（给文案对齐用）+ 是否猫图。 */
@@ -219,12 +311,22 @@ final class CatMoments {
      */
     static String modelPrompt(String theme, long now, ImagePlan plan, String authorName,
                               boolean niannian, boolean recentCue) {
+        return modelPrompt(theme, now, plan, authorName, niannian, recentCue, null, null);
+    }
+
+    /** tarotNote：念念抽牌牌意（爱好方向+基调）；angle：这人的人设爱好角度。 */
+    static String modelPrompt(String theme, long now, ImagePlan plan, String authorName,
+                              boolean niannian, boolean recentCue,
+                              String tarotNote, String angle) {
         String fest = Holidays.festivalToday(now);
         StringBuilder sb = new StringBuilder();
         if (authorName != null && !authorName.isEmpty())
             sb.append("你是").append(authorName).append("，以你自己的性格口吻发这条朋友圈，")
-              .append("不要冒充其他小猫、不用其他小猫的口头禅。");
+              .append("不要冒充其他人、不用其他人的口头禅。");
         sb.append("你现在要发一条朋友圈（不是聊天回复）。主题：").append(theme).append("。");
+        if (angle != null && !angle.isEmpty()) sb.append(angle)
+            .append("围绕你的爱好或当下感受发都可以，核心是符合你的人设、自然；主题和别人撞了没关系，角度和措辞必须是你自己的。");
+        if (tarotNote != null && !tarotNote.isEmpty()) sb.append(tarotNote);
         if (fest != null) sb.append("今天是").append(fest).append("，自然带到节日气氛。");
         if (plan != null) sb.append("这条朋友圈配图是：").append(plan.subject)
             .append("。文案要和配图对应，围绕配图写，不要写和配图无关的东西")
@@ -245,6 +347,8 @@ final class CatMoments {
               .append("不要预设她正在做什么、什么状态。提不提她都行，")
               .append("大多数时候只分享你自己的日常、见闻和心情就很好；");
         }
+        sb.append("你是人，名字带小猫只是昵称，不许自称猫、不许提自己的耳朵尾巴爪子，")
+          .append("过人的日常：上学上班、出门、吃饭、和朋友约玩。");
         sb.append("不要标题、不要引号、不要话题标签堆砌（至多一个），")
           .append("不要复述任何时间标记，不要说自己是AI或模型。");
         return sb.toString();
@@ -266,11 +370,19 @@ final class CatMoments {
 
     static String localText(String contactId, String name, String persona, String ownExtra,
                             String theme, Random rnd, ImagePlan plan, boolean recentCue) {
+        return localText(contactId, name, persona, ownExtra, theme, rnd, plan,
+                recentCue, null, null, null);
+    }
+
+    static String localText(String contactId, String name, String persona, String ownExtra,
+                            String theme, Random rnd, ImagePlan plan, boolean recentCue,
+                            java.util.List<String> recentTexts,
+                            java.util.List<String> recentSubjects, String tarotMood) {
         String festival = theme != null && theme.startsWith("节日:")
                 ? theme.substring(3) : null;
         return CatPersona.momentLocal(contactId, name, persona, ownExtra, theme,
                 plan == null ? null : plan.subject, plan != null && plan.cat,
-                festival, rnd, recentCue);
+                festival, rnd, recentCue, recentTexts, recentSubjects, tarotMood);
     }
 
     /** 每帖随机评论的小猫数 0-2（确定性，同一帖不反复变）。 */
@@ -282,11 +394,17 @@ final class CatMoments {
     /** 给模型的评论指令：贴合帖子与评论猫人设（人设由调用方拼），作者/评论者/怡宝分清。 */
     static String commentPrompt(String authorName, String commenterName, String theme,
                                 String postText, String replyTo) {
+        return commentPrompt(authorName, commenterName, theme, postText, replyTo, null);
+    }
+
+    /** tarotNote：念念回复抽牌牌意，化进回复语气，不报牌名。 */
+    static String commentPrompt(String authorName, String commenterName, String theme,
+                                String postText, String replyTo, String tarotNote) {
         StringBuilder sb = new StringBuilder();
         boolean authorIsYibao = "怡宝".equals(authorName);
         if (replyTo != null) {
             sb.append("你是").append(commenterName).append("，以你自己的性格口吻说话，")
-              .append("不用其他小猫的口头禅。");
+              .append("不用其他人的口头禅。");
             if (commenterName != null && commenterName.equals(authorName))
                 sb.append("这是你自己发的朋友圈，原文：「").append(postText).append("」。");
             else
@@ -296,13 +414,13 @@ final class CatMoments {
             sb.append("以你自己的口吻回复怡宝一句，亲切自然。被回复的人是怡宝，可以称呼怡宝，不要把作者认成怡宝。");
         } else if (authorIsYibao) {
             sb.append("你是").append(commenterName).append("，以你自己的性格口吻说话，")
-              .append("不用其他小猫的口头禅。这条朋友圈是怡宝本人发的");
+              .append("不用其他人的口头禅。这条朋友圈是怡宝本人发的");
             if (theme != null && !theme.isEmpty()) sb.append("（主题：").append(theme).append("）");
             sb.append("，原文：「").append(postText).append("」。你在评论区回怡宝一句，")
               .append("称呼对象就是怡宝本人。");
         } else {
             sb.append("你是").append(commenterName).append("，以你自己的性格口吻说话，")
-              .append("不用其他小猫的口头禅。这条朋友圈的作者是")
+              .append("不用其他人的口头禅。这条朋友圈的作者是")
               .append(authorName).append("，不是怡宝发的，怡宝只是围观者。");
             if (theme != null && !theme.isEmpty()) sb.append("（主题：").append(theme).append("）");
             sb.append("原文：「").append(postText).append("」。你在评论区回作者")
@@ -311,6 +429,8 @@ final class CatMoments {
               .append("，绝对不要称呼怡宝，不要把作者认成怡宝，")
               .append("评论就自然接作者的话，不要围着怡宝转。");
         }
+        if (tarotNote != null && !tarotNote.isEmpty()) sb.append(tarotNote);
+        sb.append("你是人，名字带小猫只是昵称，不许自称猫、不许提自己的耳朵尾巴爪子。");
         sb.append("评论要自然，像朋友随手评的，不要硬 cue 任何人，")
           .append("不要喊话式「快…呀」，不要预设怡宝正在做什么、什么状态。");
         sb.append("只输出评论正文，一句话，不超过40字，口语化，像朋友随手评的；")
@@ -329,6 +449,13 @@ final class CatMoments {
                 authorName, theme, postText, rnd);
     }
 
+    static String localCommentTarot(String contactId, String name, String persona, String ownExtra,
+                                    String authorName, String theme, String postText,
+                                    Random rnd, String tarotMood) {
+        return CatPersona.commentLocalTarot(contactId, name, persona, ownExtra,
+                authorName, theme, postText, rnd, tarotMood);
+    }
+
     /** 作者回复怡宝评论的本地池（按作者性格）。 */
     static String localAuthorReply(String contactId, Random rnd) {
         return localAuthorReply(contactId, null, null, null, rnd);
@@ -337,5 +464,11 @@ final class CatMoments {
     static String localAuthorReply(String contactId, String name, String persona,
                                    String ownExtra, Random rnd) {
         return CatPersona.authorReplyLocal(contactId, name, persona, ownExtra, rnd);
+    }
+
+    static String localAuthorReplyTarot(String contactId, String name, String persona,
+                                        String ownExtra, Random rnd, String tarotMood) {
+        return CatPersona.authorReplyLocalTarot(contactId, name, persona, ownExtra,
+                rnd, tarotMood);
     }
 }
