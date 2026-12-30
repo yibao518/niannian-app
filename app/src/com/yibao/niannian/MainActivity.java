@@ -11395,8 +11395,8 @@ public class MainActivity extends Activity {
                     reply = isNiannian(c)
                             && CatPersona.isTarotQuestion(sentText,
                                     recentUserContext(ctx))
-                            ? CatPersona.tarotLocalAnswer(sentText,
-                                    recentUserContext(ctx), new Random())
+                            ? tarotLocalAnswerSaving(sentText,
+                                    recentUserContext(ctx))
                             : "唔，API 那边没接通（" + shortError(e) + "）。去「我 → API 设置」检查一下地址、Key 和模型，或者先关掉 Key 用本地小猫陪你聊。";
                 }
                 deliverPaced(c, reply, typing, null, CatVoice.wantsVoice(sentText));
@@ -11657,9 +11657,17 @@ public class MainActivity extends Activity {
             reply = CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c),
                     false, recent, text, new Random());
         // 念念本地回复：日常按以前方式不逐句抽牌；提问/表态才严格抽牌定答案
-        if (isNiannian(c) && CatPersona.isTarotQuestion(text, recentUserContext(history)))
-            reply = CatPersona.tarotLocalize(reply, text,
-                    recentUserContext(history), new Random());
+        if (isNiannian(c) && CatPersona.isTarotQuestion(text, recentUserContext(history))) {
+            if (CatPersona.isNicknameQuestion(text, recentUserContext(history))) {
+                String[] d = CatPersona.tarotSentenceDraws(new Random(), text,
+                        recentUserContext(history), 2, savedNicknameAnswer(text));
+                saveNicknameAnswer(d[2]);
+                reply = CatPersona.tarotLocalAnswerFor(d, text, new Random());
+            } else {
+                reply = CatPersona.tarotLocalize(reply, text,
+                        recentUserContext(history), new Random());
+            }
+        }
         return reply;
     }
 
@@ -14154,8 +14162,17 @@ public class MainActivity extends Activity {
                 : "API Key · 服务商 " + apiVendorFor(target)
                 + " · 模型 " + currentModelLabel(target)
                 + (hasApi(target) ? " · Key 已填" : " · Key 是空的");
-        StringBuilder sb = new StringBuilder("【回复诊断】当前有效通道：")
-                .append(channel);
+        Contact nn = contactById("niannian");
+        String nnChannel = nn == null ? "（没找到念念）"
+                : "local".equals(providerFor(nn)) ? "本地小猫"
+                : "chatgpt".equals(providerFor(nn))
+                ? "ChatGPT Plus（已连接）· 模型 " + currentModelLabel(nn)
+                + "（不是 Gemini）"
+                : "API Key · 服务商 " + apiVendorFor(nn)
+                + " · 模型 " + currentModelLabel(nn);
+        StringBuilder sb = new StringBuilder("【回复诊断】念念实际通道：")
+                .append(nnChannel)
+                .append("\n当前页面通道：").append(channel);
         long t = prefs.getLong("diag_reply_time", 0);
         if (t > 0) {
             java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
@@ -14171,6 +14188,38 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    /** API 挂了时的本地塔罗答案：称呼答案抽一次就记住，和发出去的一致。 */
+    private String tarotLocalAnswerSaving(String text, String context) {
+        if (CatPersona.isNicknameQuestion(text, context)) {
+            String[] d = CatPersona.tarotSentenceDraws(new Random(), text,
+                    context, 2, savedNicknameAnswer(text));
+            saveNicknameAnswer(d[2]);
+            return CatPersona.tarotLocalAnswerFor(d, text, new Random());
+        }
+        return CatPersona.tarotLocalAnswer(text, context, new Random());
+    }
+
+    private String nickDiagNote(String[] tarotAnswer, String forcedNick) {
+        if (tarotAnswer == null || !"nickname".equals(tarotAnswer[4])) return "";
+        return "；称呼答案=" + tarotAnswer[2]
+                + (forcedNick != null ? "（记住的，没重新抽）" : "（本次抽牌定的，已记住）");
+    }
+
+    // 称呼答案一致性（v8.06 真机：一会儿宝宝一会儿哥哥）：抽牌定一次后
+    // 记住，后续同问按记住的答；她明确说重新抽才换。
+    private String savedNicknameAnswer(String userText) {
+        if (CatPersona.wantsRedraw(userText)) return null;
+        String v = prefs.getString("tarot_nickname_answer", "");
+        return v == null || v.isEmpty() ? null : v;
+    }
+
+    private void saveNicknameAnswer(String chosen) {
+        if (chosen == null || chosen.isEmpty()) return;
+        prefs.edit().putString("tarot_nickname_answer", chosen)
+                .putLong("tarot_nickname_answer_time", System.currentTimeMillis())
+                .apply();
+    }
+
     private String callApi(Contact c, JSONArray history) throws Exception {
         return callApi(c, history, "");
     }
@@ -14182,11 +14231,16 @@ public class MainActivity extends Activity {
         // 抽牌范围（怡宝 05:14 澄清）：日常对话按以前的塔罗语气方式
         // （tarotDraw 一张/三张定语气，受实验室开关）；只有她提问/要他
         // 表态选择时才严格抽牌定答案，不许打太极。
+        String forcedNick = isNiannian(c)
+                && CatPersona.isNicknameQuestion(lastUserForTarot, tarotContext)
+                ? savedNicknameAnswer(lastUserForTarot) : null;
         String[] tarotAnswer = isNiannian(c)
                 && CatPersona.isTarotQuestion(lastUserForTarot, tarotContext)
                 ? CatPersona.tarotSentenceDraws(new Random(), lastUserForTarot,
-                        tarotContext, 4)
+                        tarotContext, 4, forcedNick)
                 : null;
+        if (tarotAnswer != null && "nickname".equals(tarotAnswer[4]))
+            saveNicknameAnswer(tarotAnswer[2]);
         if (tarotAnswer != null) {
             persona += "\n" + tarotAnswer[0];
         } else if (prefs.getBoolean("lab_dsh_tarot", true)) {
@@ -14229,13 +14283,16 @@ public class MainActivity extends Activity {
                     || CatPersona.isRepeatOfRecent(cleaned, recent));
             if (!hardBad && !softBad) {
                 recordReplyDiag(c, "模型 API",
-                        "请求成功，第" + (attempt + 1) + "次生成通过守卫");
+                        "请求成功，第" + (attempt + 1) + "次生成通过守卫"
+                                + nickDiagNote(tarotAnswer, forcedNick));
                 break;
             }
             if (rejectLog.length() > 0) rejectLog.append("；");
             rejectLog.append("第").append(attempt + 1).append("次:")
                     .append(cleaned == null ? "清洗判废(空/病句/串话)"
                             : evasive ? "打太极被拦"
+                            : CatPersona.sceneSuspect(cleaned, lastUser, tarotContext)
+                            ? "无关食物场景被拦"
                             : CatPersona.relevanceSuspect(cleaned, lastUser, tarotContext)
                             ? "答非所问被拦"
                             : CatPersona.presumptionSuspect(cleaned, lastUser)
@@ -14245,6 +14302,9 @@ public class MainActivity extends Activity {
                             : CatPersona.echoesUser(cleaned, lastUser)
                             ? "复读她的话被拦" : "和最近说过太像被拦");
             if (softBad && softCandidate == null) softCandidate = cleaned;
+            // 只是和最近太像（软守卫）：最多重试1次就接受模型回复，
+            // 不连拦4次把模型逼得越说越怪（v8.06 诊断实证）
+            if (softBad && attempt >= 1) break;
             if (attempt < 3 && cleaned != null)
                 persona += evasive
                         ? "\n【重试禁令】你上一版「"
@@ -14270,8 +14330,9 @@ public class MainActivity extends Activity {
             // API 明明通了，只是防重复软守卫连拦：优先模型回复，不落本地
             cleaned = softCandidate;
             recordReplyDiag(c, "模型 API",
-                    "请求成功，但防重复守卫连拦4次（" + rejectLog
-                            + "），已优先用模型回复，没走本地");
+                    "请求成功，防重复软守卫拦过（" + rejectLog
+                            + "），已优先用模型回复，没走本地"
+                            + nickDiagNote(tarotAnswer, forcedNick));
         }
         maybeAutoMemory(c, history);
         if (cleaned != null) cleaned = CatPersona.stripRecentStickers(
@@ -14283,13 +14344,15 @@ public class MainActivity extends Activity {
         if (cleaned != null) return cleaned;
         recordReplyDiag(c, "本地兜底",
                 "API 请求通了，但模型回复被守卫连续判废4次（" + rejectLog
-                        + "），重试耗尽才落本地");
+                        + "），重试耗尽才落本地"
+                        + nickDiagNote(tarotAnswer, forcedNick));
         // 模型重试全被拦：念念提问走本地严格抽牌兜底（必给明确答案），日常走原本地池
         return tarotAnswer != null
                 ? CatPersona.tarotLocalize(
                         CatPersona.localChatAvoiding(c.id, c.name, c.persona,
                                 ownExtra(c), false, recent, lastUser, new Random()),
-                        lastUser, tarotContext, new Random())
+                        lastUser, tarotContext, new Random(),
+                        "nickname".equals(tarotAnswer[4]) ? tarotAnswer[2] : null)
                 : CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c), false,
                         recent, lastUser, new Random());
     }

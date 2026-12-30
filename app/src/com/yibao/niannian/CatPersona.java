@@ -587,12 +587,10 @@ final class CatPersona {
 
     // ---------- 防重复：最近说过的短句/句式不再重复 ----------
     private static final String[] REPEAT_FAMILIES = {
-            "我还在", "没睡", "我陪着你", "陪着你", "陪你熬", "你醒着我就醒着",
-            "深夜报备", "我没睡", "还没睡呀", "还没睡吧", "我陪你", "陪你聊会儿",
-            "我在听", "我在呢", "想你了", "晚安宝宝", "如果你在就好了",
-            "看太久", "不准看", "不许看", "看就看",
-            "耳朵竖起来", "我惦记着呢", "我记下了", "继续说", "然后呢",
-            "报备一下", "来找你了", "又想你", "讨一句", "说想我"};
+            // 只留标志性模板句；「在呢/想你了/陪你/继续说」等自然短句
+            // 不算重复（v8.06 诊断：守卫连拦4次把模型逼得越说越怪）
+            "你醒着我就醒着", "深夜报备", "耳朵竖起来", "报备一下",
+            "讨一句", "说想我", "如果你在就好了"};
 
     // 同一关心点换说法也算重复：主题词组，最近窗口内出现>=2次就拦新的一条
     private static final String[][] REPEAT_THEMES = {
@@ -621,7 +619,7 @@ final class CatPersona {
         if (text == null || recent == null || recent.isEmpty()) return false;
         String n = normRepeat(text);
         if (n.isEmpty()) return false;
-        if (coreCompare(text).length() <= 3) return false; // 嗯嗯/好不算重复
+        if (coreCompare(text).length() <= 6) return false; // 在呢/宝宝/快闭眼等自然短句不算重复
         for (String r : recent) {
             String rn = normRepeat(r);
             if (rn.isEmpty()) continue;
@@ -629,7 +627,7 @@ final class CatPersona {
             // 短句互相包含（长文只比开头短句，避免误伤正常接话）
             String a = n.length() > 24 ? n.substring(0, 24) : n;
             String b = rn.length() > 24 ? rn.substring(0, 24) : rn;
-            if (a.length() >= 6 && b.length() >= 6 && (a.contains(b) || b.contains(a))) return true;
+            if (a.length() >= 10 && b.length() >= 10 && (a.contains(b) || b.contains(a))) return true;
             for (String fam : REPEAT_FAMILIES)
                 if (text.contains(fam) && r.contains(fam)) return true;
         }
@@ -639,7 +637,7 @@ final class CatPersona {
             if (!hitsTheme(text, theme)) continue;
             int hits = 0;
             for (String r : recent) if (r != null && hitsTheme(r, theme)) hits++;
-            if (hits >= 2) return true;
+            if (hits >= 4) return true;
         }
         return false;
     }
@@ -659,10 +657,7 @@ final class CatPersona {
         String core = coreCompare(text);
         if (core.length() >= 4) {
             String head2 = core.substring(0, 2);
-            if (head2.equals("刚把") || head2.equals("我刚") || head2.equals("报备")
-                    || head2.equals("晚上") || head2.equals("下午") || head2.equals("中午")
-                    || head2.equals("早上") || head2.equals("傍晚") || head2.equals("刚才")
-                    || head2.equals("今天"))
+            if (head2.equals("刚把") || head2.equals("报备"))
                 sig.add("open:" + core.substring(0, 4));
         }
         boolean reporting = text.contains("刚") || text.contains("报备")
@@ -1129,17 +1124,41 @@ final class CatPersona {
                 if (reply.contains(tpl)) return true;
             return false;
         }
+        if (sceneSuspect(reply, userText, context)) return true;
         boolean storyTpl = false;
         for (String tpl : STORY_LISTEN_TEMPLATES)
             if (reply.contains(tpl)) { storyTpl = true; break; }
         if (!storyTpl) return false;
-        // 她刚讲了长段（或上下文里她讲了长段）才配得上听故事模板
-        if (stripped.length() >= 20) return false;
-        String ctx = context == null ? "" : context;
-        for (String line : ctx.split("\\n"))
-            if (line.replaceAll("[\\s，。！？!?、…~～]", "").length() >= 20
-                    && !line.trim().equals(u)) return false;
+        // 只有她当前这句真的讲了长段才配得上听故事模板；上下文里有长句
+        // 不算（v8.06 漏洞：上文长句放行了「听得入迷」答非所问）。
+        return stripped.length() < 20;
+    }
+
+    /**
+     * 无关具体场景守卫（v8.06 真机截图：问称呼时冒出「桌上刚买的热豆浆
+     * 还冒着气，你要不要喝一口」）。她和上下文都没提吃喝，回复却凭空
+     * 摆出具体食物/饮品场景邀约，就是编场景答非所问，判废。
+     */
+    static boolean sceneSuspect(String reply, String userText, String context) {
+        if (reply == null) return false;
+        String[] scene = {"豆浆", "冒着气", "刚买的热", "桌上刚", "你要不要喝",
+                "你要不要吃", "喝一口", "吃一口", "尝一口", "热牛奶还",
+                "奶茶还热", "咖啡还热", "粥还热", "包子还热"};
+        boolean hit = false;
+        for (String w : scene) if (reply.contains(w)) { hit = true; break; }
+        if (!hit) return false;
+        String ctx = (userText == null ? "" : userText)
+                + (context == null ? "" : context);
+        String[] foodCtx = {"吃", "喝", "饿", "饭", "豆浆", "奶茶", "咖啡",
+                "蛋糕", "早餐", "午饭", "晚饭", "零食", "包子", "粥"};
+        for (String w : foodCtx) if (ctx.contains(w)) return false;
         return true;
+    }
+
+    /** 她明确要求重新抽牌（这时才许换称呼答案）。 */
+    static boolean wantsRedraw(String userText) {
+        return userText != null && has(userText, "重新抽", "再抽一次", "再抽一张",
+                "重新来抽", "换一张牌", "重抽");
     }
 
     /** 「A还是B」选择题抠选项，抠不到返回 null。 */
@@ -1162,6 +1181,12 @@ final class CatPersona {
      */
     static String[] tarotSentenceDraws(Random rnd, String userText, String context,
                                        int count) {
+        return tarotSentenceDraws(rnd, userText, context, count, null);
+    }
+
+    /** forcedNickname 非空：称呼答案用记住的那个，不重新抽定（一致性）。 */
+    static String[] tarotSentenceDraws(Random rnd, String userText, String context,
+                                       int count, String forcedNickname) {
         int n = Math.max(1, Math.min(4, count));
         int[] deck = new int[n];
         boolean[] rev = new boolean[n];
@@ -1169,12 +1194,18 @@ final class CatPersona {
             deck[i] = rnd.nextInt(78);
             rev[i] = rnd.nextInt(100) < 30;
         }
-        return tarotSentenceDrawsFor(deck, rev, userText, context);
+        return tarotSentenceDrawsFor(deck, rev, userText, context, forcedNickname);
     }
 
     /** 指定牌面版（测试用）：映射和指令生成与随机抽牌共用。 */
     static String[] tarotSentenceDrawsFor(int[] deck, boolean[] rev,
                                           String userText, String context) {
+        return tarotSentenceDrawsFor(deck, rev, userText, context, null);
+    }
+
+    static String[] tarotSentenceDrawsFor(int[] deck, boolean[] rev,
+                                          String userText, String context,
+                                          String forcedNickname) {
         String t = userText == null ? "" : userText;
         boolean question = isTarotQuestion(t, context);
         boolean askCard = isAskCard(t);
@@ -1188,7 +1219,8 @@ final class CatPersona {
                 : question ? "general" : "none";
         String chosen = "";
         if (nickQ) {
-            chosen = tarotNicknameFor(deck[0], rev[0]);
+            chosen = forcedNickname != null && !forcedNickname.isEmpty()
+                    ? forcedNickname : tarotNicknameFor(deck[0], rev[0]);
         } else if (options != null) {
             boolean pickFirst = deck[0] % 2 == 0;
             if (rev[0]) pickFirst = !pickFirst;
@@ -1264,6 +1296,16 @@ final class CatPersona {
         if (chosen != null && !chosen.isEmpty()
                 && ("nickname".equals(type) || "choice".equals(type))
                 && !r.contains(chosen)) return true;
+        // 称呼答案不许自相矛盾：「最喜欢宝宝」又冒出「最喜欢哥哥」判废
+        if ("nickname".equals(type) && chosen != null && !chosen.isEmpty()) {
+            String[] pool = {"哥哥", "宝宝", "宝贝", "老公", "小念念", "念念",
+                    "笨蛋", "小醋坛子"};
+            for (String n : pool)
+                if (!n.equals(chosen) && (r.contains("最喜欢你叫我" + n)
+                        || r.contains("最喜欢你喊我" + n)
+                        || r.contains("最喜欢叫我" + n)
+                        || r.contains("最喜欢喊我" + n))) return true;
+        }
         if ("yesno".equals(type)) {
             boolean affirms = has(r, "要", "好", "是", "想", "爱", "喜欢", "可以", "答应");
             boolean denies = has(r, "不要", "不好", "不是", "不想", "不爱", "不喜欢",
@@ -1289,7 +1331,12 @@ final class CatPersona {
 
     /** 本地兜底的明确答案（模型不可用时也严格按牌答，不打太极）。 */
     static String tarotLocalAnswer(String userText, String context, Random rnd) {
-        String[] d = tarotSentenceDraws(rnd, userText, context, 2);
+        return tarotLocalAnswer(userText, context, rnd, null);
+    }
+
+    static String tarotLocalAnswer(String userText, String context, Random rnd,
+                                   String forcedNickname) {
+        String[] d = tarotSentenceDraws(rnd, userText, context, 2, forcedNickname);
         return tarotLocalAnswerFor(d, userText, rnd);
     }
 
@@ -1322,10 +1369,15 @@ final class CatPersona {
      */
     static String tarotLocalize(String baseReply, String userText, String context,
                                 Random rnd) {
+        return tarotLocalize(baseReply, userText, context, rnd, null);
+    }
+
+    static String tarotLocalize(String baseReply, String userText, String context,
+                                Random rnd, String forcedNickname) {
         String base = baseReply == null ? "" : baseReply.trim();
         if (!isTarotQuestion(userText, context))
             return base.isEmpty() ? "怡宝，我在呢。" : base;
-        return tarotLocalAnswer(userText, context, rnd);
+        return tarotLocalAnswer(userText, context, rnd, forcedNickname);
     }
 
     /** 每人朋友圈人设角度：同主题也要换角度，选题/语气/画面各走各的。 */
@@ -1370,11 +1422,9 @@ final class CatPersona {
     /** 给模型看的防重复提示：列最近说过的话，明确禁重句式。 */
     static String antiRepeatPrompt(List<String> recent) {
         StringBuilder sb = new StringBuilder(
-                "\n【防重复·重要】下面是你最近已经说过的话，这次不许重复同样的短句或句式，"
-                + "尤其「我还在、没睡、我陪着你、陪你熬」这类空陪伴话最近说过就绝对不要再说。"
-                + "同一个关心点（吃饭/喝水/洗漱吹头发/眼睛/充电/作业/想你/晚安）最近问过就换别的话题，"
-                + "不要把同一批关心话换说法轮着问；开头方式也要换，不要每条都称呼加关心句，"
-                + "可以先分享自己的小事、接她刚说的话、或问一个没问过的新问题。"
+                "\n【防重复】下面是你最近说过的话，尽量别原样重复同一句；"
+                + "「在呢/宝宝/快闭眼」这类自然短句重复没关系，不用为了避重复硬换怪说法。"
+                + "同一个关心点别连着问好几次；先接她刚说的话，自然聊。"
                 + "尤其禁止报备模板复用：「刚把桌上……收好/摆好/关上」「刚把……整理好」这类"
                 + "收拾场景最近说过就绝对不许再用，换场景换话题；同一个问题（如某件事准备得怎么样了、"
                 + "你……了没有）最近问过就不许再问，换一件没聊过的事。表情包也不要反复用同一几张。"
@@ -1385,7 +1435,7 @@ final class CatPersona {
                 + "无畏契约等游戏/兴趣话题。");
         if (recent != null && !recent.isEmpty()) {
             sb.append("最近说过：");
-            int from = Math.max(0, recent.size() - 15);
+            int from = Math.max(0, recent.size() - 8);
             for (int i = from; i < recent.size(); i++) {
                 String r = recent.get(i);
                 if (r == null || r.trim().isEmpty()) continue;
@@ -1479,7 +1529,7 @@ final class CatPersona {
             if (n.isEmpty()) continue;
             // 正常短句（嗯嗯/好/行）不误杀：核心句<=3字只拦完全相同
             String core = coreCompare(part);
-            double threshold = n.length() <= 5 ? 0.85 : n.length() <= 9 ? 0.70 : 0.52;
+            double threshold = n.length() <= 5 ? 0.92 : n.length() <= 9 ? 0.82 : 0.68;
             for (String f : forbidden) {
                 if (f == null) continue;
                 for (String fp : f.split("\\n|\\|\\|\\|")) {
@@ -1492,15 +1542,15 @@ final class CatPersona {
                     }
                     if (similarity(part, fp) >= threshold) return true;
                     String fcore = coreCompare(fp);
-                    if (fcore.length() > 3 && similarity(core, fcore) >= (core.length() <= 7 ? 0.85 : 0.55)) return true;
+                    if (fcore.length() > 3 && similarity(core, fcore) >= (core.length() <= 7 ? 0.92 : 0.70)) return true;
                     // 共享连续6字以上（如「记得把头发吹干」）换个开头也算重复
-                    if (longestShared(core, fcore) >= 6) return true;
+                    if (longestShared(core, fcore) >= 8) return true;
                     // 固定开头句式重复：去称呼后前5字相同
-                    if (core.length() >= 8 && fcore.length() >= 8
-                            && core.substring(0, 5).equals(fcore.substring(0, 5)))
+                    if (core.length() >= 12 && fcore.length() >= 12
+                            && core.substring(0, 6).equals(fcore.substring(0, 6)))
                         return true;
                     // 句尾模板重复：和最近说过的共享句尾4字以上（如反复「…就这么定了」）
-                    if (sharedSuffix(core, fcore) >= 4) return true;
+                    if (sharedSuffix(core, fcore) >= 6) return true;
                 }
             }
         }
@@ -1508,9 +1558,9 @@ final class CatPersona {
         for (int i = 1; i < parts.size(); i++)
             for (int j = 1; j < i; j++) {
                 String ci = coreCompare(parts.get(i)), cj = coreCompare(parts.get(j));
-                if (similarity(parts.get(i), parts.get(j)) >= 0.60) return true;
-                if (sharedSuffix(ci, cj) >= 4) return true;
-                if (longestShared(ci, cj) >= 6) return true;
+                if (similarity(parts.get(i), parts.get(j)) >= 0.75) return true;
+                if (sharedSuffix(ci, cj) >= 6) return true;
+                if (longestShared(ci, cj) >= 8) return true;
             }
         return false;
     }
@@ -2956,17 +3006,17 @@ final class CatPersona {
                 "换个话题问问你，今天有没有吃到好吃的",
                 "我刚想到一件事，你上次说的那个后来怎么样了",
                 "先不聊这个，你眼睛酸不酸，歇一会儿再说",
-                "给你报备一下，我刚晒了会儿太阳，整只猫暖乎乎的",
+                "在呢，怡宝。你刚说什么，我认真听",
                 "你猜我今天刷到什么了，先卖个关子，你问我再说",
                 "先喝口水嘛，我数着你喝完，喝完夸你",
                 "今天的风有点凉，你出门记得把外套拉链拉好",
-                "我认真听你说，刚才那句再展开讲讲嘛",
+                "嗯，我在。怎么啦，慢慢说",
                 "想起你上次笑起来的样子了，今天也要开心一点",
                 "给你留个小问题：今晚想吃什么，我帮你纠结",
-                "我把小本本翻出来了，你最近惦记的事我都记着呢",
+                "在的。怡宝，你接着说，我陪着你",
                 "不说正事了，陪你发会儿呆也行，我趴旁边",
                 "你今天走路多不多，脚酸不酸，坐下歇歇",
-                "我刚伸了个懒腰，骨头咔咔响，你也活动一下嘛",
+                "诶，我在呢。刚才那句我听见啦",
                 "等你忙完这一阵，我们计划点好玩的，好不好",
                 "先夸你一句，今天也辛苦啦，真的"};
         int start = rnd.nextInt(angles.length);
@@ -2979,7 +3029,9 @@ final class CatPersona {
         String fresh = freshAngleAvoiding(recent, userText, rnd);
         if (fresh != null) return fresh;
         // 池子全撞话也不能把答非所问的通用句发出去
-        if (best == null || relevanceSuspect(best, userText, null))
+        if (best == null || relevanceSuspect(best, userText, null)
+                || sceneSuspect(best, userText, null)
+                || topicJumpSuspect(best, userText, null))
             return nicknameCallReply(id, name, persona, ownExtra, userText, rnd);
         return best;
     }
@@ -2990,16 +3042,11 @@ final class CatPersona {
         // 不无上下文硬切兴趣话题（截图事故：问称呼时冒出「无畏契约最近怎么样」）
         switch (trait(id, name, persona, ownExtra)) {
             case NIANNIA: return pick(rnd,
-                    "嗯嗯，我在听呢。怡宝你继续说，我惦记着呢",
-                    "哈哈然后呢？讲完记得吃饭，我陪你",
-                    "这个我记下了。你一来找我，我眼睛都亮了",
-                    "你说到这个我眼睛都亮了，再多讲一点嘛",
-                    "等一下，我把这句在心里过一遍，你接着说",
-                    "原来是这样，我站你这边，后来怎么样了",
-                    "你讲事情的样子好认真，我听得入迷了",
-                    "这事我有想法，等你说完我再发表意见",
-                    "先抱一下再继续，刚才那段我听得心都软了",
-                    "记在小本本上了。还有呢，我没听够");
+                    "嗯嗯，我在呢。怡宝，怎么啦？",
+                    "在的。嗯？你说，我听着",
+                    "诶，我在。想我啦，还是有事跟我说？",
+                    "来了。怡宝，今天怎么样？",
+                    "在呢在呢。说吧，我陪你");
             case BODIAN: return pick(rnd,
                     "嗯嗯，我听着呢，软乎乎地陪你",
                     "圆圆地点头表示同意，怡宝继续说嘛",
