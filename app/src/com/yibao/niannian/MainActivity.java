@@ -9989,9 +9989,15 @@ public class MainActivity extends Activity {
         TextView durTv = tv(dur + "″", 15, TEXT, false);
         bubble.addView(durTv);
 
-        final TextView transcript = tv(CatPersona.transcriptDisplay(text, dur), 14, GREY, false);
-        transcript.setPadding(dp(4), dp(6), dp(4), 0);
-        transcript.setMaxWidth(dp(262));
+        // 转文字完整显示：深色文字 + 不透明圆角底，主题深色图案盖不住；
+        // 固定宽度强制换行，不被气泡宽度挤成半句
+        final TextView transcript = tv(CatPersona.transcriptDisplay(text, dur), 14, TEXT, false);
+        transcript.setPadding(dp(10), dp(8), dp(10), dp(8));
+        transcript.setBackground(round(Color.argb(242, 255, 255, 255), 10));
+        LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(
+                dp(262), ViewGroup.LayoutParams.WRAP_CONTENT);
+        trp.topMargin = dp(5);
+        transcript.setLayoutParams(trp);
         transcript.setSingleLine(false);
         transcript.setEllipsize(null);
         transcript.setMaxLines(Integer.MAX_VALUE);
@@ -11378,7 +11384,13 @@ public class MainActivity extends Activity {
                     reply = hasApi() ? callApi(c, ctx, linkNote)
                             : localReply(c, sentText, ctx, linkNote);
                 } catch (Exception e) {
-                    reply = "唔，API 那边没接通（" + shortError(e) + "）。去「我 → API 设置」检查一下地址、Key 和模型，或者先关掉 Key 用本地小猫陪你聊。";
+                    // 念念提问时 API 挂了也按牌给明确答案，不拿报错打太极
+                    reply = isNiannian(c)
+                            && CatPersona.isTarotQuestion(sentText,
+                                    recentUserContext(ctx))
+                            ? CatPersona.tarotLocalAnswer(sentText,
+                                    recentUserContext(ctx), new Random())
+                            : "唔，API 那边没接通（" + shortError(e) + "）。去「我 → API 设置」检查一下地址、Key 和模型，或者先关掉 Key 用本地小猫陪你聊。";
                 }
                 deliverPaced(c, reply, typing, null, CatVoice.wantsVoice(sentText));
             }
@@ -11628,8 +11640,12 @@ public class MainActivity extends Activity {
         if (CatPersona.tooSimilar(reply, recent) || CatPersona.echoesUser(reply, text)
                 || CatPersona.presumptionSuspect(reply, text)
                 || CatPersona.isRepeatOfRecent(reply, recent))
-            return CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c),
+            reply = CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c),
                     false, recent, text, new Random());
+        // 念念本地回复每句话也抽牌：逐句按牌面定语气，提问第一句给明确答案
+        if (isNiannian(c))
+            reply = CatPersona.tarotLocalize(reply, text,
+                    recentUserContext(history), new Random());
         return reply;
     }
 
@@ -14040,13 +14056,43 @@ public class MainActivity extends Activity {
                 displayName(c));
     }
 
+    private boolean isNiannian(Contact c) {
+        return c != null && CatPersona.NIANNIA.equals(
+                CatPersona.trait(c.id, c.name, c.persona, ownExtra(c)));
+    }
+
+    /** 最近几句怡宝的话（追问「最喜欢呢，是哪个」时认上文话题用）。 */
+    private String recentUserContext(JSONArray history) {
+        StringBuilder sb = new StringBuilder();
+        int found = 0;
+        if (history != null) for (int i = history.length() - 1; i >= 0 && found < 4; i--) {
+            JSONObject o = history.optJSONObject(i);
+            if (o != null && "user".equals(o.optString("role"))) {
+                sb.insert(0, o.optString("content", "") + "\n");
+                found++;
+            }
+        }
+        return sb.toString();
+    }
+
     private String callApi(Contact c, JSONArray history) throws Exception {
         return callApi(c, history, "");
     }
 
     private String callApi(Contact c, JSONArray history, String linkNote) throws Exception {
         String persona = personaFor(c);
-        if (prefs.getBoolean("lab_dsh_tarot", true)) {
+        String lastUserForTarot = lastUserText(history);
+        String tarotContext = recentUserContext(history);
+        // 念念每句话都抽牌（怡宝明确要求，不受实验室塔罗开关影响）：
+        // 预抽 4 张对应最多 4 个气泡，逐条按牌面定倾向和语气；
+        // 她提问/要表态时第一张牌定答案，不许打太极。其他联系人保持原塔罗语气规则。
+        String[] tarotAnswer = isNiannian(c)
+                ? CatPersona.tarotSentenceDraws(new Random(), lastUserForTarot,
+                        tarotContext, 4)
+                : null;
+        if (tarotAnswer != null) {
+            persona += "\n" + tarotAnswer[0];
+        } else if (prefs.getBoolean("lab_dsh_tarot", true)) {
             persona += "\n" + tarotDraw(history);
         }
         persona += "\n回复像真人发微信一样分气泡：每句话单独一行，或者用 ||| 分隔，一次最多 4 个气泡，不要写成一大段。";
@@ -14066,21 +14112,43 @@ public class MainActivity extends Activity {
         for (int attempt = 0; attempt < 4; attempt++) {
             String reply = chatAny(c, persona, visionHistory(history));
             cleaned = cleanFor(c, reply);
-            if (cleaned != null && !CatPersona.tooSimilar(cleaned, recent)
+            boolean evasive = tarotAnswer != null && cleaned != null
+                    && CatPersona.tarotEvasiveSuspect(cleaned, lastUser,
+                            tarotContext, tarotAnswer[2], tarotAnswer[4]);
+            if (cleaned != null && !evasive
+                    && !CatPersona.tooSimilar(cleaned, recent)
                     && !CatPersona.echoesUser(cleaned, lastUser)
                     && !CatPersona.presumptionSuspect(cleaned, lastUser)
                     && !CatPersona.isRepeatOfRecent(cleaned, recent)) break;
             if (attempt < 3 && cleaned != null)
-                persona += "\n【重试禁令】你上一版「"
-                        + cleaned.replaceAll("\\s+", " ")
-                        + "」和你最近说过的话太像或复读了怡宝，被系统拦下了。"
-                        + "这次换一个具体细节或新角度，按你的人设重新说，不许只换几个字。";
+                persona += evasive
+                        ? "\n【重试禁令】你上一版「"
+                                + cleaned.replaceAll("\\s+", " ")
+                                + "」在打太极/没按牌定的答案回答，被系统拦下了。"
+                                + "这次第一句就明确给出牌定的答案"
+                                + (tarotAnswer[2].isEmpty() ? ""
+                                        : "「" + tarotAnswer[2] + "」")
+                                + "，不许说都行/都顺耳/都喜欢，不许反问她。"
+                        : "\n【重试禁令】你上一版「"
+                                + cleaned.replaceAll("\\s+", " ")
+                                + "」和你最近说过的话太像或复读了怡宝，被系统拦下了。"
+                                + "这次换一个具体细节或新角度，按你的人设重新说，不许只换几个字。";
             cleaned = null;
         }
         maybeAutoMemory(c, history);
         if (cleaned != null) cleaned = CatPersona.stripRecentStickers(
                 CatPersona.trimSingleChat(cleaned), recent);
-        return cleaned != null ? cleaned
+        if (cleaned != null && tarotAnswer != null
+                && "card".equals(tarotAnswer[4])
+                && !cleaned.contains(tarotAnswer[3].replaceAll("正位|逆位", "")))
+            cleaned = "抽到的是「" + tarotAnswer[3] + "」。\n" + cleaned;
+        if (cleaned != null) return cleaned;
+        // 模型重试全被拦：念念走本地每句抽牌兜底（提问必给明确答案），其他人走原本地池
+        return tarotAnswer != null
+                ? CatPersona.tarotLocalize(
+                        CatPersona.localChatAvoiding(c.id, c.name, c.persona,
+                                ownExtra(c), false, recent, lastUser, new Random()),
+                        lastUser, tarotContext, new Random())
                 : CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c), false,
                         recent, lastUser, new Random());
     }

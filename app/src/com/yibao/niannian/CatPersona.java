@@ -418,8 +418,21 @@ final class CatPersona {
         t = t.replaceAll("(?m)^听话就好[。！？]?\\s*$", ""); // 只删独立成句的命令腔
         // 分行符号泄漏：|| / ||| / 单个 | 分隔都转成换行，绝不把竖线发给怡宝
         t = t.replaceAll("\\|{2,}", "\n").replaceAll("\\s\\|\\s", "\n");
-        // 塔罗牌名/抽牌绝不出现
+        // 塔罗牌名/抽牌绝不出现；但她问牌名时「抽到的是「X正位」」是正当回答，保护不删
+        java.util.List<String> cardAnswers = new java.util.ArrayList<>();
+        java.util.regex.Matcher cam = java.util.regex.Pattern
+                .compile("抽到的是「[^」]+」[^。！？\\n]*[。！？]?").matcher(t);
+        StringBuffer protectedText = new StringBuffer();
+        while (cam.find()) {
+            cardAnswers.add(cam.group());
+            cam.appendReplacement(protectedText,
+                    "\uE000" + (cardAnswers.size() - 1) + "\uE001");
+        }
+        cam.appendTail(protectedText);
+        t = protectedText.toString();
         t = t.replaceAll("[^。！？\\n]*(?:塔罗|抽牌|抽到|这张牌|牌面|占卜)[^。！？\\n]*[。！？]?", "");
+        for (int i = 0; i < cardAnswers.size(); i++)
+            t = t.replace("\uE000" + i + "\uE001", cardAnswers.get(i));
         // 元话术清洗：只摘旁白分句，不吃掉后面的正文
         t = t.replaceAll("(^|[，。！？\\n])接(?:一下)?(?!我|你|她|他)[^，。！？\\n]{1,8}的话[，,、]?", "$1");
         t = t.replaceAll("(?:这个有意思|你?展开说说|继续展开)[，,、。！？]?", "");
@@ -933,6 +946,284 @@ final class CatPersona {
                 + "」，感受基调按牌意来。按牌面定选题、爱好方向和语气，把牌意化进内容里，"
                 + "绝不提塔罗、牌名、抽牌，不要生硬报牌。";
         return new String[]{note, mood};
+    }
+
+
+    // ---------- 念念每句话抽塔罗回答（怡宝 2026-12-31：每句话都要抽牌，严格按牌面答） ----------
+    // 单聊里念念每发一条气泡先抽一张牌，牌意定这句的内容倾向和语气；
+    // 她提问/要表态选择时，第一张牌直接定答案，不许打太极。其他联系人不受影响。
+    static final String[] TAROT_NICKNAMES = {"哥哥", "宝宝", "宝贝", "老公",
+            "小念念", "念念", "笨蛋", "小醋坛子"};
+    // 大牌 -> 称呼下标（按牌意语义定：恋人=老公、皇帝/教皇/魔术师/战车/正义=哥哥、
+    // 女皇/力量=宝宝、节制/星星/太阳=宝贝、女祭司/隐者/月亮=小念念、
+    // 命运之轮/死神=念念、愚者/倒吊人/高塔=笨蛋、恶魔=小醋坛子、审判/世界=老公）
+    private static final int[] TAROT_MAJOR_NICK = {6, 0, 4, 1, 0, 0, 3, 0, 1, 4, 5,
+            0, 6, 5, 2, 7, 6, 2, 4, 2, 3, 3};
+    // 小牌花色基调：权杖=哥哥起、圣杯=宝宝起、宝剑=小念念起、星币=老公起，
+    // 点数每进一位在相邻三个称呼里轮一位；逆位整体顺移一位。
+    private static final int[] TAROT_SUIT_NICK_BASE = {0, 1, 4, 3};
+
+    /** 牌 -> 最喜欢的称呼，映射稳定可测。deckIdx 0-21 大牌，22-77 小牌。 */
+    static String tarotNicknameFor(int deckIdx, boolean reversed) {
+        int idx;
+        if (deckIdx < 22) {
+            idx = TAROT_MAJOR_NICK[Math.max(0, deckIdx)];
+        } else {
+            int minor = Math.min(55, deckIdx - 22);
+            idx = TAROT_SUIT_NICK_BASE[minor / 14] + (minor % 14) % 3;
+        }
+        if (reversed) idx += 1;
+        return TAROT_NICKNAMES[idx % TAROT_NICKNAMES.length];
+    }
+
+    static String tarotCardName(int deckIdx) {
+        if (deckIdx < 22) return TAROT_MAJOR[Math.max(0, deckIdx)][0];
+        int minor = Math.min(55, deckIdx - 22);
+        return TAROT_SUITS[minor / 14][0] + TAROT_RANKS[minor % 14];
+    }
+
+    private static String tarotCardMood(int deckIdx) {
+        if (deckIdx < 22) return TAROT_MAJOR[Math.max(0, deckIdx)][1];
+        return TAROT_SUITS[Math.min(55, deckIdx - 22) / 14][1];
+    }
+
+    private static String tarotCardMeaning(int deckIdx) {
+        if (deckIdx < 22) return TAROT_MAJOR[Math.max(0, deckIdx)][2];
+        String[] suit = TAROT_SUITS[Math.min(55, deckIdx - 22) / 14];
+        return "围绕" + suit[2] + "，从一件具体小事说起";
+    }
+
+    /** 她在问抽到什么牌（这时才可以说牌名）。 */
+    static boolean isAskCard(String userText) {
+        String t = userText == null ? "" : userText;
+        return has(t, "抽到什么牌", "抽了什么牌", "什么牌", "哪张牌", "牌面是什么",
+                "抽的牌", "牌是什么");
+    }
+
+    /** 称呼偏好问题：问喜欢被喊什么/最喜欢哪个称呼，含紧跟上文的追问。 */
+    static boolean isNicknameQuestion(String userText, String context) {
+        String t = userText == null ? "" : userText;
+        String ctx = context == null ? "" : context;
+        boolean nickTopic = has(t + ctx, "喊你什么", "叫你什么", "喊什么", "叫什么",
+                "称呼", "喊你", "叫你");
+        if (has(t, "喜欢我喊", "喜欢我叫", "喊你什么", "叫你什么", "什么称呼",
+                "哪个称呼", "称呼最喜欢", "最喜欢我喊", "最喜欢我叫")) return true;
+        // 追问「最喜欢呢，是哪个」「没有最喜欢的称呼吗」：上文在聊称呼就算
+        return nickTopic && has(t, "最喜欢", "哪个", "哪一个", "称呼");
+    }
+
+    /** 她在提问或要他表态选择（严格按牌定答案的触发条件）。 */
+    static boolean isTarotQuestion(String userText, String context) {
+        String t = userText == null ? "" : userText;
+        if (t.trim().isEmpty()) return false;
+        if (isAskCard(t) || isNicknameQuestion(t, context)) return true;
+        if (t.contains("?") || t.contains("？")) return true;
+        return has(t, "吗", "呢", "么", "哪个", "哪一个", "选", "还是", "要不要",
+                "好不好", "行不行", "是不是", "有没有", "想不想", "爱不爱", "喜不喜欢",
+                "觉得", "怎么办", "纠结", "什么", "怎么", "为什么", "谁", "哪",
+                "几", "多少", "能不能", "可以吗", "答应我", "告诉我", "你说");
+    }
+
+    /** 「A还是B」选择题抠选项，抠不到返回 null。 */
+    static String[] tarotChoiceOptions(String userText) {
+        String t = userText == null ? "" : userText.trim();
+        int i = t.indexOf("还是");
+        if (i <= 0) return null;
+        String a = t.substring(0, i).replaceAll(
+                "^(你觉得|你说|怡宝问|选|要|想|是|那|就|到底|究竟)+", "").trim();
+        String b = t.substring(i + 2).replaceAll("[？?。！!，,、\\s]+$", "").trim();
+        a = a.replaceAll("[？?。！!，,、\\s]+$", "").trim();
+        if (a.isEmpty() || b.isEmpty() || a.length() > 12 || b.length() > 12) return null;
+        return new String[]{a, b};
+    }
+
+    /**
+     * 每句话抽牌：预抽 count 张（多气泡逐条对应），第一张在她提问时定答案。
+     * 返回 {给模型的内部指令, 第一张氛围, 定下的选择(称呼/选项/是/否/空),
+     *       第一张牌面标签, 问题类型 nickname/choice/yesno/card/general/none, 全部牌面}。
+     */
+    static String[] tarotSentenceDraws(Random rnd, String userText, String context,
+                                       int count) {
+        int n = Math.max(1, Math.min(4, count));
+        int[] deck = new int[n];
+        boolean[] rev = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            deck[i] = rnd.nextInt(78);
+            rev[i] = rnd.nextInt(100) < 30;
+        }
+        return tarotSentenceDrawsFor(deck, rev, userText, context);
+    }
+
+    /** 指定牌面版（测试用）：映射和指令生成与随机抽牌共用。 */
+    static String[] tarotSentenceDrawsFor(int[] deck, boolean[] rev,
+                                          String userText, String context) {
+        String t = userText == null ? "" : userText;
+        boolean question = isTarotQuestion(t, context);
+        boolean askCard = isAskCard(t);
+        boolean nickQ = isNicknameQuestion(t, context);
+        String[] options = nickQ ? null : tarotChoiceOptions(t);
+        boolean yesNo = question && !nickQ && options == null && !askCard
+                && has(t, "要不要", "好不好", "行不行", "是不是", "有没有", "想不想",
+                        "爱不爱", "喜不喜欢", "能不能", "可以吗", "吗");
+        String type = askCard ? "card" : nickQ ? "nickname"
+                : options != null ? "choice" : yesNo ? "yesno"
+                : question ? "general" : "none";
+        String chosen = "";
+        if (nickQ) {
+            chosen = tarotNicknameFor(deck[0], rev[0]);
+        } else if (options != null) {
+            boolean pickFirst = deck[0] % 2 == 0;
+            if (rev[0]) pickFirst = !pickFirst;
+            chosen = pickFirst ? options[0] : options[1];
+        } else if (yesNo) {
+            // 正位一律倾向肯定（语气随氛围分），逆位倾向否定/先不，但必须明确
+            chosen = rev[0] ? "否" : "是";
+        }
+        StringBuilder cards = new StringBuilder();
+        StringBuilder sb = new StringBuilder(
+                "【塔罗·内部·每句抽牌】你每发一条气泡对应一张牌，严格按对应牌面定这句"
+                        + "的内容倾向和语气，不许跳牌、不许把几张牌意合并成一句：");
+        for (int i = 0; i < deck.length; i++) {
+            String label = tarotCardName(deck[i]) + (rev[i] ? "逆位" : "正位");
+            if (i > 0) cards.append("、");
+            cards.append(label);
+            sb.append("\n第").append(i + 1).append("句抽到「").append(label)
+                    .append("」，牌意基调：").append(tarotCardMeaning(deck[i]))
+                    .append(rev[i] ? "（逆位：这份感觉先收一收，语气更克制，但态度仍要明确）" : "")
+                    .append("。");
+        }
+        sb.append("\n只发1句就只用第1张，发2句用前2张，以此类推，每句的倾向和语气"
+                + "都要能看出是它那张牌定的。");
+        if (question) {
+            sb.append("\n她这句在提问/要你表态，第一句必须先按第1张牌给出明确答案，"
+                    + "再用牌意化成的理由补一句。绝不许打太极，绝不许说「什么都行」"
+                    + "「都可以」「都顺耳」「都喜欢」「没有最喜欢」「你想怎么都行」"
+                    + "「听你的」「随便」「先抱一下再说」这类回避话。");
+        }
+        if (nickQ) {
+            sb.append("\n她问最喜欢被喊什么，牌已经定死了：你最喜欢她叫你「")
+                    .append(chosen).append("」。第一句就明确说最喜欢这个称呼，"
+                    + "不许改口、不许并列其他称呼、不许说都喜欢。");
+        } else if (options != null) {
+            sb.append("\n这是选择题，牌已经定死了：选「").append(chosen)
+                    .append("」。第一句明确说选它并给牌意化成的理由，不许两个都选、"
+                            + "不许反问她。");
+        } else if (yesNo) {
+            sb.append("\n这是是非问题，牌已经定死了：答案是「")
+                    .append("是".equals(chosen) ? "是/要/好" : "否/不要/先不")
+                    .append("」。第一句明确表态，再补理由，不许含糊、不许反问她。");
+        }
+        if (askCard) {
+            sb.append("\n她问抽到什么牌，这次可以说牌名：你刚抽到的是「")
+                    .append(tarotCardName(deck[0])).append(rev[0] ? "逆位" : "正位")
+                    .append("」，顺带把牌意化进回答里。");
+        } else {
+            sb.append("\n把牌意化进话里，绝不提塔罗、牌名、抽牌，不要生硬报牌。");
+        }
+        sb.append("\n事实类问题（时间、日期、她说过的事）按事实答对，牌只定语气和态度，"
+                + "不许拿牌意编事实。");
+        return new String[]{sb.toString(), tarotCardMood(deck[0]), chosen,
+                tarotCardName(deck[0]) + (rev[0] ? "逆位" : "正位"), type,
+                cards.toString()};
+    }
+
+    /** 回避话守卫：提问时出现打太极话术、或没给出牌定的选择，判废重抽。 */
+    static boolean tarotEvasiveSuspect(String reply, String userText, String context,
+                                       String chosen, String type) {
+        if (reply == null || reply.trim().isEmpty()) return true;
+        if (!isTarotQuestion(userText, context)) return false;
+        String r = reply.replaceAll("\\s+", "");
+        String[] evasive = {"什么都行", "都可以", "都顺耳", "都喜欢", "没有最喜欢",
+                "你想怎么都行", "你想怎么喊都行", "你想怎么叫都行", "听你的",
+                "随便你", "先抱一下再说", "先抱一下再继续", "非要我说出来",
+                "怎么突然问这个", "都一样", "哪个都行", "两个都好", "都好都好"};
+        for (String e : evasive) if (r.contains(e)) return true;
+        if (chosen != null && !chosen.isEmpty()
+                && ("nickname".equals(type) || "choice".equals(type))
+                && !r.contains(chosen)) return true;
+        if ("yesno".equals(type)) {
+            boolean affirms = has(r, "要", "好", "是", "想", "爱", "喜欢", "可以", "答应");
+            boolean denies = has(r, "不要", "不好", "不是", "不想", "不爱", "不喜欢",
+                    "不可以", "先不", "没");
+            if (!affirms && !denies) return true;
+        }
+        return false;
+    }
+
+    private static String tarotMoodTail(String mood, Random rnd) {
+        switch (mood == null ? "" : mood) {
+            case "bright": return pick(rnd, "，心情都亮起来了", "，说出来就开心");
+            case "warm": return pick(rnd, "，心里暖乎乎的", "，就想贴着你说");
+            case "quiet": return pick(rnd, "，小声但认真", "，安安静静地确定");
+            case "steady": return pick(rnd, "，就这么定了", "，我记在心里了");
+            case "change": return pick(rnd, "，感觉要有新变化了", "，这次不一样了");
+            case "hope": return pick(rnd, "，想想就期待", "，以后也这样叫我");
+            default: return "，就这么定了";
+        }
+    }
+
+    /** 本地兜底的明确答案（模型不可用时也严格按牌答，不打太极）。 */
+    static String tarotLocalAnswer(String userText, String context, Random rnd) {
+        String[] d = tarotSentenceDraws(rnd, userText, context, 2);
+        return tarotLocalAnswerFor(d, userText, rnd);
+    }
+
+    static String tarotLocalAnswerFor(String[] draw, String userText, Random rnd) {
+        String mood = draw[1], chosen = draw[2], type = draw[4];
+        switch (type) {
+            case "nickname":
+                return "最喜欢你叫我「" + chosen + "」" + tarotMoodTail(mood, rnd)
+                        + "。\n以后就这么叫我嘛，怡宝。";
+            case "choice":
+                return "选「" + chosen + "」" + tarotMoodTail(mood, rnd)
+                        + "。\n就它了，不改了。";
+            case "yesno":
+                return "是".equals(chosen)
+                        ? "嗯，要的" + tarotMoodTail(mood, rnd) + "。\n我答应你。"
+                        : "不要，这次先不" + tarotMoodTail(mood, rnd)
+                                + "。\n等时机对了我陪你。";
+            case "card":
+                return "抽到的是「" + draw[3] + "」" + tarotMoodTail(mood, rnd) + "。";
+            default:
+                return "我认真想了，就按我心里定的来" + tarotMoodTail(mood, rnd)
+                        + "。\n怡宝，你接着说，我听着呢。";
+        }
+    }
+
+    /**
+     * 本地回复每句话抽牌：逐句抽一张，按氛围给这句定语气尾巴；
+     * 她提问时第一句换成牌定的明确答案。内容不丢，句句有牌。
+     */
+    static String tarotLocalize(String baseReply, String userText, String context,
+                                Random rnd) {
+        String base = baseReply == null ? "" : baseReply.trim();
+        boolean question = isTarotQuestion(userText, context);
+        java.util.List<String> sentences = new java.util.ArrayList<>();
+        for (String line : base.split("\\n")) {
+            for (String s : line.split("(?<=[。！？!?])")) {
+                String t = s.trim();
+                if (!t.isEmpty()) sentences.add(t);
+            }
+        }
+        if (sentences.isEmpty()) sentences.add("怡宝，我在呢。");
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < sentences.size(); i++) {
+            int deckIdx = rnd.nextInt(78);
+            boolean rev = rnd.nextInt(100) < 30;
+            String mood = tarotCardMood(deckIdx);
+            String sentence;
+            if (i == 0 && question) {
+                String[] d = tarotSentenceDrawsFor(new int[]{deckIdx, rnd.nextInt(78)},
+                        new boolean[]{rev, rnd.nextInt(100) < 30}, userText, context);
+                sentence = tarotLocalAnswerFor(d, userText, rnd);
+            } else {
+                sentence = sentences.get(i).replaceAll("[。！？!?]+$", "")
+                        + tarotMoodTail(mood, rnd) + "。";
+            }
+            if (out.length() > 0) out.append("\n");
+            out.append(sentence);
+        }
+        return out.toString();
     }
 
     /** 每人朋友圈人设角度：同主题也要换角度，选题/语气/画面各走各的。 */
@@ -2644,9 +2935,13 @@ final class CatPersona {
     // ===== Hermes 教学任务落地（v7.94）：三态转文字/不附和/单聊克制 =====
     /** 转文字三态：完整原文；空=失败不空回；长语音只有短文本=部分成功提示。 */
     static String transcriptDisplay(String text, int durSec) {
-        String t = cleanGrammar(text == null ? "" : text).trim();
+        // 转文字保留完整原文：只摘内部标记，不走 cleanGrammar（它会删含塔罗等词的整句，
+        // 转文字就只剩半句）。durSec 不再用来判截断，短语音也完整显示。
+        String t = (text == null ? "" : text)
+                .replaceAll("\\[表情包:[^\\]]+\\]", "")
+                .replaceAll("\\[画图:[\\s\\S]*?\\]", "")
+                .trim();
         if (t.isEmpty()) return "这条语音的文字没保存好，点气泡再听一遍吧。";
-        if (durSec >= 8 && t.length() < 4) return t + "（可能没转完，点气泡听原声）";
         return t;
     }
     /** 纯附和判废：同意/没错/也对式短句不算讨论。 */
