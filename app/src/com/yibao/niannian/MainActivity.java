@@ -12605,10 +12605,9 @@ public class MainActivity extends Activity {
             if (cur == null || (!key.trim().isEmpty() && cur[1].trim().isEmpty()))
                 channels.put(id, new String[]{base, key, model,
                         key.trim().isEmpty() ? "" : "1"});
-            if (!key.trim().isEmpty())
-                channelUsers.computeIfAbsent(id,
-                        k -> new java.util.LinkedHashSet<>()).add("默认");
-            // 每只小猫单独填的也算已配置（不能被全局空配置挡住），并记下哪只猫在用
+            // 每只小猫单独填的也算已配置（不能被全局空配置挡住）。
+            // 注意：填了 Key 不等于在用——「在用」只按下面实际选中的通道算，
+            // 不然念念两个服务商栏都填过 Key 就会同时挂在两个渠道下。
             for (Contact c : contacts) {
                 String cb = prefs.getString("base_url_" + c.id + "_" + v[0], "");
                 String ck = prefs.getString("api_key_" + c.id + "_" + v[0], "");
@@ -12620,11 +12619,9 @@ public class MainActivity extends Activity {
                     channels.put(cid, new String[]{useBase, ck,
                             prefs.getString("model_" + c.id + "_" + v[0], model), "1"});
                 else exist[3] = "1";
-                channelUsers.computeIfAbsent(cid,
-                        k -> new java.util.LinkedHashSet<>()).add(displayName(c));
             }
         }
-        // 实际在用该渠道的猫（跟随默认 Key 的也算），补进在用名单
+        // 实际在用该渠道的猫（按当前选中的通道判定，跟随默认的也算）
         for (Contact c : contacts) {
             if (!"apikey".equals(providerFor(c))) continue;
             String ck = apiPref(c, "api_key", "");
@@ -12758,6 +12755,18 @@ public class MainActivity extends Activity {
             st.setPadding(0, dp(6), 0, 0);
             st.setLineSpacing(0, 1.4f);
             card.addView(st);
+            // 最近一次失败原因（以前只存不显示，她看不到为什么失败落本地）
+            String lastErr = s.optString("lastError", "");
+            long lastErrAt = s.optLong("lastErrorAt", 0);
+            if (!lastErr.isEmpty() && lastErrAt > 0) {
+                TextView et = tv("最近失败 "
+                        + new java.text.SimpleDateFormat("MM-dd HH:mm",
+                                java.util.Locale.US).format(new java.util.Date(lastErrAt))
+                        + "：" + lastErr, 12, Color.rgb(200, 100, 60), false);
+                et.setPadding(0, dp(4), 0, 0);
+                et.setLineSpacing(0, 1.35f);
+                card.addView(et);
+            }
 
             org.json.JSONObject rl = s.optJSONObject("rl");
             if (rl != null && rl.length() > 0) {

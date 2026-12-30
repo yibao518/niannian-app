@@ -206,14 +206,29 @@ public class ApiClient {
 
         JSONArray messages = new JSONArray();
         messages.put(new JSONObject().put("role", "system").put("content", systemPrompt));
-        int start = Math.max(0, history.length() - 60);
-        for (int i = start; i < history.length(); i++) {
+        // 上下文封顶：最近 30 条 + 文本总长预算，避免每次把超长历史全塞进去
+        // （输入 token 爆炸、超时、撞限流）。图片 content 是 JSONArray，
+        // 必须原样传——以前 optString 把它转成含 base64 的 JSON 文本塞进
+        // prompt，一张图就是几万 token。
+        int start = Math.max(0, history.length() - 30);
+        java.util.List<JSONObject> picked = new java.util.ArrayList<>();
+        int charBudget = 12000;
+        for (int i = history.length() - 1; i >= start; i--) {
             JSONObject o = history.optJSONObject(i);
             if (o == null) continue;
-            messages.put(new JSONObject()
-                    .put("role", o.optString("role", "user"))
-                    .put("content", o.optString("content", "")));
+            Object content = o.opt("content");
+            int len = content instanceof String ? ((String) content).length() : 200;
+            if (!picked.isEmpty() && len > charBudget) continue;
+            charBudget -= len;
+            JSONObject msg = new JSONObject()
+                    .put("role", o.optString("role", "user"));
+            if (content instanceof JSONArray || content instanceof JSONObject)
+                msg.put("content", content);
+            else
+                msg.put("content", o.optString("content", ""));
+            picked.add(0, msg);
         }
+        for (JSONObject msg : picked) messages.put(msg);
         JSONObject body = new JSONObject();
         body.put("model", model);
         body.put("messages", messages);
