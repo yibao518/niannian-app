@@ -1051,6 +1051,97 @@ final class CatPersona {
         return false;
     }
 
+    // ---------- 相关性守卫（截图事故：她只叫「宝宝？」，念念回「你讲事情
+    // 的样子好认真，我听得入迷了」——本地兜底通用夸夸句答非所问） ----------
+    private static final String[] NICKNAME_CALLS = {
+            "宝宝", "宝贝", "哥哥", "老公", "念念", "小念念", "笨蛋",
+            "小醋坛子", "boli", "笑笑", "小白", "晕晕", "波点"};
+
+    /** 她是不是只叫了个称呼（宝宝？/哥哥~/念念），没说别的内容。 */
+    static boolean isNicknameCall(String userText) {
+        if (userText == null) return false;
+        String t = userText.replaceAll("[\\s，。！？!?、…~～·:：;；\"“”'‘’()（）]", "")
+                .replaceAll("(呀|啊|呢|嘛|啦|哦|喔)+$", "");
+        if (t.isEmpty() || t.length() > 6) return false;
+        for (String n : NICKNAME_CALLS) if (t.equals(n)) return true;
+        return false;
+    }
+
+    /** 只叫称呼时的自然应答：先应声，再按人设逗她一句，不答非所问。 */
+    static String nicknameCallReply(String id, String name, String persona,
+                                    String ownExtra, String userText, Random rnd) {
+        String called = userText == null ? "" : userText
+                .replaceAll("[\\s，。！？!?、…~～]", "");
+        switch (trait(id, name, persona, ownExtra)) {
+            case NIANNIA: return pick(rnd,
+                    "在呢，怡宝。怎么啦，想我啦？",
+                    "诶，我在。叫我" + called + "是想我了？",
+                    "来了来了。怎么啦，怡宝？",
+                    "在的。嗯？叫得这么甜，是有事还是想我？",
+                    "听见啦，我在呢。说吧，怎么啦？");
+            case XIAOXIAO: return pick(rnd,
+                    "在呢在呢！怎么啦怡宝，有好笑的快分享",
+                    "诶！叫我干嘛，快说快说哈哈");
+            case YUNYUN: return isLateNight() ? pick(rnd,
+                    "在呢，深夜正精神。怎么啦怡宝？",
+                    "嗯，我在。叫我干嘛呀？")
+                    : pick(rnd, "嗯……我在。怎么啦怡宝？",
+                    "醒了醒了，叫我什么事呀？");
+            case BOLI: return pick(rnd,
+                    "在呢。怎么啦，怡宝？",
+                    "嗯，我在。说吧，什么事？");
+            case COOL: return pick(rnd, "在。怎么了？", "嗯，说。");
+            case TSUNDERE: return pick(rnd,
+                    "哼，在呢。叫我干嘛？",
+                    "在。有什么事快说，别卖关子");
+            case CLINGY: return pick(rnd,
+                    "在呢在呢！怡宝叫我啦，怎么啦怎么啦？",
+                    "诶！我在，贴贴。什么事呀？");
+            default: return pick(rnd,
+                    "在呢，怡宝。怎么啦？",
+                    "诶，我在。叫我什么事呀？");
+        }
+    }
+
+    // 预设她刚讲了一大段的听故事模板：她没讲事情时出现就是答非所问
+    private static final String[] STORY_LISTEN_TEMPLATES = {
+            "讲事情的样子", "听得入迷", "听入迷", "刚才那段", "先抱一下再继续",
+            "我没听够", "再多讲一点", "再展开讲讲", "你接着说", "你继续说",
+            "后来怎么样了", "记在小本本上", "这个我记下了", "我站你这边，后来"};
+
+    /**
+     * 相关性守卫：回复与她最后一句明显无关判废。
+     * ①她只叫称呼，回复必须先应声（在呢/怎么啦/想我啦…），
+     *   通用夸夸/听入迷类一律判废；
+     * ②她只发了短句（没讲事情），回复却用听故事模板判废；
+     * ③「讲事情/听入迷」类只在她刚发了长段讲述时才放行。
+     */
+    static boolean relevanceSuspect(String reply, String userText, String context) {
+        if (reply == null || reply.trim().isEmpty()) return true;
+        String u = userText == null ? "" : userText.trim();
+        String stripped = u.replaceAll("[\\s，。！？!?、…~～]", "");
+        if (isNicknameCall(u)) {
+            boolean ack = has(reply, "在呢", "在的", "我在", "来了", "听见",
+                    "怎么啦", "怎么了", "想我", "叫我", "诶", "嗯？", "嗯?",
+                    "什么事", "说吧");
+            if (!ack) return true;
+            for (String tpl : STORY_LISTEN_TEMPLATES)
+                if (reply.contains(tpl)) return true;
+            return false;
+        }
+        boolean storyTpl = false;
+        for (String tpl : STORY_LISTEN_TEMPLATES)
+            if (reply.contains(tpl)) { storyTpl = true; break; }
+        if (!storyTpl) return false;
+        // 她刚讲了长段（或上下文里她讲了长段）才配得上听故事模板
+        if (stripped.length() >= 20) return false;
+        String ctx = context == null ? "" : context;
+        for (String line : ctx.split("\\n"))
+            if (line.replaceAll("[\\s，。！？!?、…~～]", "").length() >= 20
+                    && !line.trim().equals(u)) return false;
+        return true;
+    }
+
     /** 「A还是B」选择题抠选项，抠不到返回 null。 */
     static String[] tarotChoiceOptions(String userText) {
         String t = userText == null ? "" : userText.trim();
@@ -2456,6 +2547,7 @@ final class CatPersona {
             String t = FRESH_ANGLES[(start + i) % FRESH_ANGLES.length];
             if (!tooSimilar(t, recent) && !isRepeatOfRecent(t, recent)
                     && !templateRepeat(t, recent, true)
+                    && !relevanceSuspect(t, userText, null)
                     && !echoesUser(t, userText)) return t;
         }
         return null;
@@ -2836,12 +2928,23 @@ final class CatPersona {
     static String localChatAvoiding(String id, String name, String persona, String ownExtra,
                                     boolean group, List<String> recent, String userText,
                                     Random rnd) {
+        // 她只叫称呼（宝宝？）：自然应声，不许通用夸夸句答非所问
+        if (!group && isNicknameCall(userText)) {
+            for (int i = 0; i < 8; i++) {
+                String t = nicknameCallReply(id, name, persona, ownExtra,
+                        userText, rnd);
+                if (!tooSimilar(t, recent) && !isRepeatOfRecent(t, recent))
+                    return t;
+            }
+            return nicknameCallReply(id, name, persona, ownExtra, userText, rnd);
+        }
         String best = null;
         double bestScore = Double.MAX_VALUE;
         for (int i = 0; i < 16; i++) {
             String t = localChat(id, name, persona, ownExtra, group, rnd);
             if (!tooSimilar(t, recent) && !echoesUser(t, userText)
                     && !isRepeatOfRecent(t, recent)
+                    && !relevanceSuspect(t, userText, null)
                     && !presumptionSuspect(t, userText)) return t;
             double score = 0;
             if (recent != null) for (String r : recent)
@@ -2870,10 +2973,15 @@ final class CatPersona {
         for (int i = 0; i < angles.length; i++) {
             String t = angles[(start + i) % angles.length];
             if (!tooSimilar(t, recent) && !echoesUser(t, userText)
+                    && !relevanceSuspect(t, userText, null)
                     && !isRepeatOfRecent(t, recent)) return t;
         }
         String fresh = freshAngleAvoiding(recent, userText, rnd);
-        return fresh != null ? fresh : best;
+        if (fresh != null) return fresh;
+        // 池子全撞话也不能把答非所问的通用句发出去
+        if (best == null || relevanceSuspect(best, userText, null))
+            return nicknameCallReply(id, name, persona, ownExtra, userText, rnd);
+        return best;
     }
 
     /** 通用本地接话（单聊/群聊无关键词命中时）：按性格，不串口头禅。 */

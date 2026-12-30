@@ -11093,6 +11093,8 @@ public class MainActivity extends Activity {
         if (CatPersona.echoesUser(reply, userText)) return true;
         if (CatPersona.templateRepeat(reply, roundSaid, false)) return true;
         if (CatPersona.presumptionSuspect(reply, userText)) return true;
+        if (!CatPersona.isNicknameCall(userText)
+                && CatPersona.relevanceSuspect(reply, userText, null)) return true;
         return CatPersona.tooSimilar(reply, roundSaid);
     }
 
@@ -11381,9 +11383,14 @@ public class MainActivity extends Activity {
                 try {
                     // 她发了链接就先抓公开标题/简介，抓不到老实说，不假装看过
                     String linkNote = LinkShare.linkNote(sentText);
-                    reply = hasApi() ? callApi(c, ctx, linkNote)
-                            : localReply(c, sentText, ctx, linkNote);
+                    if (hasApi()) {
+                        reply = callApi(c, ctx, linkNote);
+                    } else {
+                        recordReplyDiag(c, "本地兜底", noApiReason(c));
+                        reply = localReply(c, sentText, ctx, linkNote);
+                    }
                 } catch (Exception e) {
+                    recordReplyDiag(c, "本地/报错兜底", classifyApiError(e));
                     // 念念提问时 API 挂了也按牌给明确答案，不拿报错打太极
                     reply = isNiannian(c)
                             && CatPersona.isTarotQuestion(sentText,
@@ -11632,6 +11639,11 @@ public class MainActivity extends Activity {
     }
 
     private String localReply(Contact c, String text, JSONArray history, String linkNote) {
+        // 她只叫称呼（宝宝？）：自然应声，不走通用接话池答非所问
+        if (CatPersona.isNicknameCall(text))
+            return CatPersona.localChatAvoiding(c.id, c.name, c.persona,
+                    ownExtra(c), false, recentAssistantOf(history), text,
+                    new Random());
         String base = localReplyBase(c, text, history, linkNote);
         String reply = CatPersona.flavor(c.id, c.name, c.persona, ownExtra(c), base,
                 new Random());
@@ -11639,6 +11651,7 @@ public class MainActivity extends Activity {
         java.util.List<String> recent = recentAssistantOf(history);
         if (CatPersona.tooSimilar(reply, recent) || CatPersona.echoesUser(reply, text)
                 || CatPersona.presumptionSuspect(reply, text)
+                || CatPersona.relevanceSuspect(reply, text, recentUserContext(history))
                 || CatPersona.topicJumpSuspect(reply, text, recentUserContext(history))
                 || CatPersona.isRepeatOfRecent(reply, recent))
             reply = CatPersona.localChatAvoiding(c.id, c.name, c.persona, ownExtra(c),
@@ -12875,6 +12888,10 @@ public class MainActivity extends Activity {
                         : "现在走本地小猫，不用联网、不用填任何 Key。"), 14, GREY, false);
         intro.setLineSpacing(dp(3), 1f);
         box.addView(intro);
+        TextView diag = tv(replyDiagText(target), 13, GREY, false);
+        diag.setLineSpacing(dp(3), 1f);
+        diag.setPadding(dp(10), dp(10), dp(10), dp(10));
+        box.addView(diag);
         // Sign in with ChatGPT（官方 OAuth，用 Plus/Pro 套餐额度）
         // 选了 ChatGPT 通道才显示登录区；API Key / 本地通道整块隐藏，不摆无关项
         LinearLayout chatGptSection = new LinearLayout(this);
@@ -14076,6 +14093,75 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    // ---------- 回复来源诊断（怡宝问：用的 Gemini API 为什么串到本地） ----------
+    // 记录最近一次回复到底走的哪条路、为什么，API 设置页能看（不含 Key）。
+    private void recordReplyDiag(Contact c, String source, String reason) {
+        try {
+            prefs.edit()
+                    .putString("diag_reply_source", source)
+                    .putString("diag_reply_reason", reason == null ? "" : reason)
+                    .putString("diag_reply_contact",
+                            c == null ? "" : displayName(c))
+                    .putLong("diag_reply_time", System.currentTimeMillis())
+                    .apply();
+        } catch (Exception ignored) {}
+    }
+
+    /** 通道判定没接上模型的具体原因（hasApi=false 时）。 */
+    private String noApiReason(Contact c) {
+        String provider = providerFor(c);
+        if ("local".equals(provider))
+            return "通道选的是「本地小猫」，根本没走 API（在 API 设置里切换通道）";
+        if ("chatgpt".equals(provider))
+            return "通道选的是 ChatGPT，但还没登录连接，所以走本地";
+        return "通道是 API Key，但当前选中的服务商（" + apiVendorFor(c)
+                + "）那一栏 Key 是空的，所以没发请求、直接走本地"
+                + "（Key 可能填在别的服务商栏里了）";
+    }
+
+    /** API 报错分类成人话（额度/超时/Key/模型名/网络）。 */
+    private String classifyApiError(Exception e) {
+        String m = e == null ? "" : String.valueOf(e.getMessage());
+        String low = m.toLowerCase(java.util.Locale.US);
+        if (m.contains("429") || low.contains("quota") || low.contains("resource_exhausted")
+                || m.contains("额度"))
+            return "API 额度/限流（" + shortError(e) + "）";
+        if (low.contains("timeout") || low.contains("timed out"))
+            return "API 请求超时（" + shortError(e) + "）";
+        if (m.contains("401") || m.contains("403") || low.contains("api key")
+                || low.contains("permission"))
+            return "API Key/权限问题（" + shortError(e) + "）";
+        if (m.contains("404") || low.contains("not found") || m.contains("模型"))
+            return "模型名/地址问题（" + shortError(e) + "）";
+        return "API 请求失败（" + shortError(e) + "）";
+    }
+
+    /** API 设置页诊断文案：当前有效通道 + 最近一次回复来源/原因。 */
+    private String replyDiagText(Contact target) {
+        String provider = providerFor(target);
+        String channel = "local".equals(provider) ? "本地小猫"
+                : "chatgpt".equals(provider)
+                ? "ChatGPT" + (chatGpt().connected() ? "（已连接）" : "（未连接）")
+                : "API Key · 服务商 " + apiVendorFor(target)
+                + " · 模型 " + currentModelLabel(target)
+                + (hasApi(target) ? " · Key 已填" : " · Key 是空的");
+        StringBuilder sb = new StringBuilder("【回复诊断】当前有效通道：")
+                .append(channel);
+        long t = prefs.getLong("diag_reply_time", 0);
+        if (t > 0) {
+            java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                    "MM-dd HH:mm", java.util.Locale.CHINA);
+            sb.append("\n最近一次回复：").append(fmt.format(new java.util.Date(t)))
+                    .append(" · ").append(prefs.getString("diag_reply_contact", ""))
+                    .append(" · 来源=").append(prefs.getString("diag_reply_source", ""))
+                    .append("\n原因：").append(prefs.getString("diag_reply_reason", ""));
+        } else {
+            sb.append("\n最近一次回复：还没记录（更新后聊一句再来看）");
+        }
+        sb.append("\n（这里不显示 Key。截图发给 Muse 就能判断为什么走本地。）");
+        return sb.toString();
+    }
+
     private String callApi(Contact c, JSONArray history) throws Exception {
         return callApi(c, history, "");
     }
@@ -14109,20 +14195,47 @@ public class MainActivity extends Activity {
         java.util.List<String> recent = recentAssistantOf(history);
         String lastUser = lastUserText(history);
         persona += CatPersona.forbiddenPrompt(null, lastUser);
+        if (CatPersona.isNicknameCall(lastUser))
+            persona += "\n她这句只是叫你的称呼，没在讲事情。你要自然应声"
+                    + "（在呢/怎么啦/想我啦这类），不许夸她讲事情认真、"
+                    + "不许说听得入迷、不许答非所问。";
         String cleaned = null;
-        // 防重复守卫：和自己最近说过的话太像/复读怡宝，带禁令重试（最多2次）
+        String softCandidate = null; // 只撞防重复软守卫的模型回复，重试耗尽优先用它
+        StringBuilder rejectLog = new StringBuilder();
+        // 守卫重试：硬守卫（打太极/预设/硬切话题/答非所问/复读）判废；
+        // 软守卫（和最近太像）先重试，耗尽仍优先模型回复，不轻易落本地
         for (int attempt = 0; attempt < 4; attempt++) {
             String reply = chatAny(c, persona, visionHistory(history));
             cleaned = cleanFor(c, reply);
             boolean evasive = tarotAnswer != null && cleaned != null
                     && CatPersona.tarotEvasiveSuspect(cleaned, lastUser,
                             tarotContext, tarotAnswer[2], tarotAnswer[4]);
-            if (cleaned != null && !evasive
-                    && !CatPersona.tooSimilar(cleaned, recent)
-                    && !CatPersona.echoesUser(cleaned, lastUser)
-                    && !CatPersona.presumptionSuspect(cleaned, lastUser)
-                    && !CatPersona.topicJumpSuspect(cleaned, lastUser, tarotContext)
-                    && !CatPersona.isRepeatOfRecent(cleaned, recent)) break;
+            boolean hardBad = cleaned == null || evasive
+                    || CatPersona.echoesUser(cleaned, lastUser)
+                    || CatPersona.presumptionSuspect(cleaned, lastUser)
+                    || CatPersona.relevanceSuspect(cleaned, lastUser, tarotContext)
+                    || CatPersona.topicJumpSuspect(cleaned, lastUser, tarotContext);
+            boolean softBad = !hardBad
+                    && (CatPersona.tooSimilar(cleaned, recent)
+                    || CatPersona.isRepeatOfRecent(cleaned, recent));
+            if (!hardBad && !softBad) {
+                recordReplyDiag(c, "模型 API",
+                        "请求成功，第" + (attempt + 1) + "次生成通过守卫");
+                break;
+            }
+            if (rejectLog.length() > 0) rejectLog.append("；");
+            rejectLog.append("第").append(attempt + 1).append("次:")
+                    .append(cleaned == null ? "清洗判废(空/病句/串话)"
+                            : evasive ? "打太极被拦"
+                            : CatPersona.relevanceSuspect(cleaned, lastUser, tarotContext)
+                            ? "答非所问被拦"
+                            : CatPersona.presumptionSuspect(cleaned, lastUser)
+                            ? "预设她状态被拦"
+                            : CatPersona.topicJumpSuspect(cleaned, lastUser, tarotContext)
+                            ? "硬切话题被拦"
+                            : CatPersona.echoesUser(cleaned, lastUser)
+                            ? "复读她的话被拦" : "和最近说过太像被拦");
+            if (softBad && softCandidate == null) softCandidate = cleaned;
             if (attempt < 3 && cleaned != null)
                 persona += evasive
                         ? "\n【重试禁令】你上一版「"
@@ -14132,11 +14245,24 @@ public class MainActivity extends Activity {
                                 + (tarotAnswer[2].isEmpty() ? ""
                                         : "「" + tarotAnswer[2] + "」")
                                 + "，不许说都行/都顺耳/都喜欢，不许反问她。"
+                        : CatPersona.relevanceSuspect(cleaned, lastUser, tarotContext)
+                        ? "\n【重试禁令】你上一版「"
+                                + cleaned.replaceAll("\\s+", " ")
+                                + "」答非所问被系统拦下了。她刚说的是「" + lastUser
+                                + "」，这次直接回应这一句：她只是叫称呼就自然应声，"
+                                + "不许夸她讲事情、不许说听得入迷。"
                         : "\n【重试禁令】你上一版「"
                                 + cleaned.replaceAll("\\s+", " ")
                                 + "」和你最近说过的话太像或复读了怡宝，被系统拦下了。"
                                 + "这次换一个具体细节或新角度，按你的人设重新说，不许只换几个字。";
             cleaned = null;
+        }
+        if (cleaned == null && softCandidate != null) {
+            // API 明明通了，只是防重复软守卫连拦：优先模型回复，不落本地
+            cleaned = softCandidate;
+            recordReplyDiag(c, "模型 API",
+                    "请求成功，但防重复守卫连拦4次（" + rejectLog
+                            + "），已优先用模型回复，没走本地");
         }
         maybeAutoMemory(c, history);
         if (cleaned != null) cleaned = CatPersona.stripRecentStickers(
@@ -14146,6 +14272,9 @@ public class MainActivity extends Activity {
                 && !cleaned.contains(tarotAnswer[3].replaceAll("正位|逆位", "")))
             cleaned = "抽到的是「" + tarotAnswer[3] + "」。\n" + cleaned;
         if (cleaned != null) return cleaned;
+        recordReplyDiag(c, "本地兜底",
+                "API 请求通了，但模型回复被守卫连续判废4次（" + rejectLog
+                        + "），重试耗尽才落本地");
         // 模型重试全被拦：念念提问走本地严格抽牌兜底（必给明确答案），日常走原本地池
         return tarotAnswer != null
                 ? CatPersona.tarotLocalize(
