@@ -210,6 +210,15 @@ final class CatMoments {
     }
 
     static String modelPrompt(String theme, long now, ImagePlan plan, String authorName) {
+        return modelPrompt(theme, now, plan, authorName, false, false);
+    }
+
+    /**
+     * niannian=作者是念念（男朋友，可以自然想起她）；recentCue=他上一条
+     * 已提过她，这条只说自己。其他小猫默认不提怡宝、不对她喊话。
+     */
+    static String modelPrompt(String theme, long now, ImagePlan plan, String authorName,
+                              boolean niannian, boolean recentCue) {
         String fest = Holidays.festivalToday(now);
         StringBuilder sb = new StringBuilder();
         if (authorName != null && !authorName.isEmpty())
@@ -220,8 +229,23 @@ final class CatMoments {
         if (plan != null) sb.append("这条朋友圈配图是：").append(plan.subject)
             .append("。文案要和配图对应，围绕配图写，不要写和配图无关的东西")
             .append(plan.cat ? "。" : "，配图里没有猫，不要提猫出现在图里。");
-        sb.append("只输出朋友圈正文，1-3句，口语化，像真人随手发的；")
-          .append("可以提怡宝也可以只说自己；不要标题、不要引号、不要话题标签堆砌（至多一个），")
+        sb.append("只输出朋友圈正文，1-3句，口语化，像真人随手发的；");
+        if (!niannian) {
+            sb.append("【自然发圈·硬规则】不要提怡宝的名字，不要对着她喊话，")
+              .append("不要预设她会怎样（不许「怡宝要是…肯定又要…」「怡宝快…呀」），")
+              .append("也不要用「你」对着读者说话。就自然分享你自己的日常、见闻和心情，")
+              .append("像真朋友圈一样，读者是谁不重要；");
+        } else if (recentCue) {
+            sb.append("【自然发圈·硬规则】你上一条朋友圈已经提过怡宝了，这条不要再提她，")
+              .append("只分享你自己的日常、见闻和心情；不要预设她正在做什么、什么状态；");
+        } else {
+            sb.append("【自然发圈·硬规则】你是怡宝的男朋友，可以自然想起她——")
+              .append("比如看到好吃的想带她去、路过某处想起她说过的话——但要自然，")
+              .append("不能硬 cue：不要每条都提她，不要喊话式「怡宝快…呀」「怡宝请查收」，")
+              .append("不要预设她正在做什么、什么状态。提不提她都行，")
+              .append("大多数时候只分享你自己的日常、见闻和心情就很好；");
+        }
+        sb.append("不要标题、不要引号、不要话题标签堆砌（至多一个），")
           .append("不要复述任何时间标记，不要说自己是AI或模型。");
         return sb.toString();
     }
@@ -237,11 +261,16 @@ final class CatMoments {
 
     static String localText(String contactId, String name, String persona, String ownExtra,
                             String theme, Random rnd, ImagePlan plan) {
+        return localText(contactId, name, persona, ownExtra, theme, rnd, plan, false);
+    }
+
+    static String localText(String contactId, String name, String persona, String ownExtra,
+                            String theme, Random rnd, ImagePlan plan, boolean recentCue) {
         String festival = theme != null && theme.startsWith("节日:")
                 ? theme.substring(3) : null;
         return CatPersona.momentLocal(contactId, name, persona, ownExtra, theme,
                 plan == null ? null : plan.subject, plan != null && plan.cat,
-                festival, rnd);
+                festival, rnd, recentCue);
     }
 
     /** 每帖随机评论的小猫数 0-2（确定性，同一帖不反复变）。 */
@@ -279,8 +308,11 @@ final class CatMoments {
             sb.append("原文：「").append(postText).append("」。你在评论区回作者")
               .append(authorName).append("一句。");
             sb.append("称呼对象只能是作者").append(authorName)
-              .append("，绝对不要称呼怡宝，不要把作者认成怡宝。");
+              .append("，绝对不要称呼怡宝，不要把作者认成怡宝，")
+              .append("评论就自然接作者的话，不要围着怡宝转。");
         }
+        sb.append("评论要自然，像朋友随手评的，不要硬 cue 任何人，")
+          .append("不要喊话式「快…呀」，不要预设怡宝正在做什么、什么状态。");
         sb.append("只输出评论正文，一句话，不超过40字，口语化，像朋友随手评的；")
           .append("贴合帖子内容，不要复述帖子原文，不要标题引号，不要复述任何时间标记，不要说自己是AI或模型。");
         return sb.toString();

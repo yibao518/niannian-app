@@ -705,6 +705,101 @@ final class CatPersona {
         return false;
     }
 
+    // ---------- 朋友圈不许每条都 cue 怡宝（截图事故：笑笑/boli 发圈硬带她） ----------
+    // 其他小猫发朋友圈默认不提怡宝、不对着她喊话、不预设她会怎样，
+    // 就自然分享自己的日常/见闻/心情，像真朋友圈。念念是男朋友，可以
+    // 自然想起她（看到好吃的想带她去、路过某处想起她说过的话），但
+    // 不能硬 cue、不能每条都提、不能模板化「怡宝快…呀」、不能预设她状态。
+    private static final String[] HARD_CUE_PATTERNS = {
+            "怡宝快", "怡宝怡宝", "快许愿", "请查收", "怡宝你看", "怡宝快看",
+            "快看.{0,10}怡宝", "怡宝你懂的", "不许说不好看", "不许退货",
+            "怡宝还不睡", "怡宝你吃了吗", "怡宝你今天怎么过",
+            "怡宝你今天过得怎么样", "怡宝也要早点睡", "怡宝你也歇歇",
+            "专门为你发", "只对怡宝开放", "怡宝请", "快夸夸我", "快夸我"};
+
+    /** 这只猫是不是念念（男朋友，可以自然 cue 她）。 */
+    static boolean isNiannian(String id, String name, String persona, String ownExtra) {
+        return NIANNIA.equals(trait(id, name, persona, ownExtra));
+    }
+
+    /**
+     * 朋友圈文案 cue 守卫。recentCue=念念上一条朋友圈已经提过她
+     * （这条就不许再提，不能每条都 cue）。其他猫出现「怡宝」称呼、
+     * 对着读者喊话的「你…」句式、或预设她会怎样，一律判废重抽/改写。
+     */
+    static boolean momentCueSuspect(String text, boolean niannian, boolean recentCue) {
+        if (text == null || text.trim().isEmpty()) return true;
+        if (presumptionSuspect(text, "")) return true;
+        for (String pat : HARD_CUE_PATTERNS)
+            if (text.matches("(?s).*" + pat + ".*")) return true;
+        if (!niannian) {
+            if (text.contains("怡宝")) return true;
+            // 对着她喊话/预设她反应：你快/给你/馋你/想你/陪你/你会/你也/你那边…
+            if (text.matches("(?s).*(你快|给你|馋你|想你|陪你|你会喜欢|你懂的|"
+                    + "你吃了吗|你还不睡|你那边|你也歇|你也早点|替我多看|分享给你|"
+                    + "发给你|拍给你|送给你|等你|你看看|你笑一个).*")) return true;
+            // 预设她会怎样（截图：怡宝要是走在这条街上，肯定又要停下来拍个没完了）
+            if (text.matches("(?s).*(要是|如果).{0,16}(肯定|一定|又要).*")) return true;
+            return false;
+        }
+        // 念念：上一条提过她，这条只说自己
+        if (recentCue && (text.contains("怡宝") || text.contains("想你")
+                || text.contains("带你") || text.contains("给你")))
+            return true;
+        return false;
+    }
+
+    /**
+     * 评论 cue 守卫：评论自然接作者的话，不要每条都围着怡宝转。
+     * 作者是怡宝本人或正在回复她的评论时，对着她说话是自然的，
+     * 只拦硬喊话和预设；作者是其他小猫时，谁都不许在评论里提怡宝
+     * （念念也不行，他的 cue 特权只在自己的朋友圈里）。
+     */
+    static boolean commentCueSuspect(String text, boolean authorIsYibao, boolean replyToYibao) {
+        if (text == null || text.trim().isEmpty()) return true;
+        if (presumptionSuspect(text, "")) return true;
+        for (String pat : HARD_CUE_PATTERNS)
+            if (text.matches("(?s).*" + pat + ".*")) return true;
+        if (!authorIsYibao && !replyToYibao && text.contains("怡宝")) return true;
+        return false;
+    }
+
+    /**
+     * 改写兜底：摘掉 cue 她/喊话/预设的分句，剩下的自然部分保留。
+     * 截图例：笑笑「踩在落叶上咔吱咔吱的，声音好解压！怡宝要是走在
+     * 这条街上，肯定又要停下来拍个没完了。」→ 只留第一句。
+     * 摘完太短返回空串，调用方换本地自然池。
+     */
+    static String stripCueClauses(String text, boolean niannian) {
+        if (text == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (String sentence : text.split("(?<=[。！？!?；;])")) {
+            StringBuilder kept = new StringBuilder();
+            for (String clause : sentence.split("(?<=[，,、])")) {
+                String c = clause.trim();
+                if (c.isEmpty()) continue;
+                boolean cue = presumptionSuspect(c, "");
+                if (!cue) for (String pat : HARD_CUE_PATTERNS)
+                    if (c.matches("(?s).*" + pat + ".*")) { cue = true; break; }
+                if (!cue && !niannian && (c.contains("怡宝")
+                        || c.matches("(?s).*(你快|给你|馋你|想你|陪你|你会喜欢|你懂的|"
+                        + "你吃了吗|你还不睡|你那边|分享给你|发给你|拍给你|送给你).*")
+                        || c.matches("(?s).*(要是|如果).{0,16}(肯定|一定|又要).*")))
+                    cue = true;
+                if (!cue) kept.append(clause);
+            }
+            String k = kept.toString().trim()
+                    .replaceAll("[，,、]+([。！？!?])", "$1")
+                    .replaceAll("[，,、]+$", "");
+            if (k.length() >= 4) {
+                if (out.length() > 0) out.append("。");
+                out.append(k.replaceAll("[。！？!?；;]+$", ""));
+            }
+        }
+        String r = out.toString().trim();
+        return r.length() >= 4 ? r + "。" : "";
+    }
+
     /** 给模型看的防重复提示：列最近说过的话，明确禁重句式。 */
     static String antiRepeatPrompt(List<String> recent) {
         StringBuilder sb = new StringBuilder(
@@ -1176,11 +1271,17 @@ final class CatPersona {
     static String momentLocal(String id, String name, String persona, String ownExtra,
                               String theme, String subject, boolean catImage,
                               String festival, Random rnd) {
+        return momentLocal(id, name, persona, ownExtra, theme, subject, catImage,
+                festival, rnd, false);
+    }
+
+    /** recentCue：念念上一条已提过她，这条只说自己。本地池同样过 cue 守卫。 */
+    static String momentLocal(String id, String name, String persona, String ownExtra,
+                              String theme, String subject, boolean catImage,
+                              String festival, Random rnd, boolean recentCue) {
         String trait = trait(id, name, persona, ownExtra);
+        boolean niannian = NIANNIA.equals(trait);
         String interest = interestOf(persona, ownExtra);
-        if (subject != null && !subject.isEmpty() && !catImage
-                && !"美食".equals(theme) && festival == null && rnd.nextInt(100) < 45)
-            return subjectLine(trait, subject, rnd);
         String group;
         if (festival != null) group = "festival";
         else if ("美食".equals(theme)) group = "food";
@@ -1189,12 +1290,31 @@ final class CatPersona {
         else if ("可爱".equals(theme)) group = "cute";
         else if ("耍帅".equals(theme)) group = "cool";
         else group = "daily";
-        String line = momentLine(trait, group, festival, rnd);
-        if (!interest.isEmpty() && "daily".equals(group) && rnd.nextInt(100) < 35)
-            line = pick(rnd,
-                    "又想到" + interest + "了，忍不住发一条。怡宝你懂的吧",
-                    "今天也在惦记" + interest + "，这条朋友圈为它而发");
-        return line;
+        String last = null;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            String line;
+            if (subject != null && !subject.isEmpty() && !catImage
+                    && !"美食".equals(theme) && festival == null && rnd.nextInt(100) < 45)
+                line = subjectLine(trait, subject, rnd);
+            else {
+                line = momentLine(trait, group, festival, rnd);
+                if (!interest.isEmpty() && "daily".equals(group) && rnd.nextInt(100) < 35)
+                    line = pick(rnd,
+                            "又想到" + interest + "了，忍不住发一条",
+                            "今天也在惦记" + interest + "，这条朋友圈为它而发");
+            }
+            last = line;
+            if (!momentCueSuspect(line, niannian, recentCue)) return line;
+        }
+        String stripped = stripCueClauses(last, niannian);
+        if (!stripped.isEmpty() && !momentCueSuspect(stripped, niannian, recentCue))
+            return stripped;
+        // 池子全是 cue 句时（多见于生日帖）：自然兜底，不提她
+        if (festival != null && festival.contains("生日"))
+            return pick(rnd, "生日快乐！蛋糕看着就好吃，愿望要许大一点",
+                    "生日快乐呀，今天的气氛都甜甜的");
+        return pick(rnd, "今天也认真生活了，记录一下",
+                "心情不错，随手发一条", "平平无奇的一天，但过得挺舒服");
     }
 
     private static String subjectLine(String trait, String subject, Random rnd) {
@@ -1506,11 +1626,20 @@ final class CatPersona {
         else if (has(t, "情绪", "发呆", "累", "想你", "低落")) group = "comfort";
         else if (has(t, "耍帅", "墨镜", "帅", "可爱", "萌", "爪")) group = "praise";
         else group = "generic";
-        String line = commentLine(trait, group, rnd);
-        // 防认错人：作者不是怡宝时，池子里称呼怡宝的句子改称作者
-        if (authorName != null && !"怡宝".equals(authorName))
-            line = line.replace("怡宝", authorName);
-        return line;
+        boolean authorIsYibao = "怡宝".equals(authorName);
+        String last = null;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            String line = commentLine(trait, group, rnd);
+            // 防认错人：作者不是怡宝时，池子里称呼怡宝的句子改称作者
+            if (authorName != null && !authorIsYibao)
+                line = line.replace("怡宝", authorName);
+            last = line;
+            if (!commentCueSuspect(line, authorIsYibao, false)) return line;
+        }
+        String stripped = stripCueClauses(last, NIANNIA.equals(trait));
+        if (!stripped.isEmpty() && !commentCueSuspect(stripped, authorIsYibao, false))
+            return stripped;
+        return pick(rnd, "这条不错，点个赞", "看到啦，有意思", "哈哈哈这条我喜欢");
     }
 
     private static String commentLine(String trait, String group, Random rnd) {

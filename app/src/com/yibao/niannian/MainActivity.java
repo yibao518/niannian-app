@@ -5880,12 +5880,12 @@ public class MainActivity extends Activity {
     // 时间只在第一次见到时按原相对位置锚定并落盘，之后更新/重开都读同一个 ts，
     // 不再每次用当前时间重算，帖子不会越更新越“新”、顺序也不会漂。
     private static final Object[][] SEED_MOMENTS = {
-            {"niannian", "cat1", "今天的波点也是圆圆的。怡宝，你今天开心吗？", 1L},
+            {"niannian", "cat1", "今天的波点也是圆圆的，晒了会儿太阳，心情不错。", 1L},
             {"niannian", "cat1b", "新学了一个词：serendipity，不期而遇的美好。像你突然来找我聊天一样。", 26L},
             {"bodian", "cat2", "新唱片到了，黑白的，越听越困……", 3L},
             {"tuanzi", "cat3", "小鱼干真好吃，明天还要吃。", 25L},
             {"xiaoxiao", "cat4", "哈哈哈今天在草地上滚了三圈，耳朵里全是草。", 2L},
-            {"shuangmao", "cat5", "今晚开黑，缺一个，怡宝来不来？", 27L},
+            {"shuangmao", "cat5", "今晚开黑，缺一个，有人来吗？", 27L},
             {"yunyun", "cat6", "睡醒了……又困了……", 72L},
     };
 
@@ -6026,17 +6026,40 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /** 这只猫上一条朋友圈是否提过怡宝（念念不能每条都 cue 她）。 */
+    private boolean lastMomentCuedYibao(String contactId) {
+        JSONArray dyn = catMomentPosts();
+        for (int i = dyn.length() - 1; i >= 0; i--) {
+            JSONObject o = dyn.optJSONObject(i);
+            if (o == null || !contactId.equals(o.optString("contactId"))) continue;
+            String t = o.optString("text", "");
+            return t.contains("怡宝") || t.contains("想你")
+                    || t.contains("带你") || t.contains("给你");
+        }
+        return false;
+    }
+
     private boolean generateCatMoment(Contact c, long now) {
         Random rnd = new Random(now ^ c.id.hashCode());
         String fest = Holidays.festivalToday(now);
         boolean holidayDone = fest == null || holidayPostedToday(c.id, fest, now);
         String theme = CatMoments.pickTheme(now, rnd, holidayDone);
+        boolean niannian = CatPersona.isNiannian(c.id, c.name, c.persona, ownExtra(c));
+        boolean recentCue = niannian && lastMomentCuedYibao(c.id);
         // 偶尔分享链接：刷到她喜欢的话题，带一句为什么想起她；搜不到就正常发帖
         if (!theme.startsWith("节日:") && rnd.nextInt(100) < 25) {
             LinkShare.Share fetched = LinkShare.fetchShare(prefs, rnd);
             // 分享文案按发帖这只猫的性格说，不用通用池
             LinkShare.Share share = fetched == null ? null
                     : fetched.forCat(c.id, c.name, c.persona, ownExtra(c), rnd);
+            // 分享帖也过 cue 守卫：其他猫不硬带她，摘不干净就走正常发帖
+            if (share != null && CatPersona.momentCueSuspect(share.why, niannian, recentCue)) {
+                String stripped = CatPersona.stripCueClauses(share.why, niannian);
+                share = (!stripped.isEmpty()
+                        && !CatPersona.momentCueSuspect(stripped, niannian, recentCue))
+                        ? new LinkShare.Share(share.topic, share.title, share.url, stripped)
+                        : null;
+            }
             if (share != null) {
                 try {
                     JSONArray dyn = catMomentPosts();
@@ -6066,19 +6089,31 @@ public class MainActivity extends Activity {
                 ? CatMoments.planImage(theme, rnd) : null;
         String text = null;
         if (hasApi(c)) {
-            try {
-                String persona = personaFor(c); // 人设+补充+长期记忆+口吻+一致性
-                JSONArray h = new JSONArray();
-                JSONObject m = new JSONObject();
-                m.put("role", "user");
-                m.put("content", CatMoments.modelPrompt(theme, now, plan, displayName(c)));
-                h.put(m);
-                String out = cleanFor(c, chatAny(c, persona, h));
-                if (out != null && out.length() <= 300) text = out;
-            } catch (Exception ignored) {}
+            String persona = personaFor(c); // 人设+补充+长期记忆+口吻+一致性
+            for (int attempt = 0; attempt < 3 && text == null; attempt++) {
+                try {
+                    JSONArray h = new JSONArray();
+                    JSONObject m = new JSONObject();
+                    m.put("role", "user");
+                    m.put("content", CatMoments.modelPrompt(theme, now, plan,
+                            displayName(c), niannian, recentCue)
+                            + (attempt == 0 ? "" : "上一稿硬 cue 了怡宝被退回，"
+                                    + "这稿只自然分享你自己的日常，不要提她、不要喊话。"));
+                    h.put(m);
+                    String out = cleanFor(c, chatAny(c, persona, h));
+                    if (out == null || out.length() > 300) continue;
+                    if (!CatPersona.momentCueSuspect(out, niannian, recentCue)) {
+                        text = out;
+                    } else if (attempt == 2) {
+                        String stripped = CatPersona.stripCueClauses(out, niannian);
+                        if (!stripped.isEmpty() && !CatPersona.momentCueSuspect(
+                                stripped, niannian, recentCue)) text = stripped;
+                    }
+                } catch (Exception ignored) { break; }
+            }
         }
         if (text == null) text = CatMoments.localText(c.id, c.name, c.persona,
-                ownExtra(c), theme, rnd, plan);
+                ownExtra(c), theme, rnd, plan, recentCue);
         String id = "cm_" + c.id + "_" + now;
         String imageFile = "";
         if (plan != null) {
@@ -13168,7 +13203,7 @@ public class MainActivity extends Activity {
         addToggle(dsh, "边聊边记（自动提炼新事实进长期记忆）", "lab_auto_memory");
         if (!prefs.contains("lab_proactive"))
             prefs.edit().putBoolean("lab_proactive", true).apply();
-        addToggle(dsh, "小猫主动消息（白天念念最黏约12条、其他小猫轮流约4条，晕晕白天睡懒觉；深夜念念和晕晕陪你聊；塔罗计划到点没打开 App 也会发消息并弹通知）", "lab_proactive");
+        addToggle(dsh, "小猫主动消息（间隔严格按塔罗抽牌，约40分钟到4.5小时，稀疏自然不扎堆；塔罗计划到点没打开 App 也会发消息并弹通知）", "lab_proactive");
         TextView tarotPlan = tv("塔罗计划：" + ProactiveReceiver.tarotPlanSummary(prefs)
                 + "。每次聊完她自己抽牌定下次时间和内容方向，结合你们刚聊的和她的作息作业喜好，到点直接发，没打开 App 也弹通知提示。", 13, GREY, false);
         tarotPlan.setPadding(0, dp(8), 0, 0);
@@ -14829,22 +14864,33 @@ public class MainActivity extends Activity {
         String theme = themeForPost(postId);
         String text = null;
         if (hasApi(commenter)) {
-            try {
-                String persona = personaFor(commenter); // 人设+补充+长期记忆+口吻+一致性
-                Contact author = contactById(authorId);
-                String authorName = author == null ? "怡宝" : displayName(author);
-                JSONArray h = new JSONArray();
-                JSONObject msg = new JSONObject();
-                msg.put("role", "user");
-                msg.put("content", CatMoments.commentPrompt(authorName, displayName(commenter), theme, postText, replyTo));
-                h.put(msg);
-                String out = cleanFor(commenter, chatAny(commenter, persona, h));
-                // 防认错人：作者不是怡宝且不是回复怡宝时，评论里不许称呼怡宝
-                if (out != null && replyTo == null && !"yibao".equals(authorId)
-                        && out.contains("怡宝"))
-                    out = out.replace("怡宝", authorName);
-                if (out != null && out.length() <= 120) text = out;
-            } catch (Exception ignored) {}
+            String persona = personaFor(commenter); // 人设+补充+长期记忆+口吻+一致性
+            Contact author = contactById(authorId);
+            String authorName = author == null ? "怡宝" : displayName(author);
+            boolean authorIsYibao = "yibao".equals(authorId);
+            for (int attempt = 0; attempt < 3 && text == null; attempt++) {
+                try {
+                    JSONArray h = new JSONArray();
+                    JSONObject msg = new JSONObject();
+                    msg.put("role", "user");
+                    msg.put("content", CatMoments.commentPrompt(authorName,
+                            displayName(commenter), theme, postText, replyTo)
+                            + (attempt == 0 ? "" : "上一稿围着怡宝转被退回，"
+                                    + "这稿自然接作者的话，不要提怡宝、不要喊话。"));
+                    h.put(msg);
+                    String out = cleanFor(commenter, chatAny(commenter, persona, h));
+                    if (out == null || out.length() > 120) continue;
+                    if (!CatPersona.commentCueSuspect(out, authorIsYibao, replyTo != null)) {
+                        text = out;
+                    } else if (attempt == 2) {
+                        boolean nn = CatPersona.isNiannian(commenter.id, commenter.name,
+                                commenter.persona, ownExtra(commenter));
+                        String stripped = CatPersona.stripCueClauses(out, nn);
+                        if (!stripped.isEmpty() && !CatPersona.commentCueSuspect(
+                                stripped, authorIsYibao, replyTo != null)) text = stripped;
+                    }
+                } catch (Exception ignored) { break; }
+            }
         }
         if (text == null) {
             Random rnd = new Random((postId + commenter.id + (replyTo == null ? "" : replyTo)).hashCode());

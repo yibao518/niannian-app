@@ -295,22 +295,24 @@ public class ProactiveReceiver extends BroadcastReceiver {
             "侍从","骑士","王后","国王"};
 
     /**
-     * 牌面→间隔分钟（严格只由牌决定，不因昼夜/上课压缩或推迟）：
-     * 大牌 25+(序号*37 mod 96)=25-120 分钟；小牌花色基调（权杖20/圣杯35/宝剑45/星币60）
-     * +点数*4（侍从11/骑士12/王后13/国王14）；逆位 ×1.25+10；钳制 20-180 分钟。
+     * 牌面→间隔分钟（严格只由牌决定，昼夜同牌同间隔，不因上课压缩或推迟）：
+     * v8.01 怡宝说间隔久一点也没事，整体拉长约 1.75 倍、宁可稀疏不要扎堆：
+     * 大牌 45+(序号*53 mod 166)=45-210 分钟；小牌花色基调（权杖35/圣杯55/宝剑70/星币95）
+     * +点数*7（侍从11/骑士12/王后13/国王14）=42-193 分钟；
+     * 逆位 ×1.25+15；钳制 40-270 分钟（下限约40分钟、上限约4.5小时）。
      */
     static int tarotMinutes(int cardIndex, boolean reversed, boolean nightActive) {
         int mins;
         if (cardIndex < 22) {
-            mins = 25 + (cardIndex * 37) % 96;
+            mins = 45 + (cardIndex * 53) % 166;
         } else {
             int minor = cardIndex - 22;
             int suit = minor / 14, rank = minor % 14 + 1;
-            int[] suitBase = {20, 35, 45, 60};
-            mins = suitBase[suit] + rank * 4;
+            int[] suitBase = {35, 55, 70, 95};
+            mins = suitBase[suit] + rank * 7;
         }
-        if (reversed) mins = mins * 5 / 4 + 10;
-        return Math.max(20, Math.min(180, mins));
+        if (reversed) mins = mins * 5 / 4 + 15;
+        return Math.max(40, Math.min(270, mins));
     }
 
     /** 是否到点（提前触发不许发）。 */
