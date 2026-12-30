@@ -9990,12 +9990,13 @@ public class MainActivity extends Activity {
         bubble.addView(durTv);
 
         // 转文字完整显示：深色文字 + 不透明圆角底，主题深色图案盖不住；
-        // 固定宽度强制换行，不被气泡宽度挤成半句
+        // 宽度按字数自适应（短句框短），上限屏幕 70%，超长才换行，原文不截断
         final TextView transcript = tv(CatPersona.transcriptDisplay(text, dur), 14, TEXT, false);
         transcript.setPadding(dp(10), dp(8), dp(10), dp(8));
         transcript.setBackground(round(Color.argb(242, 255, 255, 255), 10));
+        transcript.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.70f));
         LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(
-                dp(262), ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         trp.topMargin = dp(5);
         transcript.setLayoutParams(trp);
         transcript.setSingleLine(false);
