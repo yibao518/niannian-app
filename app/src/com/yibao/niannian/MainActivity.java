@@ -5380,11 +5380,13 @@ public class MainActivity extends Activity {
             badge.setLayoutParams(bp);
             avatarWrap.addView(badge);
         }
-        // 头像区单独处理：点头像进资料页（群进群信息），不进会话、不标已读；
-        // 左滑已展开时点头像先收起，和点行其余区域一致。长按仍弹列表菜单。
+        // 聊天列表点头像和点整行一致，直接进会话（怡宝 12-31 13:07 反馈）；
+        // 不看大图、不进主页。通讯录/朋友圈/聊天内头像进主页的行为不变。
+        // 左滑已展开时点头像先收起。长按仍弹列表菜单。
+        rowAvatar.setContentDescription(displayName(c) + "的头像，点击进入会话");
         View.OnClickListener avatarClick = v -> {
             if (openSwipeContent != null) { closeOpenSwipe(); return; }
-            openProfileFrom(c, "chatlist");
+            openChat(c);
         };
         avatarWrap.setClickable(true);
         avatarWrap.setOnClickListener(avatarClick);
@@ -5951,7 +5953,7 @@ public class MainActivity extends Activity {
         if (glassTheme()) { row.setBackground(glassInset(16, 200, 12, 3)); row.setElevation(dp(2)); }
         row.setPadding(dp(glassTheme() ? 26 : 14), dp(8), dp(glassTheme() ? 26 : 14), dp(8));
         ImageView simpleAvatar = avatarView(c, 48);
-        // 联系人页面点头像进该联系人主页/资料页（群进群信息），与聊天列表一致
+        // 联系人页面点头像进该联系人主页/资料页（群进群信息）；聊天列表点头像进会话，两处不同
         simpleAvatar.setOnClickListener(v -> openProfileFrom(c,
                 "search".equals(screen) ? "search" : "contacts"));
         row.addView(simpleAvatar);
