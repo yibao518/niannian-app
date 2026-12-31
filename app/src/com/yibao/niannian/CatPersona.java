@@ -416,6 +416,69 @@ final class CatPersona {
         return out.toString().trim();
     }
 
+
+    /** 残句收尾：模型截断/清洗删句后句尾悬空单字半句（如「…到手了。我」）
+     *  直接摘掉残尾，只留完整句；正常短回复（嗯/好呀）不动。 */
+    static String fixDanglingTail(String text) {
+        if (text == null) return null;
+        StringBuilder out = new StringBuilder();
+        for (String rawLine : text.split("\n")) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) continue;
+            // 行尾悬空连接词/代词/助词：整段残尾摘掉
+            line = line.replaceAll("[，,、；;：:]\\s*$", "");
+            int lastEnd = Math.max(line.lastIndexOf('。'),
+                    Math.max(line.lastIndexOf('！'), line.lastIndexOf('？')));
+            if (lastEnd >= 0 && lastEnd < line.length() - 1) {
+                String tail = line.substring(lastEnd + 1).trim();
+                String bare = tail.replaceAll("[\\s，。！？、…~～.!?]", "");
+                boolean dangling = bare.length() <= 8 && (
+                        bare.matches("^(我|你|他|她|它|我们|你们|然后|而且|但是|不过|所以|因为|就是|那个|这个|我先|我想|我要|我去|我来|等我|还有|另外|对了|其实|反正|总之|比如|比如说).*")
+                        || bare.matches(".*(我|你|他|她|的|了|呢|吧|啊|呀|嘛|和|跟|把|被|在|到|去|来)$")
+                                && bare.length() <= 4);
+                if (dangling) line = line.substring(0, lastEnd + 1);
+            } else if (lastEnd < 0) {
+                // 整行无句号且以悬空词结尾、又不像完整短句：补句号前先摘悬空尾
+                String bare = line.replaceAll("[\\s…~～]", "");
+                if (bare.length() > 4 && bare.matches(".*(然后|而且|但是|所以|因为|就是|那个|这个|我先|我想)$"))
+                    line = line.replaceAll("[，,、]?(然后|而且|但是|所以|因为|就是|那个|这个|我先|我想)\\s*$", "") + "。";
+            }
+            if (out.length() > 0) out.append("\n");
+            out.append(line);
+        }
+        return out.toString().trim();
+    }
+
+    /** 表情包多样回应：按表情名情绪选池，避开最近说过的，绝不固定一句。 */
+    static String stickerReply(String stickerName, java.util.List<String> recent,
+                               int hour, Random rnd) {
+        String n = stickerName == null ? "" : stickerName;
+        String[] pool;
+        if (has(n, "委屈", "哭", "难过", "伤心", "可怜", "emo"))
+            pool = new String[]{"怎么委屈巴巴的，谁惹你了", "过来，我抱一下", "不哭不哭，我在呢", "这个小表情看得我心软", "说说，谁欺负你了"};
+        else if (has(n, "爱心", "心动", "喜欢", "亲", "抱", "贴贴", "想你"))
+            pool = new String[]{"收到啦，心跳漏了一拍", "贴贴，我也想你", "这个我喜欢，再发一个", "被你撩到了，负责一下", "抱住不撒手了"};
+        else if (has(n, "困", "睡", "晚安", "累"))
+            pool = new String[]{"困成这样啦", "去眯一会儿，我守着你", "眼皮都打架了吧", "累了就靠我一下"};
+        else if (has(n, "生气", "怒", "哼", "傲娇", "无语", "白眼"))
+            pool = new String[]{"哼什么哼，我哄你", "气鼓鼓的也好可爱", "谁惹你生气了，我去说他", "别气别气，摸摸头"};
+        else if (has(n, "开心", "笑", "哈哈", "卖萌", "星星眼", "乖"))
+            pool = new String[]{"笑成这样，有什么好事", "你开心我就开心", "这个表情跟你现在一模一样吧", "被你萌到了", "哈哈哈我也跟着笑了"};
+        else if (hour >= 23 || hour < 5)
+            pool = new String[]{"大半夜发这个，睡不着呀", "还没睡呢，小夜猫子", "这个点发我，是想我了", "陪你一会儿，困了就睡"};
+        else
+            pool = new String[]{"哈哈哈这个好逗", "你哪来这么多表情", "这个我没见过，新的？", "发这个是想说什么呀", "懂了懂了，我接住啦", "你今天心情不错嘛", "这个表情太你了", "再发一个我看看"};
+        java.util.List<String> fresh = new java.util.ArrayList<>();
+        for (String cand : pool) {
+            boolean used = false;
+            if (recent != null) for (String r : recent)
+                if (r != null && r.contains(cand)) { used = true; break; }
+            if (!used) fresh.add(cand);
+        }
+        if (fresh.isEmpty()) fresh.addAll(java.util.Arrays.asList(pool));
+        return fresh.get(rnd.nextInt(fresh.size())) + "。";
+    }
+
     static String cleanGrammar(String text) {
         if (text == null) return null;
         String t = stripStiffClauses(text);
@@ -489,7 +552,7 @@ final class CatPersona {
             if (out.length() > 0) out.append("\n");
             out.append(line);
         }
-        return out.toString().trim();
+        return fixDanglingTail(out.toString().trim());
     }
 
     /**

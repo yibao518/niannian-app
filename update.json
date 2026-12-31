@@ -1,1 +1,1 @@
-{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.10：提问只抽1张牌定答案和语气，后续不改口；同个选择/是非问题记住答案不翻供，重新抽才换；陈述句不再误判成提问，爱我吗这类会明确答；念念防重复清干净，不再被守卫逼出怪话；硬守卫重试耗尽落本地不发坏回复。覆盖安装，记录不丢，不要卸载。", "versionCode": 171, "versionName": "8.10"}
+{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.11：回复句尾悬空残句自动摘掉，不再以单个我字半句结尾；发给念念表情包不再固定回同一句，按表情情绪多样自然回应。覆盖安装，记录不丢，不要卸载。", "versionCode": 172, "versionName": "8.11"}

@@ -7836,7 +7836,7 @@ public class MainActivity extends Activity {
             synchronized (replyLock(c.id)) {
                 JSONArray ctx = contextUpTo(c.id, sentIndex, sentTime);
                 try { reply = hasApi() ? callApi(c, ctx) : localReply(c, "表情包", ctx); }
-                catch (Exception e) { reply = "这个表情好可爱，我先存下了。"; }
+                catch (Exception e) { reply = CatPersona.stickerReply("", recentAssistantOf(ctx), java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY), new Random()); }
                 deliverPaced(c, reply, typing, null);
             }
         }).start();
@@ -8283,7 +8283,9 @@ public class MainActivity extends Activity {
                 try {
                     reply = hasApi() ? callApi(c, ctx) : localReply(c, "表情包", ctx);
                 } catch (Exception e) {
-                    reply = "这个表情好可爱，我先存下了。";
+                    reply = CatPersona.stickerReply("", recentAssistantOf(ctx),
+                            java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+                            new Random());
                 }
                 deliverPaced(c, reply, typing, null);
             }
@@ -11738,10 +11740,15 @@ public class MainActivity extends Activity {
             return opening + "哇，拍得真好看！我盯着看了好一会儿呢。";
         if (t.equals("视频"))
             return opening + "视频收到啦，我看封面就觉得有意思，快跟我讲讲里面发生了什么。";
-        if (t.equals("表情包"))
-            return opening + (hour >= 23 || hour < 5
-                    ? "这个表情好可爱。都这么晚啦，你还不困呀？"
-                    : "这个表情好可爱，我先存下了。");
+        if (t.equals("表情包")) {
+            String stkName = "";
+            java.util.regex.Matcher sm2 = java.util.regex.Pattern
+                    .compile("\\[表情包:([^\\]]+)\\]")
+                    .matcher(lastUserText(history));
+            if (sm2.find()) stkName = sm2.group(1);
+            return opening + CatPersona.stickerReply(stkName,
+                    recentAssistantOf(history), hour, new Random());
+        }
         if (t.contains("无畏契约") || t.contains("valorant"))
             return opening + "无畏契约！你最近玩哪个英雄呀？我觉得你打残局的时候肯定特别冷静。";
         if (t.contains("罗小黑") || t.contains("小黑"))
@@ -14287,6 +14294,10 @@ public class MainActivity extends Activity {
         // 念念单聊防重复清干净：不拼 forbiddenPrompt 禁重清单
         if (!isNiannian(c))
             persona += CatPersona.forbiddenPrompt(null, lastUser);
+        if (lastUser != null && lastUser.contains("[表情包:"))
+            persona += "\n她刚发了一个表情包。按表情的情绪自然接一句，"
+                    + "可短可逗、带一点你的反应，不许说这个表情好可爱我先存下了，"
+                    + "不许每次都同一句。";
         if (CatPersona.isNicknameCall(lastUser))
             persona += "\n她这句只是叫你的称呼，没在讲事情。你要自然应声"
                     + "（在呢/怎么啦/想我啦这类），不许夸她讲事情认真、"
