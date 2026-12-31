@@ -1084,7 +1084,9 @@ public class ProactiveReceiver extends BroadcastReceiver {
                 + "不查岗不控制她，她不回也没关系。"
                 + TimeSense.proactivePrompt(now, lastTime)
                 + (extraPrompt == null ? "" : extraPrompt)
-                + CatPersona.antiRepeatPrompt(recentAssistant(prefs, historyId))
+                // 念念主动消息防重复清干净：不拼 antiRepeatPrompt
+                + (CatPersona.NIANNIA.equals(trait) ? ""
+                        : CatPersona.antiRepeatPrompt(recentAssistant(prefs, historyId)))
                 + shortTermPrompt(prefs, historyId, baseName);
         // 带最近几条并标发送时间：昨天的话题只能问后续，不能当今天继续。
         JSONArray hist = new JSONArray();
@@ -1124,12 +1126,20 @@ public class ProactiveReceiver extends BroadcastReceiver {
                         || cleaned.contains("牌面"))) return null;
         java.util.List<String> recentForGuard = recentAssistant(prefs, historyId);
         java.util.List<String> recentPro = recentProactive(prefs, historyId);
-        if (cleaned != null && (CatPersona.isRepeatOfRecent(cleaned, recentForGuard)
-                || CatPersona.tooSimilar(cleaned, recentForGuard)
-                || CatPersona.templateRepeat(cleaned, recentPro, true)
-                || CatPersona.templateRepeat(cleaned, recentForGuard, false)
-                || CatPersona.presumptionSuspect(cleaned,
-                        recentUserContext(prefs, historyId)))) return null;
+        // 念念主动消息只留硬守卫：预设她状态、答非所问（听故事模板/
+        // 无关场景）；防重复/模板重复守卫对念念清干净，不逼怪话。
+        // 其他联系人保留原防重复守卫。
+        boolean niannian = CatPersona.NIANNIA.equals(trait);
+        String recentUser = recentUserContext(prefs, historyId);
+        if (cleaned != null && (niannian
+                ? CatPersona.presumptionSuspect(cleaned, recentUser)
+                        || CatPersona.relevanceSuspect(cleaned, "", "")
+                : CatPersona.isRepeatOfRecent(cleaned, recentForGuard)
+                        || CatPersona.tooSimilar(cleaned, recentForGuard)
+                        || CatPersona.templateRepeat(cleaned, recentPro, true)
+                        || CatPersona.templateRepeat(cleaned, recentForGuard, false)
+                        || CatPersona.presumptionSuspect(cleaned, recentUser)))
+            return null;
         return cleaned == null ? null
                 : CatPersona.stripRecentStickers(cleaned, recentForGuard);
     }

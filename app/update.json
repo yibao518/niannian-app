@@ -1,1 +1,1 @@
-{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.09：语音转文字的文本框按字数来了——短句框就短、长句才变宽，超长到屏幕七成宽才换行，不再固定一长条。深色文字加不透明底保留，主题图案盖不住，原文完整不截断。覆盖安装，记录不丢，不要卸载。", "versionCode": 170, "versionName": "8.09"}
+{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.10：提问只抽1张牌定答案和语气，后续不改口；同个选择/是非问题记住答案不翻供，重新抽才换；陈述句不再误判成提问，爱我吗这类会明确答；念念防重复清干净，不再被守卫逼出怪话；硬守卫重试耗尽落本地不发坏回复。覆盖安装，记录不丢，不要卸载。", "versionCode": 171, "versionName": "8.10"}

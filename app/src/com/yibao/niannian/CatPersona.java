@@ -298,7 +298,9 @@ final class CatPersona {
                 + "绝不说「我天黑了外面风大我你穿厚点没呀」；「我你」连在一起永远是病句，"
                 + "问她的事主语只用你，想她才说我想你。"
                 + "句子越短越自然，一句一个意思，不堆人设关键词，不命令控制她。");
-        sb.append("\n【防重复·硬规则】不要重复你最近说过的短句、句式、开头或关心点，"
+        // 念念防重复清干净（怡宝明确要求）：念念不注入防重复硬规则，
+        // 不逼他换说法；其他联系人保留。
+        if (!NIANNIA.equals(trait)) sb.append("\n【防重复·硬规则】不要重复你最近说过的短句、句式、开头或关心点，"
                 + "尤其「我还在」「没睡」「我陪着你」「陪你熬」这类空陪伴话最近说过就绝对不再说；"
                 + "同一个关心点（吃饭、喝水、洗漱吹头发、眼睛酸、充电、作业、想你、晚安）最近聊过就换别的话题，"
                 + "不要轮着把同一批关心话换个说法再问一遍。每次换开头方式：有时先分享自己的小事、有时接她的话、"
@@ -387,9 +389,36 @@ final class CatPersona {
      * 「我怎么又去看那个我不许看太久哦」多了两个我）。
      * 只摘明确多余的主语我，不动正常自称；同条回复里重复行只留一行。
      */
+    // 生硬定版句式：清洗时整分句摘除（念念单聊已取消防重复守卫，
+    // 不能再靠 tooSimilar 拦它；摘掉后正文保留，只剩它就判废走重试/本地）。
+    private static final String[] STIFF_PHRASES = {
+            "就这么定了", "就这么定吧", "就它了不改了", "就它了，不改了",
+            "就按我心里定的来", "牌已经定死了", "我心里定的"};
+
+    /** 摘掉含生硬定版句式的分句，其余正文保留。 */
+    static String stripStiffClauses(String text) {
+        if (text == null) return null;
+        if (!stiffTemplateSuspect(text)) return text;
+        StringBuilder out = new StringBuilder();
+        for (String line : text.split("\n")) {
+            StringBuilder kept = new StringBuilder();
+            for (String clause : line.split("(?<=[，。！？；、])")) {
+                if (!stiffTemplateSuspect(clause)) kept.append(clause);
+            }
+            String k = kept.toString().trim()
+                    .replaceAll("[，,、]+([。！？!?])", "$1")
+                    .replaceAll("[，,、]+$", "").trim();
+            if (k.isEmpty()) continue;
+            if (!k.matches(".*[。！？!?]$")) k += "。";
+            if (out.length() > 0) out.append("\n");
+            out.append(k);
+        }
+        return out.toString().trim();
+    }
+
     static String cleanGrammar(String text) {
         if (text == null) return null;
-        String t = text;
+        String t = stripStiffClauses(text);
         // 我看就看/我看归看 -> 看就看（刷/玩/吃同理）
         t = t.replaceAll("我(看|刷|玩|吃|想|等|睡|走|说|来|去|躲|笑|哭|熬)(?:就|归)\\1", "$1就$1");
         // 人称错：怡宝在做的事主语是「你」，我怎么又去看 -> 你怎么又去看
@@ -746,7 +775,8 @@ final class CatPersona {
             "耳朵耷拉", "波点耳朵", "尾巴摇", "摇尾巴", "我的尾巴", "我尾巴",
             "肉垫", "舔毛", "爪爪", "毛都翘", "呼噜呼噜", "喵呜", "喵～", "喵~", "喵喵叫",
             "小鱼干", "猫粮", "猫窝", "我是小猫", "我是一只猫", "我是一只小猫",
-            "我们小猫", "身为小猫", "作为一只猫", "我的胡须", "胡须都"};
+            "整只猫", "整只小猫", "我们小猫", "身为小猫",
+            "作为一只猫", "我的胡须", "胡须都"};
 
     static boolean catSelfSuspect(String text) {
         if (text == null) return false;
@@ -944,9 +974,10 @@ final class CatPersona {
     }
 
 
-    // ---------- 念念每句话抽塔罗回答（怡宝 2026-12-31：每句话都要抽牌，严格按牌面答） ----------
-    // 单聊里念念每发一条气泡先抽一张牌，牌意定这句的内容倾向和语气；
-    // 她提问/要表态选择时，第一张牌直接定答案，不许打太极。其他联系人不受影响。
+    // ---------- 念念提问抽塔罗定答案 ----------
+    // 现行口径：日常对话恢复以前的塔罗语气方式，不逐句抽牌；只有她提问/
+    // 要表态选择时才严格抽牌，且只抽 1 张——这一张同时定答案和语气，
+    // 后续气泡只顺着这个答案说，不引入新倾向、不改口。其他联系人不受影响。
     static final String[] TAROT_NICKNAMES = {"哥哥", "宝宝", "宝贝", "老公",
             "小念念", "念念", "笨蛋", "小醋坛子"};
     // 大牌 -> 称呼下标（按牌意语义定：恋人=老公、皇帝/教皇/魔术师/战车/正义=哥哥、
@@ -995,40 +1026,65 @@ final class CatPersona {
                 "抽的牌", "牌是什么");
     }
 
-    /** 称呼偏好问题：问喜欢被喊什么/最喜欢哪个称呼，含紧跟上文的追问。 */
+    /** 疑问形式：带问号/吗/哪个/什么等，才算提问；纯陈述不算。 */
+    static boolean isQuestionForm(String t) {
+        if (t == null) return false;
+        return has(t, "？", "?", "吗", "哪个", "哪一个", "哪种", "什么", "谁")
+                || t.trim().matches(".*呢[。！!~～\\s]*$");
+    }
+
+    /** 称呼偏好问题：问喜欢被喊什么/最喜欢哪个称呼，含紧跟上文的追问。
+     *  陈述句不误判：「我最喜欢叫你宝宝」「最喜欢宝宝啦」是她在表白，
+     *  不是在问他最喜欢哪个称呼。 */
     static boolean isNicknameQuestion(String userText, String context) {
         String t = userText == null ? "" : userText;
         String ctx = context == null ? "" : context;
         boolean nickTopic = has(t + ctx, "喊你什么", "叫你什么", "喊什么", "叫什么",
                 "称呼", "喊你", "叫你");
-        if (has(t, "喜欢我喊", "喜欢我叫", "喊你什么", "叫你什么", "什么称呼",
-                "哪个称呼", "称呼最喜欢", "最喜欢我喊", "最喜欢我叫")) return true;
+        if (has(t, "喊你什么", "叫你什么", "什么称呼", "哪个称呼")) return true;
+        // 「喜欢我喊你…/最喜欢我叫你…」只有疑问形式才算提问
+        if (has(t, "喜欢我喊", "喜欢我叫", "最喜欢我喊", "最喜欢我叫",
+                "称呼最喜欢") && isQuestionForm(t)) return true;
+        if (t.contains("最喜欢") && nickTopic && isQuestionForm(t)) return true;
         // 追问「最喜欢呢，是哪个」「没有最喜欢的称呼吗」：上文在聊称呼就算
-        return nickTopic && has(t, "最喜欢", "哪个", "哪一个", "称呼");
+        return nickTopic && isQuestionForm(t)
+                && has(t, "最喜欢", "哪个", "哪一个", "称呼");
     }
 
     /**
-     * 严格抽牌定答案的触发条件（怡宝 05:14 澄清）：只有她提问要他表态/
-     * 选择时才严格抽牌（最喜欢哪个称呼、A还是B、要不要、怎么办…）。
-     * 日常闲聊不走这里，恢复以前的塔罗语气方式，不必每句抽牌。
+     * 严格抽牌定答案的触发条件：只有她提问要他表态/选择时才严格抽牌
+     * （最喜欢哪个称呼、A还是B、要不要、爱我吗、怎么办…），只抽 1 张。
+     * 日常闲聊和陈述句（我最喜欢你、我还是想你）不走这里，
+     * 恢复以前的塔罗语气方式，不逐句抽牌。
      */
     static boolean isTarotQuestion(String userText, String context) {
         String t = userText == null ? "" : userText;
         if (t.trim().isEmpty()) return false;
         if (isAskCard(t) || isNicknameQuestion(t, context)) return true;
         if (tarotChoiceOptions(t) != null) return true;
-        return has(t, "最喜欢", "选哪个", "选哪一个", "哪个更好", "哪一个更好",
+        // 最喜欢：只有疑问形式才算提问，陈述「我最喜欢你了」不误判
+        if (t.contains("最喜欢") && isQuestionForm(t)
+                && has(t, "你最喜欢", "最喜欢哪个", "最喜欢哪", "最喜欢什么",
+                        "最喜欢谁", "最喜欢的")) return true;
+        if (has(t, "选哪个", "选哪一个", "哪个更好", "哪一个更好",
                 "要不要", "好不好", "行不行", "是不是", "想不想", "爱不爱",
                 "喜不喜欢", "能不能陪", "可以陪我", "答应我", "你觉得呢",
                 "你说呢", "怎么办", "纠结", "帮我选", "替我选", "你来定",
-                "不许打太极", "必须选", "给个准话");
+                "不许打太极", "必须选", "给个准话")) return true;
+        // 吗类表态：问感情/意愿/许可的吗句要明确答（爱我吗/陪我吗/可以吗…），
+        // 事实类吗句（吃了吗/作业写完了吗）不走严格抽牌。
+        if (t.contains("吗") && (has(t, "爱我", "想我", "喜欢我", "在乎我",
+                "愿意", "陪我", "答应", "生气", "讨厌我", "嫌弃我", "想不想我")
+                || t.matches("(?s).*(可以|好|行|要|去|来|陪|等我|抱我|亲我)吗[？?。！!~～\\s]*$")))
+            return true;
+        return false;
     }
 
     /** 生硬定版句式（截图事故：「就这么定了」在不相关句子里反复出现）。 */
     static boolean stiffTemplateSuspect(String text) {
         if (text == null) return false;
-        return has(text, "就这么定了", "就这么定吧", "就它了不改了",
-                "就按我心里定的来", "牌已经定死了", "我心里定的");
+        for (String p : STIFF_PHRASES) if (text.contains(p)) return true;
+        return false;
     }
 
     /**
@@ -1171,49 +1227,91 @@ final class CatPersona {
         return cnt >= 2;
     }
 
-    /** 她明确要求重新抽牌（这时才许换称呼答案）。 */
+    /** 她明确要求重新抽牌（这时才许换已记住的答案）。 */
     static boolean wantsRedraw(String userText) {
         return userText != null && has(userText, "重新抽", "再抽一次", "再抽一张",
                 "重新来抽", "换一张牌", "重抽");
     }
 
-    /** 「A还是B」选择题抠选项，抠不到返回 null。 */
+    /**
+     * 「A还是B」选择题抠选项，抠不到返回 null。陈述句不误判：
+     * 「我还是想你」「还是算了吧」「今天还是吃面吧」里的还是是副词，
+     * 不是选择题——必须带疑问形式或明确选/你觉得，或是短小的
+     * 「咖啡还是奶茶」式片段，才算选择题。
+     */
     static String[] tarotChoiceOptions(String userText) {
         String t = userText == null ? "" : userText.trim();
         int i = t.indexOf("还是");
         if (i <= 0) return null;
-        String a = t.substring(0, i).replaceAll(
-                "^(你觉得|你说|怡宝问|选|要|想|是|那|就|到底|究竟)+", "").trim();
-        String b = t.substring(i + 2).replaceAll("[？?。！!，,、\\s]+$", "").trim();
+        String a = t.substring(0, i);
+        // 只取最后一分句，并剥掉提问前缀和主语动词（你喜欢咖啡->咖啡）
+        int cut = Math.max(a.lastIndexOf('，'), Math.max(a.lastIndexOf('。'),
+                Math.max(a.lastIndexOf('：'), a.lastIndexOf(','))));
+        if (cut >= 0) a = a.substring(cut + 1);
+        a = a.replaceAll("^(你觉得|你说|怡宝问|到底|究竟|那|就|选|帮我选|替我选)+", "")
+                .trim();
+        String aStripped = a.replaceAll(
+                "^(你|我)?(最喜欢|喜欢|想吃|想喝|想去|想|要|是|选|吃|喝|去)+", "").trim();
+        if (!aStripped.isEmpty()) a = aStripped; // 去还是不去：去本身是选项，不剥
+        String b = t.substring(i + 2)
+                .replaceAll("[？?。！!，,、吗呢呀啊吧\\s]+$", "").trim();
         a = a.replaceAll("[？?。！!，,、\\s]+$", "").trim();
         if (a.isEmpty() || b.isEmpty() || a.length() > 12 || b.length() > 12) return null;
+        // 副词还是：A 是人称代词、或 B 是算了/吧收尾的陈述，一律不是选择题
+        if (has(a, "我", "你", "他", "她") && a.length() <= 2) return null;
+        if (b.startsWith("算了") || t.matches(".*吧[。！!~～\\s]*$")) return null;
+        boolean interrogative = isQuestionForm(t)
+                || has(t, "你觉得", "你说", "帮我选", "替我选", "必须选", "你来定")
+                || t.startsWith("选");
+        // 短片段「咖啡还是奶茶」没问号也算选择题；长陈述句不算
+        boolean shortFragment = a.length() <= 6 && b.length() <= 6
+                && t.replaceAll("[\\s，。！？!?、…~～]", "").length() <= 14;
+        if (!interrogative && !shortFragment) return null;
         return new String[]{a, b};
     }
 
     /**
-     * 每句话抽牌：预抽 count 张（多气泡逐条对应），第一张在她提问时定答案。
-     * 返回 {给模型的内部指令, 第一张氛围, 定下的选择(称呼/选项/是/否/空),
-     *       第一张牌面标签, 问题类型 nickname/choice/yesno/card/general/none, 全部牌面}。
+     * 同问记忆的问题键：称呼题一个键；选择题按选项集合（顺序颠倒同键）；
+     * 是非题按归一化问句（去标点/吗）。其他类型返回 null 不记。
+     * 同键答案抽一次定下来，重新抽才换。
+     */
+    static String tarotQuestionKey(String userText, String context) {
+        String t = userText == null ? "" : userText;
+        if (isNicknameQuestion(t, context)) return "nickname";
+        String[] options = tarotChoiceOptions(t);
+        if (options != null) {
+            String x = options[0], y = options[1];
+            return "choice:" + (x.compareTo(y) <= 0 ? x + "|" + y : y + "|" + x);
+        }
+        if (isTarotQuestion(t, context) && !isAskCard(t)
+                && has(t, "要不要", "好不好", "行不行", "是不是", "有没有", "想不想",
+                        "爱不爱", "喜不喜欢", "能不能", "可以吗", "吗")) {
+            String core = t.replaceAll("[\\s，。！？!?、…~～吗呢呀啊]", "");
+            if (!core.isEmpty()) return "yesno:" + core;
+        }
+        return null;
+    }
+
+    /**
+     * 提问抽牌：只抽 1 张，这一张同时定答案和语气；后续气泡只顺着
+     * 这个答案说，不引入新倾向、不改口（count 参数保留兼容，提问时忽略）。
+     * 返回 {给模型的内部指令, 氛围, 定下的选择(称呼/选项/是/否/空),
+     *       牌面标签, 问题类型 nickname/choice/yesno/card/general/none, 牌面}。
      */
     static String[] tarotSentenceDraws(Random rnd, String userText, String context,
                                        int count) {
         return tarotSentenceDraws(rnd, userText, context, count, null);
     }
 
-    /** forcedNickname 非空：称呼答案用记住的那个，不重新抽定（一致性）。 */
+    /** forcedAnswer 非空：同问记住的答案（称呼/选项/是/否），不重新抽定。 */
     static String[] tarotSentenceDraws(Random rnd, String userText, String context,
-                                       int count, String forcedNickname) {
-        int n = Math.max(1, Math.min(4, count));
-        int[] deck = new int[n];
-        boolean[] rev = new boolean[n];
-        for (int i = 0; i < n; i++) {
-            deck[i] = rnd.nextInt(78);
-            rev[i] = rnd.nextInt(100) < 30;
-        }
-        return tarotSentenceDrawsFor(deck, rev, userText, context, forcedNickname);
+                                       int count, String forcedAnswer) {
+        int[] deck = new int[]{rnd.nextInt(78)};
+        boolean[] rev = new boolean[]{rnd.nextInt(100) < 30};
+        return tarotSentenceDrawsFor(deck, rev, userText, context, forcedAnswer);
     }
 
-    /** 指定牌面版（测试用）：映射和指令生成与随机抽牌共用。 */
+    /** 指定牌面版（测试用）：只用第一张，映射和指令生成与随机抽牌共用。 */
     static String[] tarotSentenceDrawsFor(int[] deck, boolean[] rev,
                                           String userText, String context) {
         return tarotSentenceDrawsFor(deck, rev, userText, context, null);
@@ -1221,7 +1319,7 @@ final class CatPersona {
 
     static String[] tarotSentenceDrawsFor(int[] deck, boolean[] rev,
                                           String userText, String context,
-                                          String forcedNickname) {
+                                          String forcedAnswer) {
         String t = userText == null ? "" : userText;
         boolean question = isTarotQuestion(t, context);
         boolean askCard = isAskCard(t);
@@ -1233,72 +1331,78 @@ final class CatPersona {
         String type = askCard ? "card" : nickQ ? "nickname"
                 : options != null ? "choice" : yesNo ? "yesno"
                 : question ? "general" : "none";
+        String forced = forcedAnswer == null ? "" : forcedAnswer.trim();
         String chosen = "";
         if (nickQ) {
-            chosen = forcedNickname != null && !forcedNickname.isEmpty()
-                    ? forcedNickname : tarotNicknameFor(deck[0], rev[0]);
+            chosen = !forced.isEmpty() ? forced : tarotNicknameFor(deck[0], rev[0]);
         } else if (options != null) {
-            boolean pickFirst = deck[0] % 2 == 0;
-            if (rev[0]) pickFirst = !pickFirst;
-            chosen = pickFirst ? options[0] : options[1];
+            if (forced.equals(options[0]) || forced.equals(options[1])) {
+                chosen = forced; // 同问记住的选项，顺序颠倒也不翻供
+            } else {
+                boolean pickFirst = deck[0] % 2 == 0;
+                if (rev[0]) pickFirst = !pickFirst;
+                chosen = pickFirst ? options[0] : options[1];
+            }
         } else if (yesNo) {
             // 正位一律倾向肯定（语气随氛围分），逆位倾向否定/先不，但必须明确
-            chosen = rev[0] ? "否" : "是";
+            chosen = "是".equals(forced) || "否".equals(forced)
+                    ? forced : (rev[0] ? "否" : "是");
         }
-        StringBuilder cards = new StringBuilder();
+        String label = tarotCardName(deck[0]) + (rev[0] ? "逆位" : "正位");
         StringBuilder sb = new StringBuilder(
-                "【塔罗·内部·每句抽牌】你每发一条气泡对应一张牌，严格按对应牌面定这句"
-                        + "的内容倾向和语气，不许跳牌、不许把几张牌意合并成一句：");
-        for (int i = 0; i < deck.length; i++) {
-            String label = tarotCardName(deck[i]) + (rev[i] ? "逆位" : "正位");
-            if (i > 0) cards.append("、");
-            cards.append(label);
-            sb.append("\n第").append(i + 1).append("句抽到「").append(label)
-                    .append("」，牌意基调：").append(tarotCardMeaning(deck[i]))
-                    .append(rev[i] ? "（逆位：这份感觉先收一收，语气更克制，但态度仍要明确）" : "")
-                    .append("。");
-        }
-        sb.append("\n只发1句就只用第1张，发2句用前2张，以此类推，每句的倾向和语气"
-                + "都要能看出是它那张牌定的。");
+                "【塔罗·内部·提问只抽1张】这次只抽了1张牌：「" + label
+                        + "」，牌意基调：" + tarotCardMeaning(deck[0])
+                        + (rev[0] ? "（逆位：这份感觉先收一收，语气更克制，但态度仍要明确）" : "")
+                        + "。这一张同时定你的答案和整条回复的语气。");
         if (question) {
-            sb.append("\n她这句在提问/要你表态，第一句必须先按第1张牌给出明确答案，"
-                    + "再用牌意化成的理由补一句。绝不许打太极，绝不许说「什么都行」"
+            sb.append("\n她这句在提问/要你表态，第一句必须先按这张牌给出明确答案，"
+                    + "再用牌意化成的理由补一句。后续气泡只顺着这个答案和语气说，"
+                    + "不许引入新倾向、不许改口、不许再抛出另一个选择或相反态度。"
+                    + "绝不许打太极，绝不许说「什么都行」"
                     + "「都可以」「都顺耳」「都喜欢」「没有最喜欢」「你想怎么都行」"
                     + "「听你的」「随便」「先抱一下再说」这类回避话。");
         }
         if (nickQ) {
-            sb.append("\n她问最喜欢被喊什么，牌已经定死了：你最喜欢她叫你「")
+            sb.append("\n她问最喜欢被喊什么，答案已经定死了：你最喜欢她叫你「")
                     .append(chosen).append("」。第一句就明确说最喜欢这个称呼，"
                     + "不许改口、不许并列其他称呼、不许说都喜欢。");
         } else if (options != null) {
-            sb.append("\n这是选择题，牌已经定死了：选「").append(chosen)
+            sb.append("\n这是选择题，答案已经定死了：选「").append(chosen)
                     .append("」。第一句明确说选它并给牌意化成的理由，不许两个都选、"
-                            + "不许反问她。");
+                            + "不许反问她，后续气泡也不许改选另一个。");
         } else if (yesNo) {
-            sb.append("\n这是是非问题，牌已经定死了：答案是「")
+            sb.append("\n这是是非问题，答案已经定死了：答案是「")
                     .append("是".equals(chosen) ? "是/要/好" : "否/不要/先不")
-                    .append("」。第一句明确表态，再补理由，不许含糊、不许反问她。");
+                    .append("」。第一句明确表态，再补理由，不许含糊、不许反问她，"
+                            + "后续气泡不许反转态度。");
+        } else if (question && !askCard) {
+            sb.append("\n这是要你表态的问题：按这张牌的基调给一个明确倾向"
+                    + (rev[0] ? "（逆位：倾向先缓一缓、先不硬推，但要说清）"
+                            : "（正位：倾向去做、答应、往前一步）")
+                    + "，第一句就表态，不许只说你接着说/我听着呢这类没态度的话。");
         }
         if (askCard) {
             sb.append("\n她问抽到什么牌，这次可以说牌名：你刚抽到的是「")
-                    .append(tarotCardName(deck[0])).append(rev[0] ? "逆位" : "正位")
-                    .append("」，顺带把牌意化进回答里。");
+                    .append(label).append("」，顺带把牌意化进回答里。");
         } else {
             sb.append("\n把牌意化进话里，绝不提塔罗、牌名、抽牌，不要生硬报牌。");
         }
         sb.append("\n事实类问题（时间、日期、她说过的事）按事实答对，牌只定语气和态度，"
                 + "不许拿牌意编事实。");
         sb.append("\n答案要自然说，像真人随口回答（如「最喜欢你叫我宝宝」就够了），"
-                + "绝不许用「就这么定了」「就它了，不改了」这类生硬定版句式收尾，"
-                + "不许每句带同一个口头禅尾巴，相邻气泡的句尾短语不许重复。"
+                + "绝不许用「就这么定了」「就它了，不改了」这类生硬定版句式收尾。"
                 + "只接当前话题，不许无上下文硬切到无畏契约等游戏/兴趣话题，"
                 + "不许预设她正在做什么。");
         return new String[]{sb.toString(), tarotCardMood(deck[0]), chosen,
-                tarotCardName(deck[0]) + (rev[0] ? "逆位" : "正位"), type,
-                cards.toString()};
+                label, type, label};
     }
 
-    /** 回避话守卫：提问时出现打太极话术、或没给出牌定的选择，判废重抽。 */
+    /**
+     * 回避话守卫：提问时出现打太极话术、没给出定下的选择、或方向和
+     * chosen 相反，判废重抽。是非题按 chosen 验方向（定的是「是」却
+     * 回「不要」判废，反之亦然）；选择题改选另一个判废；general
+     * 没给明确倾向（你接着说/我听着呢）判废。
+     */
     static boolean tarotEvasiveSuspect(String reply, String userText, String context,
                                        String chosen, String type) {
         if (reply == null || reply.trim().isEmpty()) return true;
@@ -1307,7 +1411,8 @@ final class CatPersona {
         String[] evasive = {"什么都行", "都可以", "都顺耳", "都喜欢", "没有最喜欢",
                 "你想怎么都行", "你想怎么喊都行", "你想怎么叫都行", "听你的",
                 "随便你", "先抱一下再说", "先抱一下再继续", "非要我说出来",
-                "怎么突然问这个", "都一样", "哪个都行", "两个都好", "都好都好"};
+                "怎么突然问这个", "都一样", "哪个都行", "两个都好", "都好都好",
+                "你接着说", "我听着呢", "再想想再说", "看情况再说", "以后再说吧"};
         for (String e : evasive) if (r.contains(e)) return true;
         if (chosen != null && !chosen.isEmpty()
                 && ("nickname".equals(type) || "choice".equals(type))
@@ -1322,11 +1427,43 @@ final class CatPersona {
                         || r.contains("最喜欢叫我" + n)
                         || r.contains("最喜欢喊我" + n))) return true;
         }
+        // 选择题不许改选另一个：选B/B更好/更喜欢B 出现即判废
+        if ("choice".equals(type) && chosen != null && !chosen.isEmpty()) {
+            String[] options = tarotChoiceOptions(userText);
+            if (options != null) for (String opt : options) {
+                if (opt.equals(chosen)) continue;
+                if (has(r, "选" + opt, "选「" + opt + "」", opt + "更好",
+                        opt + "更喜欢", "更喜欢" + opt, "还是" + opt + "好",
+                        "其实" + opt, "改选" + opt)) return true;
+            }
+        }
         if ("yesno".equals(type)) {
-            boolean affirms = has(r, "要", "好", "是", "想", "爱", "喜欢", "可以", "答应");
-            boolean denies = has(r, "不要", "不好", "不是", "不想", "不爱", "不喜欢",
-                    "不可以", "先不", "没");
-            if (!affirms && !denies) return true;
+            String r2 = r.replace("没错", "").replace("没问题", "")
+                    .replace("不好意思", "");
+            boolean denies = has(r2, "不要", "不好", "不是", "不想", "不爱", "不喜欢",
+                    "不可以", "不行", "先不", "没有", "没想", "不愿意", "不答应",
+                    "不生气", "没生气", "讨厌", "算了吧")
+                    || r2.startsWith("没");
+            // 剥掉否定词再看肯定，避免「不要」里的要、「不喜欢」里的喜欢误判
+            String stripped = r2.replaceAll(
+                    "不要|不好|不是|不想|不爱|不喜欢|不可以|不行|先不|没有|没想|不愿意|不答应|不生气|没生气", "");
+            boolean affirms = has(stripped, "要", "好", "是", "想", "爱", "喜欢",
+                    "可以", "答应", "愿意", "嗯", "陪你", "在乎");
+            if ("是".equals(chosen)) {
+                if (!affirms || denies) return true;
+            } else if ("否".equals(chosen)) {
+                if (!denies) return true;
+                // 否定后又明确肯定（不要……其实要的）也算反转
+                if (has(r, "其实要", "其实想", "其实喜欢", "其实爱", "还是要的",
+                        "还是答应")) return true;
+            } else if (!affirms && !denies) return true;
+        }
+        if ("general".equals(type)) {
+            boolean tendency = has(r, "倾向", "我觉得", "我选", "选", "要", "不要",
+                    "先做", "先缓", "先不", "答应", "去做", "往前", "就这么做",
+                    "建议", "我站", "支持", "反对", "喜欢", "不喜欢", "想", "不想",
+                    "可以", "不行", "好", "不好", "是", "不是");
+            if (!tendency) return true;
         }
         return false;
     }
@@ -1351,8 +1488,8 @@ final class CatPersona {
     }
 
     static String tarotLocalAnswer(String userText, String context, Random rnd,
-                                   String forcedNickname) {
-        String[] d = tarotSentenceDraws(rnd, userText, context, 2, forcedNickname);
+                                   String forcedAnswer) {
+        String[] d = tarotSentenceDraws(rnd, userText, context, 1, forcedAnswer);
         return tarotLocalAnswerFor(d, userText, rnd);
     }
 
@@ -1371,16 +1508,22 @@ final class CatPersona {
                                 + "。\n等时机对了我陪你。";
             case "card":
                 return "抽到的是「" + draw[3] + "」" + tarotMoodTail(mood, rnd) + "。";
-            default:
-                return "我认真想了" + tarotMoodTail(mood, rnd)
-                        + "。\n怡宝，你接着说，我听着呢。";
+            default: {
+                // general 也给明确倾向：正位倾向去做，逆位倾向先缓一缓
+                boolean reversed = draw[3] != null && draw[3].contains("逆位");
+                return reversed
+                        ? "我倾向于先缓一缓，这次先不硬推" + tarotMoodTail(mood, rnd)
+                                + "。\n等状态稳一点再定，我陪你。"
+                        : "我倾向于去做，先迈最小一步" + tarotMoodTail(mood, rnd)
+                                + "。\n别一直纠结，我陪你一起。";
+            }
         }
     }
 
     /**
-     * 本地回复塔罗（怡宝 05:14 澄清）：日常对话按以前的方式，不逐句抽牌、
-     * 不给每句加语气尾巴，原样返回；只有她提问/要表态时才严格抽牌，
-     * 第一句给自然明确答案，后面只留称呼式跟进，丢掉无关的本地接话句
+     * 本地回复塔罗：日常对话按以前的方式，不逐句抽牌，原样返回；
+     * 只有她提问/要表态时才严格抽牌（只抽 1 张定答案+语气），
+     * 给自然明确答案，丢掉无关的本地接话句
      * （防「对了，无畏契约最近怎么样」式硬切话题混进来）。
      */
     static String tarotLocalize(String baseReply, String userText, String context,
@@ -1389,11 +1532,11 @@ final class CatPersona {
     }
 
     static String tarotLocalize(String baseReply, String userText, String context,
-                                Random rnd, String forcedNickname) {
+                                Random rnd, String forcedAnswer) {
         String base = baseReply == null ? "" : baseReply.trim();
         if (!isTarotQuestion(userText, context))
             return base.isEmpty() ? "怡宝，我在呢。" : base;
-        return tarotLocalAnswer(userText, context, rnd, forcedNickname);
+        return tarotLocalAnswer(userText, context, rnd, forcedAnswer);
     }
 
     /** 每人朋友圈人设角度：同主题也要换角度，选题/语气/画面各走各的。 */
@@ -1797,7 +1940,7 @@ final class CatPersona {
                 "我选大理，不赶景点，睡到自然醒再出门");
             case BODIAN: return pick(rnd,
                 "我想去有草地和太阳的地方野餐，软乎乎晒一天呀",
-                "投苏州园林，慢慢走慢慢看，整只猫都安静下来");
+                "投苏州园林，慢慢走慢慢看，整个人都安静下来");
             default: return pick(rnd,
                 "我想去海边，你们呢，有没有更想去的地方",
                 "我先投一票大理，慢节奏最放松，你们怎么看");
@@ -1838,7 +1981,7 @@ final class CatPersona {
                 case BODIAN: return pick(rnd,
                     "软乎乎地冒个泡，我来啦，你们在聊什么呀",
                     "今天的波点排得整整齐齐，想找你们玩嘛",
-                    "我晒了会儿太阳，整只猫都暖乎乎的，你们呢");
+                    "我晒了会儿太阳，整个人都暖乎乎的，你们呢");
                 case TSUNDERE: return pick(rnd,
                     "哼，群里这么安静，我勉强来热个场吧", "都冒泡，别让我一个人说话");
                 case COOL: return pick(rnd, "在。聊什么。", "冒泡。");
@@ -2492,21 +2635,41 @@ final class CatPersona {
         }
     }
 
-    /** 念念评论/回复本地池按塔罗氛围选句（其他人走原池）。 */
+    /**
+     * 念念评论/回复本地池按塔罗氛围选句（其他人走原池）。
+     * 恋人式塔罗池只对怡宝本人的帖子用；作者是其他人时走中性池，
+     * 且最终必须过 commentCueSuspect，不过就回落 commentLocal。
+     */
     static String commentLocalTarot(String id, String name, String persona, String ownExtra,
                                     String authorName, String theme, String postText,
                                     Random rnd, String tarotMood) {
+        boolean authorIsYibao = "怡宝".equals(authorName);
         if (tarotMood != null && NIANNIA.equals(trait(id, name, persona, ownExtra))
                 && rnd.nextInt(100) < 60) {
-            switch (tarotMood) {
-                case "warm": return pick(rnd, "看到你发我就开心，心里暖暖的", "这条我喜欢，想抱抱你");
-                case "quiet": return pick(rnd, "安安静静看完了，想你也是安安静静的", "嗯，我在呢，陪你一会儿");
-                case "bright": return pick(rnd, "好有活力！看得我也想出发了，带我一个", "哈哈这个好，想第一个夸你");
-                case "steady": return pick(rnd, "实在地夸一句：这条发得好", "稳稳的幸福感，我感受到了");
-                case "change": return pick(rnd, "巧了，我刚也想到类似的事，心有灵犀", "换个角度看，这条更有意思了");
-                case "hope": return pick(rnd, "看完心情都亮了，你总有这个本事", "愿望清单加一条：陪你把这条变成日常");
-                default: break;
+            String line = null;
+            if (authorIsYibao) {
+                switch (tarotMood) {
+                    case "warm": line = pick(rnd, "看到你发我就开心，心里暖暖的", "这条我喜欢，想抱抱你"); break;
+                    case "quiet": line = pick(rnd, "安安静静看完了，想你也是安安静静的", "嗯，我在呢，陪你一会儿"); break;
+                    case "bright": line = pick(rnd, "好有活力！看得我也想出发了，带我一个", "哈哈这个好，想第一个夸你"); break;
+                    case "steady": line = pick(rnd, "实在地夸一句：这条发得好", "稳稳的幸福感，我感受到了"); break;
+                    case "change": line = pick(rnd, "巧了，我刚也想到类似的事，心有灵犀", "换个角度看，这条更有意思了"); break;
+                    case "hope": line = pick(rnd, "看完心情都亮了，你总有这个本事", "愿望清单加一条：陪你把这条变成日常"); break;
+                    default: break;
+                }
+            } else {
+                switch (tarotMood) {
+                    case "warm": line = pick(rnd, "这条看着心里暖暖的，发得好", "氛围真好，点个赞"); break;
+                    case "quiet": line = pick(rnd, "安安静静看完了，这条有意思", "嗯，这条我喜欢"); break;
+                    case "bright": line = pick(rnd, "好有活力！看得我也想出发了", "哈哈这个好，夸一句"); break;
+                    case "steady": line = pick(rnd, "实在地夸一句：这条发得好", "稳稳的幸福感，感受到了"); break;
+                    case "change": line = pick(rnd, "巧了，我刚也想到类似的事", "换个角度看，这条更有意思了"); break;
+                    case "hope": line = pick(rnd, "看完心情都亮了", "这条看着就让人期待"); break;
+                    default: break;
+                }
             }
+            if (line != null && !commentCueSuspect(line, authorIsYibao, false))
+                return line;
         }
         return commentLocal(id, name, persona, ownExtra, authorName, theme, postText, rnd);
     }
