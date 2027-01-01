@@ -899,6 +899,12 @@ public class MainActivity extends Activity {
     private void setRoot(View root) {
         rootView = root;
         setContentView(root);
+        // 页面过渡克制弹簧：轻微上移+淡入落位，不改版面（v8.13）
+        root.setAlpha(0.92f);
+        root.setTranslationY(dp(6));
+        root.animate().alpha(1f).translationY(0).setDuration(240)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(0.9f))
+                .start();
     }
 
     private boolean insideView(View v, float rawX, float rawY) {
@@ -5497,9 +5503,29 @@ public class MainActivity extends Activity {
         wrap.addView(content);
         final float[] down = new float[2];
         final boolean[] dragging = new boolean[1];
+        // 长按拖动排序（v8.13）：长按抬起行，上下拖与同组（置顶/非置顶）邻居换位，
+        // 松手保存顺序；没拖动就松手仍弹原长按菜单，置顶/未读等功能不丢。
+        final boolean[] orderDrag = new boolean[1];
+        final boolean[] orderMoved = new boolean[1];
+        final float[] orderBaseY = new float[1];
+        final View[] outerRef = new View[1];
         content.setOnLongClickListener(v -> {
             if (dragging[0] || content.getTranslationX() != 0) return true; // 滑动中不弹长按菜单
-            showChatListMenu(c);
+            orderDrag[0] = true; orderMoved[0] = false;
+            orderBaseY[0] = down[1];
+            if (outerRef[0] != null) {
+                outerRef[0].setElevation(dp(6));
+                outerRef[0].animate().scaleX(1.02f).scaleY(1.02f).setDuration(120).start();
+                if (outerRef[0].getParent() != null)
+                    outerRef[0].getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            try {
+                android.os.Vibrator vib = (android.os.Vibrator)
+                        getSystemService(Context.VIBRATOR_SERVICE);
+                if (vib != null) vib.vibrate(
+                        android.os.VibrationEffect.createOneShot(18,
+                                android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+            } catch (Exception ignored) {}
             return true;
         });
         content.setOnTouchListener((v, e) -> {
@@ -5509,6 +5535,45 @@ public class MainActivity extends Activity {
                     if (openSwipeContent != null && openSwipeContent != content) closeOpenSwipe();
                     break;
                 case MotionEvent.ACTION_MOVE: {
+                    if (orderDrag[0] && outerRef[0] != null
+                            && outerRef[0].getParent() instanceof LinearLayout) {
+                        LinearLayout list = (LinearLayout) outerRef[0].getParent();
+                        float offset = e.getRawY() - orderBaseY[0];
+                        if (Math.abs(offset) > dp(6)) orderMoved[0] = true;
+                        int idx = list.indexOfChild(outerRef[0]);
+                        int h = Math.max(1, outerRef[0].getHeight());
+                        // 与同组邻居换位（置顶不跨到非置顶，反之亦然）
+                        while (offset > h / 2 && idx + 1 < list.getChildCount()) {
+                            View next = list.getChildAt(idx + 1);
+                            Object nt = next.getTag();
+                            Contact nc = nt instanceof String ? contactById((String) nt) : null;
+                            if (nc == null || isPinned(nc) != isPinned(c)) break;
+                            list.removeView(outerRef[0]);
+                            list.addView(outerRef[0], idx + 1);
+                            idx++; orderBaseY[0] += next.getHeight();
+                            offset = e.getRawY() - orderBaseY[0];
+                            next.setTranslationY(-next.getHeight());
+                            next.animate().translationY(0).setDuration(180)
+                                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.2f))
+                                    .start();
+                        }
+                        while (offset < -h / 2 && idx > 0) {
+                            View prev = list.getChildAt(idx - 1);
+                            Object pt = prev.getTag();
+                            Contact pc = pt instanceof String ? contactById((String) pt) : null;
+                            if (pc == null || isPinned(pc) != isPinned(c)) break;
+                            list.removeView(outerRef[0]);
+                            list.addView(outerRef[0], idx - 1);
+                            idx--; orderBaseY[0] -= prev.getHeight();
+                            offset = e.getRawY() - orderBaseY[0];
+                            prev.setTranslationY(prev.getHeight());
+                            prev.animate().translationY(0).setDuration(180)
+                                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.2f))
+                                    .start();
+                        }
+                        outerRef[0].setTranslationY(offset);
+                        return true;
+                    }
                     float dx = e.getRawX() - down[0], dy = e.getRawY() - down[1];
                     if (Math.abs(dx) > dp(8) || Math.abs(dy) > dp(8)) v.cancelLongPress();
                     if (!dragging[0] && Math.abs(dx) > dp(12) && Math.abs(dx) > Math.abs(dy) * 1.6f) {
@@ -5526,6 +5591,21 @@ public class MainActivity extends Activity {
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    if (orderDrag[0]) {
+                        orderDrag[0] = false;
+                        if (outerRef[0] != null) {
+                            outerRef[0].setElevation(0);
+                            outerRef[0].animate().translationY(0).scaleX(1f).scaleY(1f)
+                                    .setDuration(220)
+                                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.4f))
+                                    .start();
+                            if (orderMoved[0]) saveChatManualOrder((View) outerRef[0].getParent());
+                        }
+                        if (!orderMoved[0]
+                                && e.getActionMasked() == MotionEvent.ACTION_UP)
+                            showChatListMenu(c); // 没拖动：原长按菜单照常
+                        return true;
+                    }
                     if (dragging[0]) {
                         boolean open = content.getTranslationX() < -dp(70);
                         if (open) {
@@ -5551,7 +5631,9 @@ public class MainActivity extends Activity {
         });
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setTag(c.id);
         outer.addView(wrap);
+        outerRef[0] = outer;
         return outer;
     }
 
@@ -5756,6 +5838,7 @@ public class MainActivity extends Activity {
             }
             cell.addView(iconWrap);
             cell.addView(label);
+            springPress(cell);
             cell.setOnClickListener(v -> showTab(item[0]));
             tabs.addView(cell);
         }
@@ -12768,6 +12851,33 @@ public class MainActivity extends Activity {
             if (s.optLong("fail") > 0)
                 stats.append(" · 失败 ").append(s.optLong("fail")).append(" 次");
             TextView st = tv(stats.toString(), 13, GREY, false);
+            // 统计数字滚动变化（v8.13）：从 0 滚到真实值，终值与原文一致
+            {
+                final long fDayCalls = s.optLong("dayCalls"), fDayTok = dayTok;
+                final long fDayChars = s.optLong("dayChars"), fCalls = s.optLong("calls");
+                final long fAllTok = allTok, fPrompt = s.optLong("prompt");
+                final long fCompletion = s.optLong("completion"), fChars = s.optLong("chars");
+                final long fFail = s.optLong("fail");
+                android.animation.ValueAnimator va =
+                        android.animation.ValueAnimator.ofFloat(0f, 1f);
+                va.setDuration(650);
+                va.setInterpolator(new android.view.animation.DecelerateInterpolator());
+                va.addUpdateListener(a -> {
+                    float f = (float) a.getAnimatedValue();
+                    StringBuilder b = new StringBuilder();
+                    b.append("今日 ").append(Math.round(fDayCalls * f)).append(" 次");
+                    if (fDayTok > 0) b.append(" · ").append(fmtNum(Math.round(fDayTok * f))).append(" token");
+                    if (fDayChars > 0) b.append(" · ").append(fmtNum(Math.round(fDayChars * f))).append(" 字");
+                    b.append("\n累计 ").append(Math.round(fCalls * f)).append(" 次");
+                    if (fAllTok > 0) b.append(" · ").append(fmtNum(Math.round(fAllTok * f)))
+                            .append(" token（输入 ").append(fmtNum(Math.round(fPrompt * f)))
+                            .append(" / 输出 ").append(fmtNum(Math.round(fCompletion * f))).append("）");
+                    if (fChars > 0) b.append(" · ").append(fmtNum(Math.round(fChars * f))).append(" 字");
+                    if (fFail > 0) b.append(" · 失败 ").append(Math.round(fFail * f)).append(" 次");
+                    st.setText(b.toString());
+                });
+                va.start();
+            }
             st.setPadding(0, dp(6), 0, 0);
             st.setLineSpacing(0, 1.4f);
             card.addView(st);
@@ -16933,6 +17043,45 @@ public class MainActivity extends Activity {
         return prefs.getBoolean("pinned_" + c.id, "niannian".equals(c.id));
     }
 
+    private java.util.Map<String, Integer> chatManualOrder() {
+        java.util.Map<String, Integer> m = new java.util.HashMap<>();
+        String saved = prefs.getString("chat_manual_order", "");
+        if (!saved.isEmpty()) {
+            String[] ids = saved.split(",");
+            for (int i = 0; i < ids.length; i++) m.put(ids[i], i);
+        }
+        return m;
+    }
+
+    private void saveChatManualOrder(View listParent) {
+        if (!(listParent instanceof LinearLayout)) return;
+        LinearLayout list = (LinearLayout) listParent;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.getChildCount(); i++) {
+            Object tag = list.getChildAt(i).getTag();
+            if (tag instanceof String) {
+                if (sb.length() > 0) sb.append(',');
+                sb.append(tag);
+            }
+        }
+        if (sb.length() > 0)
+            prefs.edit().putString("chat_manual_order", sb.toString()).apply();
+    }
+
+    /** 克制弹簧按压：按下微缩、松开带一点回弹（原生动画，无新依赖）。 */
+    private void springPress(View v) {
+        v.setOnTouchListener((view, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN)
+                view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start();
+            else if (e.getActionMasked() == MotionEvent.ACTION_UP
+                    || e.getActionMasked() == MotionEvent.ACTION_CANCEL)
+                view.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f))
+                        .start();
+            return false;
+        });
+    }
+
     private List<Contact> visibleContacts() {
         List<Contact> out = new ArrayList<>();
         for (Contact c : contacts) {
@@ -16941,9 +17090,17 @@ public class MainActivity extends Activity {
             if (hiddenAt > 0 && lastMsgTime(c) <= hiddenAt) continue; // 不显示/删除后有新消息才回来
             out.add(c);
         }
+        // 手动拖拽顺序（v8.13）：置顶组仍在最前；组内拖过的按手动顺序，
+        // 没拖过的新聊天按新消息时间排在手动组前面，不影响未读/置顶。
+        java.util.Map<String, Integer> manual = chatManualOrder();
         out.sort((a, b) -> {
             int cmp = Boolean.compare(isPinned(b), isPinned(a));
-            return cmp != 0 ? cmp : Long.compare(lastMsgTime(b), lastMsgTime(a));
+            if (cmp != 0) return cmp;
+            Integer ia = manual.get(a.id), ib = manual.get(b.id);
+            if (ia != null && ib != null) return Integer.compare(ia, ib);
+            if (ia == null && ib == null)
+                return Long.compare(lastMsgTime(b), lastMsgTime(a));
+            return ia == null ? -1 : 1;
         });
         return out;
     }

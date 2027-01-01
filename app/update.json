@@ -1,1 +1,1 @@
-{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.12：聊天列表点头像直接进入会话，和点整行一致，不再看大图或进主页；通讯录、朋友圈、聊天内头像进主页不变。覆盖安装，记录不丢，不要卸载。", "versionCode": 173, "versionName": "8.12"}
+{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.13：聊天列表长按拖动排序（松手保存，没拖动仍弹菜单，置顶组不跨组）；底栏和页面过渡克制弹簧手感；用量统计数字滚动变化。覆盖安装，记录不丢，不要卸载。", "versionCode": 174, "versionName": "8.13"}
