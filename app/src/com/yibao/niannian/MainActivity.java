@@ -5446,6 +5446,21 @@ public class MainActivity extends Activity {
     /** 微信聊天列表左滑：标为已读/未读、不显示、删除。
      *  三按钮平时 INVISIBLE，只在左滑拖动/展开时可见——v7.32 玻璃卡半透明，
      *  按钮常驻底下会透出蓝黄红色块（怡宝截图）。颜色按主题派生，不用蓝黄红。 */
+    /** 把行触摸/长按处理递归挂到所有子控件（头像、角标等），点击监听不覆盖。 */
+    private void attachRowTouch(View v, View.OnTouchListener touch,
+                                View.OnLongClickListener longClick) {
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View child = g.getChildAt(i);
+                child.setOnTouchListener(touch);
+                if (child.isClickable() || child.isLongClickable())
+                    child.setOnLongClickListener(longClick);
+                attachRowTouch(child, touch, longClick);
+            }
+        }
+    }
+
     private LinearLayout swipeWrap(Contact c, LinearLayout content) {
         FrameLayout wrap = new FrameLayout(this);
         wrap.setLayoutParams(new LinearLayout.LayoutParams(
@@ -5503,22 +5518,55 @@ public class MainActivity extends Activity {
         wrap.addView(content);
         final float[] down = new float[2];
         final boolean[] dragging = new boolean[1];
-        // 长按拖动排序（v8.13）：长按抬起行，上下拖与同组（置顶/非置顶）邻居换位，
-        // 松手保存顺序；没拖动就松手仍弹原长按菜单，置顶/未读等功能不丢。
+        // 长按拖动排序（v8.14 修飞走）：v8.13 两个毛病——①长按头像区时触摸被头像
+        // 子控件吃掉、行没记录按下坐标，位移拿旧坐标算，一动就飞；②拖动中途反复
+        // remove/add 行，触摸被系统取消。现在：行内所有子控件共用同一触摸/长按处理
+        // （按下坐标必记录），拖动中只用 translationY 跟手+邻居让位、不摘行，
+        // 松手才真正换位一次并保存。没拖动松手仍弹原长按菜单。
         final boolean[] orderDrag = new boolean[1];
         final boolean[] orderMoved = new boolean[1];
         final float[] orderBaseY = new float[1];
+        final int[] dragFrom = {-1};      // 拖起时在列表中的下标
+        final int[] dragTarget = {-1};    // 当前目标下标
+        final int[] groupLo = {0};        // 同组（置顶/非置顶）范围
+        final int[] groupHi = {0};
         final View[] outerRef = new View[1];
-        content.setOnLongClickListener(v -> {
-            if (dragging[0] || content.getTranslationX() != 0) return true; // 滑动中不弹长按菜单
+        View.OnLongClickListener startOrderDrag = v -> {
+            if (dragging[0] || content.getTranslationX() != 0) return true; // 左滑中不拖
+            if (outerRef[0] == null || !(outerRef[0].getParent() instanceof LinearLayout))
+                return true;
+            LinearLayout list = (LinearLayout) outerRef[0].getParent();
+            int idx = list.indexOfChild(outerRef[0]);
+            if (idx < 0) return true;
+            dragFrom[0] = idx; dragTarget[0] = idx;
+            groupLo[0] = idx; groupHi[0] = idx;
+            while (groupLo[0] > 0) {
+                Object t = list.getChildAt(groupLo[0] - 1).getTag();
+                Contact pc = t instanceof String ? contactById((String) t) : null;
+                if (pc == null || isPinned(pc) != isPinned(c)) break;
+                groupLo[0]--;
+            }
+            while (groupHi[0] + 1 < list.getChildCount()) {
+                Object t = list.getChildAt(groupHi[0] + 1).getTag();
+                Contact nc = t instanceof String ? contactById((String) t) : null;
+                if (nc == null || isPinned(nc) != isPinned(c)) break;
+                groupHi[0]++;
+            }
+            // 按下坐标兜底：万一没记录到（down 为 0），用行中心当基准，绝不拿 0 算位移
+            if (down[1] == 0) {
+                int[] loc = new int[2];
+                outerRef[0].getLocationOnScreen(loc);
+                down[1] = loc[1] + outerRef[0].getHeight() / 2f;
+            }
             orderDrag[0] = true; orderMoved[0] = false;
             orderBaseY[0] = down[1];
-            if (outerRef[0] != null) {
-                outerRef[0].setElevation(dp(6));
-                outerRef[0].animate().scaleX(1.02f).scaleY(1.02f).setDuration(120).start();
-                if (outerRef[0].getParent() != null)
-                    outerRef[0].getParent().requestDisallowInterceptTouchEvent(true);
-            }
+            list.setClipChildren(false);
+            if (list.getParent() instanceof ViewGroup)
+                ((ViewGroup) list.getParent()).setClipChildren(false);
+            // 不用 bringToFront：它会改 LinearLayout 子顺序；靠 elevation 抬到邻居之上
+            outerRef[0].setElevation(dp(8));
+            outerRef[0].animate().scaleX(1.02f).scaleY(1.02f).setDuration(120).start();
+            list.requestDisallowInterceptTouchEvent(true); // 拖动中不让 ScrollView 抢滚动
             try {
                 android.os.Vibrator vib = (android.os.Vibrator)
                         getSystemService(Context.VIBRATOR_SERVICE);
@@ -5527,58 +5575,54 @@ public class MainActivity extends Activity {
                                 android.os.VibrationEffect.DEFAULT_AMPLITUDE));
             } catch (Exception ignored) {}
             return true;
-        });
-        content.setOnTouchListener((v, e) -> {
+        };
+        View.OnTouchListener rowTouch = (v, e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    down[0] = e.getRawX(); down[1] = e.getRawY(); dragging[0] = false;
+                    down[0] = e.getRawX(); down[1] = e.getRawY();
+                    dragging[0] = false; orderDrag[0] = false;
                     if (openSwipeContent != null && openSwipeContent != content) closeOpenSwipe();
                     break;
                 case MotionEvent.ACTION_MOVE: {
                     if (orderDrag[0] && outerRef[0] != null
                             && outerRef[0].getParent() instanceof LinearLayout) {
                         LinearLayout list = (LinearLayout) outerRef[0].getParent();
-                        float offset = e.getRawY() - orderBaseY[0];
-                        if (Math.abs(offset) > dp(6)) orderMoved[0] = true;
-                        int idx = list.indexOfChild(outerRef[0]);
                         int h = Math.max(1, outerRef[0].getHeight());
-                        // 与同组邻居换位（置顶不跨到非置顶，反之亦然）
-                        while (offset > h / 2 && idx + 1 < list.getChildCount()) {
-                            View next = list.getChildAt(idx + 1);
-                            Object nt = next.getTag();
-                            Contact nc = nt instanceof String ? contactById((String) nt) : null;
-                            if (nc == null || isPinned(nc) != isPinned(c)) break;
-                            list.removeView(outerRef[0]);
-                            list.addView(outerRef[0], idx + 1);
-                            idx++; orderBaseY[0] += next.getHeight();
-                            offset = e.getRawY() - orderBaseY[0];
-                            next.setTranslationY(-next.getHeight());
-                            next.animate().translationY(0).setDuration(180)
-                                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.2f))
-                                    .start();
-                        }
-                        while (offset < -h / 2 && idx > 0) {
-                            View prev = list.getChildAt(idx - 1);
-                            Object pt = prev.getTag();
-                            Contact pc = pt instanceof String ? contactById((String) pt) : null;
-                            if (pc == null || isPinned(pc) != isPinned(c)) break;
-                            list.removeView(outerRef[0]);
-                            list.addView(outerRef[0], idx - 1);
-                            idx--; orderBaseY[0] -= prev.getHeight();
-                            offset = e.getRawY() - orderBaseY[0];
-                            prev.setTranslationY(prev.getHeight());
-                            prev.animate().translationY(0).setDuration(180)
-                                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.2f))
-                                    .start();
-                        }
+                        float offset = e.getRawY() - orderBaseY[0];
+                        // 跟手但不出同组范围：手指移动多少行移动多少，顶到组边停住
+                        offset = Math.max((groupLo[0] - dragFrom[0]) * (float) h,
+                                Math.min((groupHi[0] - dragFrom[0]) * (float) h, offset));
+                        if (Math.abs(offset) > dp(6)) orderMoved[0] = true;
                         outerRef[0].setTranslationY(offset);
+                        int target = dragFrom[0] + Math.round(offset / h);
+                        target = Math.max(groupLo[0], Math.min(groupHi[0], target));
+                        if (target != dragTarget[0]) {
+                            dragTarget[0] = target;
+                            // 邻居平滑让位（只动 translation，不摘行）
+                            for (int i = groupLo[0]; i <= groupHi[0]; i++) {
+                                if (i == dragFrom[0]) continue;
+                                float shift = 0;
+                                if (dragFrom[0] < target && i > dragFrom[0] && i <= target)
+                                    shift = -h;
+                                else if (dragFrom[0] > target && i >= target && i < dragFrom[0])
+                                    shift = h;
+                                list.getChildAt(i).animate().translationY(shift)
+                                        .setDuration(160)
+                                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                                        .start();
+                            }
+                        }
                         return true;
                     }
                     float dx = e.getRawX() - down[0], dy = e.getRawY() - down[1];
-                    if (Math.abs(dx) > dp(8) || Math.abs(dy) > dp(8)) v.cancelLongPress();
+                    if (Math.abs(dx) > dp(8) || Math.abs(dy) > dp(8)) {
+                        v.cancelLongPress();
+                        content.cancelLongPress();
+                    }
                     if (!dragging[0] && Math.abs(dx) > dp(12) && Math.abs(dx) > Math.abs(dy) * 1.6f) {
                         dragging[0] = true;
                         v.cancelLongPress(); // 左滑只出功能按钮，长按菜单不能跟着弹（v7.33 截图）
+                        content.cancelLongPress();
                         actions.setVisibility(View.VISIBLE); // 开始左滑才露按钮
                         if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
                     }
@@ -5590,20 +5634,34 @@ public class MainActivity extends Activity {
                     break;
                 }
                 case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
+                case MotionEvent.ACTION_CANCEL: {
+                    boolean cancel = e.getActionMasked() == MotionEvent.ACTION_CANCEL;
                     if (orderDrag[0]) {
                         orderDrag[0] = false;
-                        if (outerRef[0] != null) {
-                            outerRef[0].setElevation(0);
-                            outerRef[0].animate().translationY(0).scaleX(1f).scaleY(1f)
-                                    .setDuration(220)
-                                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.4f))
-                                    .start();
-                            if (orderMoved[0]) saveChatManualOrder((View) outerRef[0].getParent());
+                        LinearLayout list = outerRef[0] != null
+                                && outerRef[0].getParent() instanceof LinearLayout
+                                ? (LinearLayout) outerRef[0].getParent() : null;
+                        if (outerRef[0] != null && list != null) {
+                            int h = Math.max(1, outerRef[0].getHeight());
+                            int from = dragFrom[0], to = cancel ? from : dragTarget[0];
+                            // 落位动画到目标槽位，结束才真正换位一次
+                            outerRef[0].animate().translationY((to - from) * (float) h)
+                                    .scaleX(1f).scaleY(1f).setDuration(160)
+                                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                                    .withEndAction(() -> {
+                                        for (int i = 0; i < list.getChildCount(); i++) {
+                                            list.getChildAt(i).animate().cancel();
+                                            list.getChildAt(i).setTranslationY(0);
+                                        }
+                                        outerRef[0].setElevation(0);
+                                        if (to != from) {
+                                            list.removeView(outerRef[0]);
+                                            list.addView(outerRef[0], to);
+                                            saveChatManualOrder(list);
+                                        }
+                                    }).start();
                         }
-                        if (!orderMoved[0]
-                                && e.getActionMasked() == MotionEvent.ACTION_UP)
-                            showChatListMenu(c); // 没拖动：原长按菜单照常
+                        if (!orderMoved[0] && !cancel) showChatListMenu(c); // 没拖动：原菜单
                         return true;
                     }
                     if (dragging[0]) {
@@ -5621,14 +5679,20 @@ public class MainActivity extends Activity {
                         }
                         return true;
                     }
-                    if (openSwipeContent == content) {
+                    if (openSwipeContent == content && !cancel) {
                         closeOpenSwipe(); // 已展开时点行本身收起，不进聊天
                         return true;
                     }
                     break;
+                }
             }
             return false;
-        });
+        };
+        content.setOnLongClickListener(startOrderDrag);
+        content.setOnTouchListener(rowTouch);
+        // 头像/角标等子控件共用同一处理：按下坐标必记录、长按头像也能拖（松手没动弹菜单），
+        // 否则子控件吃掉触摸、行拿旧坐标算位移就会飞（v8.13 真机反馈）
+        attachRowTouch(content, rowTouch, startOrderDrag);
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
         outer.setTag(c.id);
