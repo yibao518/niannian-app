@@ -111,7 +111,7 @@ public class MainActivity extends Activity {
         return id;
     }
     private boolean starTheme() { return themeId() == 1; }
-    private boolean glassTheme() { int id = themeId(); return id >= 7 && id <= 11; }
+    private boolean glassTheme() { int id = themeId(); return id >= 7 && id <= 14; }
     private boolean themed() { return themeId() > 0; }
     private String themeName() {
         switch (themeId()) {
@@ -122,6 +122,9 @@ public class MainActivity extends Activity {
             case 9: return "雾紫液态玻璃";
             case 10: return "薄荷液态玻璃";
             case 11: return "黑白液态玻璃";
+            case 12: return "灰蓝液态玻璃";
+            case 13: return "黑白线条小猫";
+            case 14: return "灰白简约圆角";
             default: return "默认主题";
         }
     }
@@ -321,6 +324,30 @@ public class MainActivity extends Activity {
                 GLASS_DEEP = Color.rgb(38,38,42);
                 GLASS_BUBBLE_TOP = Color.rgb(227,229,232); GLASS_BUBBLE_BOT = Color.rgb(201,204,209);
                 break;
+            case 12: // 灰蓝液态玻璃：参考图大留白+悬浮胶囊，深一档灰蓝
+                BG = Color.rgb(211,224,235); BAR = BG;
+                GREEN = Color.rgb(58,90,116); BUBBLE_ME = Color.rgb(183,208,228);
+                TEXT = Color.rgb(34,46,58); GREY = Color.rgb(92,112,128); LINE = Color.rgb(188,205,219);
+                GLASS_TINT = Color.rgb(236,243,249); GLASS_ACCENT = Color.rgb(96,130,158);
+                GLASS_DEEP = Color.rgb(58,90,116);
+                GLASS_BUBBLE_TOP = Color.rgb(214,230,242); GLASS_BUBBLE_BOT = Color.rgb(183,208,228);
+                break;
+            case 13: // 黑白线条小猫：近白底+墨黑细线，零色相
+                BG = Color.rgb(248,248,248); BAR = BG;
+                GREEN = Color.rgb(30,30,30); BUBBLE_ME = Color.rgb(228,228,228);
+                TEXT = Color.rgb(24,24,24); GREY = Color.rgb(130,130,130); LINE = Color.rgb(226,226,226);
+                GLASS_TINT = Color.rgb(255,255,255); GLASS_ACCENT = Color.rgb(120,120,120);
+                GLASS_DEEP = Color.rgb(30,30,30);
+                GLASS_BUBBLE_TOP = Color.rgb(240,240,240); GLASS_BUBBLE_BOT = Color.rgb(224,224,224);
+                break;
+            case 14: // 灰白简约圆角：浅灰底+大圆角白卡
+                BG = Color.rgb(238,238,240); BAR = BG;
+                GREEN = Color.rgb(70,72,78); BUBBLE_ME = Color.rgb(220,222,226);
+                TEXT = Color.rgb(32,32,36); GREY = Color.rgb(128,130,136); LINE = Color.rgb(220,221,225);
+                GLASS_TINT = Color.rgb(250,250,251); GLASS_ACCENT = Color.rgb(150,152,158);
+                GLASS_DEEP = Color.rgb(70,72,78);
+                GLASS_BUBBLE_TOP = Color.rgb(236,237,240); GLASS_BUBBLE_BOT = Color.rgb(220,222,226);
+                break;
             default:
                 BG = Color.rgb(237,237,237); BAR = Color.rgb(237,237,237);
                 GREEN = Color.rgb(7,193,96); BUBBLE_ME = Color.rgb(149,236,105);
@@ -418,6 +445,9 @@ public class MainActivity extends Activity {
                 case 9: return new int[]{Color.rgb(216,209,232), Color.rgb(230,226,239), Color.rgb(242,239,248)};
                 case 10: return new int[]{Color.rgb(203,230,220), Color.rgb(221,238,232), Color.rgb(239,248,243)};
                 case 11: return new int[]{Color.rgb(223,226,230), Color.rgb(236,238,240), Color.rgb(247,248,249)};
+                case 12: return new int[]{Color.rgb(196,213,228), Color.rgb(216,228,238), Color.rgb(238,244,249)};
+                case 13: return new int[]{Color.rgb(244,244,244), Color.rgb(248,248,248), Color.rgb(255,255,255)};
+                case 14: return new int[]{Color.rgb(232,232,235), Color.rgb(238,238,240), Color.rgb(246,246,248)};
                 default: return new int[]{Color.rgb(203,217,230), Color.rgb(221,231,239), Color.rgb(236,243,248)};
             }
         }
@@ -427,6 +457,9 @@ public class MainActivity extends Activity {
                 case 9: return Color.argb(55, 165, 150, 195);
                 case 10: return Color.argb(55, 130, 180, 160);
                 case 11: return Color.argb(55, 120, 125, 132);
+                case 12: return Color.argb(42, 110, 140, 165);
+                case 13: return Color.argb(36, 90, 90, 90);
+                case 14: return Color.argb(30, 140, 142, 148);
                 default: return Color.argb(55, 140, 168, 192);
             }
         }
@@ -458,7 +491,7 @@ public class MainActivity extends Activity {
                 for (float x = b.left + step * 0.6f + off; x < b.right; x += step)
                     canvas.drawCircle(x, y, r, paint);
             }
-            if (variant == 7 || variant == 11) { // 水纹（灰蓝/黑白）：几道正弦波高光线，模拟水面
+            if (variant == 7 || variant == 11 || variant == 12) { // 水纹（灰蓝/黑白）：几道正弦波高光线，模拟水面
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(1.4f * unit);
                 for (int i = 0; i < 7; i++) {
@@ -1441,8 +1474,8 @@ public class MainActivity extends Activity {
             search.setGravity(Gravity.CENTER);
             search.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 18));
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
-            sp.setMargins(dp(14), dp(6), dp(14), dp(14));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+            sp.setMargins(dp(14), dp(10), dp(14), dp(10));
             search.setLayoutParams(sp);
             search.setOnClickListener(v -> showSearch("wechat"));
             root.addView(search);
@@ -1466,8 +1499,8 @@ public class MainActivity extends Activity {
             csearch.setGravity(Gravity.CENTER);
             csearch.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 18));
             LinearLayout.LayoutParams csp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
-            csp.setMargins(dp(14), dp(6), dp(14), dp(14));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+            csp.setMargins(dp(14), dp(10), dp(14), dp(10));
             csearch.setLayoutParams(csp);
             csearch.setOnClickListener(v -> showSearch("contacts"));
             root.addView(csearch);
@@ -5434,9 +5467,10 @@ public class MainActivity extends Activity {
 
     private void showThemePicker() {
         // 只留怡宝勾选的默认/半调星星/灰底爱心 + 液态玻璃五变体（v7.30 加黑白）
-        final int[] ids = {0, 1, 4, 7, 8, 9, 10, 11};
+        final int[] ids = {0, 1, 4, 7, 8, 9, 10, 11, 12, 13, 14};
         String[] names = {"默认主题", "半调星星", "灰底爱心",
-                "灰蓝水纹", "冰雪液态玻璃", "雾紫液态玻璃", "薄荷液态玻璃", "黑白液态玻璃"};
+                "灰蓝水纹", "冰雪液态玻璃", "雾紫液态玻璃", "薄荷液态玻璃", "黑白液态玻璃",
+                "灰蓝液态玻璃", "黑白线条小猫", "灰白简约圆角"};
         int checked = 0;
         for (int i = 0; i < ids.length; i++) if (ids[i] == themeId()) checked = i;
         new AlertDialog.Builder(this)
@@ -5978,10 +6012,12 @@ public class MainActivity extends Activity {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         if (glassTheme()) {
-            tabs.setBackground(new InsetDrawable(glassDrawable(26, 215), dp(14), dp(4), dp(14), dp(10)));
-            tabs.setElevation(dp(3));
+            // v8.23 悬浮胶囊：胶囊本体就是 tabs 背景（不再靠 backdrop 模糊层错位裁切，
+            // 真机/Robolectric 都不会把文字裁掉）；外层 wrapper 留悬浮边距。
+            tabs.setBackground(glassDrawable(28, 225));
+            tabs.setElevation(dp(4));
         } else tabs.setBackground(themed() ? topBackground() : new ColorDrawable(Color.rgb(247,247,247)));
-        tabs.setPadding(dp(8), dp(4), dp(8), dp(10));
+        tabs.setPadding(dp(8), dp(7), dp(8), dp(7));
         tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.setClipChildren(false); tabs.setClipToPadding(false); // 气泡滑动不被裁
         String[][] items = {{"wechat", "chat", "微信"}, {"contacts", "contacts", "通讯录"},
@@ -6015,19 +6051,20 @@ public class MainActivity extends Activity {
             // v8.17 修图标不居中：iconWrap 是 FrameLayout，必须用 FrameLayout.LayoutParams
             // + Gravity.CENTER；旧代码用 LinearLayout.LayoutParams，gravity 被忽略，
             // 图标默认贴左上角，在选中气泡里明显偏左上。
-            FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(44), dp(44));
+            FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(36), dp(36));
             ip.gravity = Gravity.CENTER;
             icon.setLayoutParams(ip);
             TextView label = tv(item[2], 12, color, selected);
             label.setGravity(Gravity.CENTER);
             label.setIncludeFontPadding(true);
+            // 文字定高 19dp 居中，留足余量，真机字体度量差异也不截断
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(1);
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(19));
+            lp.topMargin = dp(2);
             label.setLayoutParams(lp);
             FrameLayout iconWrap = new FrameLayout(this);
             iconWrap.setClipChildren(false); iconWrap.setClipToPadding(false);
-            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(48), dp(40));
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(48), dp(36));
             wp.gravity = Gravity.CENTER_HORIZONTAL;
             iconWrap.setLayoutParams(wp);
             iconWrap.addView(icon);
@@ -6060,7 +6097,7 @@ public class MainActivity extends Activity {
             inner.setOrientation(LinearLayout.VERTICAL);
             inner.setGravity(Gravity.CENTER);
             inner.setClipChildren(false); inner.setClipToPadding(false);
-            inner.setPadding(dp(4), dp(4), dp(4), dp(5));
+            inner.setPadding(dp(4), dp(5), dp(4), dp(5));
             LinearLayout.LayoutParams inp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             inp.setMargins(dp(5), 0, dp(5), 0);
@@ -6104,7 +6141,16 @@ public class MainActivity extends Activity {
             cell.setOnClickListener(v -> showTab(item[0]));
             tabs.addView(cell);
         }
-        if (glassTheme()) return wrapGlassBar(tabs, false, 26, 14, 4, 14, 10, 3);
+        if (glassTheme()) {
+            LinearLayout wrap = new LinearLayout(this);
+            wrap.setOrientation(LinearLayout.VERTICAL);
+            wrap.setPadding(dp(14), dp(6), dp(14), dp(14));
+            wrap.setClipChildren(false); wrap.setClipToPadding(false);
+            tabs.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            wrap.addView(tabs);
+            return wrap;
+        }
         return tabs;
     }
 
