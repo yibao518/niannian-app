@@ -1,1 +1,1 @@
-{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.24：发现/我页顶部与首卡间距统一；底栏改单个共享气泡弹簧滑动带挤压拉伸，图标文字原地不动；四个真不同排版版本（我→主题）：灰蓝液态玻璃·大留白、黑白简约线条、灰白圆角卡片、线条小猫，卡片/头像/气泡/底栏形态都不同。覆盖安装，记录不丢，不要卸载。", "versionCode": 185, "versionName": "8.24"}
+{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.25：切页不再抖（去掉整页位移动画，只留极轻淡入）；游戏图标恢复清晰（像素贴纸素材透明通道修复+开平滑过滤，翻翻乐牌面和游戏列表不再灰噪点）。覆盖安装，记录不丢，不要卸载。", "versionCode": 186, "versionName": "8.25"}

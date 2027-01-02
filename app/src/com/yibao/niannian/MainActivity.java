@@ -1118,10 +1118,11 @@ public class MainActivity extends Activity {
     private void setRoot(View root) {
         rootView = root;
         setContentView(root);
-        // 页面过渡克制弹簧：轻微上移+淡入落位，不改版面（v8.13）
-        root.setAlpha(0.92f);
-        root.setTranslationY(dp(6));
-        root.animate().alpha(1f).translationY(0).setDuration(DUR_PAGE)
+        // v8.25 去抖：整页 translationY 位移在每次切页都会让版面（含底栏）
+        // 先下沉再落位，真机观感就是「抖一下」。切页只做极轻淡入、不位移；
+        // 底栏气泡自己的滑动动画不受影响。
+        root.setAlpha(0.97f);
+        root.animate().alpha(1f).setDuration(140)
                 .setInterpolator(EASE)
                 .start();
     }
@@ -18908,8 +18909,8 @@ public class MainActivity extends Activity {
     private ImageView gameSticker(int icon, int sizeDp, float rotate) {
         ImageView iv = new ImageView(this);
         iv.setImageResource(icon);
-        // 像素贴纸关平滑过滤，边缘才锐利不糊
-        if (iv.getDrawable() != null) iv.getDrawable().setFilterBitmap(false);
+        // v8.25 开平滑过滤：192px 素材非整数倍缩放时关过滤会出噪点锯齿
+        if (iv.getDrawable() != null) iv.getDrawable().setFilterBitmap(true);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setRotation(rotate);
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
@@ -19624,7 +19625,7 @@ public class MainActivity extends Activity {
             tileIcon.setImageResource(icon);
             tileIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             tileIcon.setPadding(dp(12), dp(12), dp(12), dp(12));
-            if (tileIcon.getDrawable() != null) tileIcon.getDrawable().setFilterBitmap(false);
+            if (tileIcon.getDrawable() != null) tileIcon.getDrawable().setFilterBitmap(true);
             tileIcon.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             tile.addView(tileIcon);
@@ -19958,6 +19959,7 @@ public class MainActivity extends Activity {
                 ImageView front = new ImageView(this);
                 front.setImageResource(GAME_MEMORY_FACES[deck[idx] % GAME_MEMORY_FACES.length]);
                 front.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                if (front.getDrawable() != null) front.getDrawable().setFilterBitmap(true);
                 front.setBackground(gameCard(GAME_GLASS, 18, GAME_ACCENT));
                 front.setElevation(dp(2));
                 front.setPadding(dp(10), dp(10), dp(10), dp(10));
