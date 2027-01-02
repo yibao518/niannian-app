@@ -117,6 +117,9 @@ public class MainActivity extends Activity {
     private int layoutStyle() {
         switch (themeId()) { case 12: return 1; case 13: return 2; case 14: return 3; case 15: return 4; default: return 0; }
     }
+    // v8.26 手绘线条图标两态（照怡宝参考风格自绘）：简约线条/圆角卡片统一用，
+    // 未选中线条、选中实心，同轮廓同尺寸，切换不跳。
+    private boolean handIcons() { int st = layoutStyle(); return st == 2 || st == 3; }
     private int cardInsetH() { switch (layoutStyle()) { case 1: return 20; case 2: return 0; case 3: return 16; case 4: return 14; default: return 14; } }
     private int cardInsetV() { switch (layoutStyle()) { case 1: return 6; case 2: return 0; case 3: return 5; case 4: return 4; default: return 3; } }
     private float cardRadius() { switch (layoutStyle()) { case 1: return 26; case 2: return 0; case 3: return 28; case 4: return 18; default: return 16; } }
@@ -1640,14 +1643,14 @@ public class MainActivity extends Activity {
             box.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             box.setPadding(0, dp(12 - cardInsetV()), 0, 0); // 首卡距顶栏视觉 12，与搜索框一致
-            box.addView(discoverRowBadge(R.drawable.icon_moments, "朋友圈", momentsUnreadCount(), v -> { momentsFromNotices = false; showMoments(); }));
+            box.addView(discoverRowBadge(handIcons() ? R.drawable.hd_moments : R.drawable.icon_moments, "朋友圈", momentsUnreadCount(), v -> { momentsFromNotices = false; showMoments(); }));
             LinearLayout gap1 = new LinearLayout(this);
             gap1.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
             box.addView(gap1);
-            box.addView(discoverRow(R.drawable.icon_music, "听一听",
+            box.addView(discoverRow(handIcons() ? R.drawable.hd_music : R.drawable.icon_music, "听一听",
                     v -> { openChat(contacts.get(0)); input.setText("陪我听听歌聊聊天吧"); }));
-            box.addView(discoverRow(R.drawable.icon_game, "游戏",
+            box.addView(discoverRow(handIcons() ? R.drawable.hd_game : R.drawable.icon_game, "游戏",
                     v -> showGames()));
             root.addView(box);
         } else {
@@ -6084,7 +6087,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < items.length; i++) if (items[i][0].equals(active)) selIndex = i;
         final int fromIndex = prevTabIndex;
         prevTabIndex = selIndex;
-        final int iconDp = style == 1 ? 36 : style == 2 ? 28 : 32;
+        final int iconDp = style == 1 ? 36 : handIcons() ? 30 : 32;
 
         FrameLayout bar = new FrameLayout(this);
         bar.setClipChildren(false); bar.setClipToPadding(false);
@@ -6132,10 +6135,11 @@ public class MainActivity extends Activity {
             ImageView icon = new ImageView(this);
             // 图标按布局：线条小猫/玻璃/默认用怡宝素材（扁猫脸/兔子/猫爪/爱心蝴蝶结）；
             // 简约线条用原线条图标；其余主题保留各自原图标。选中实心、未选中线条。
-            boolean useNewTab = style == 4 || (glassTheme() && style != 2) || themeId() == 0;
-            String iconName = useNewTab
+            boolean useNewTab = style == 4 || (glassTheme() && style != 2 && style != 3) || themeId() == 0;
+            String iconName = handIcons()
+                    ? "hd_" + item[1] + (selected ? "_on" : "_off")
+                    : useNewTab
                     ? "tab_new_" + item[1] + (selected ? "_on" : "_off")
-                    : style == 2 ? "tab_" + item[1] + (selected ? "_on" : "_off")
                     : "tab_t" + themeId() + "_" + item[1] + (selected ? "_on" : "_off");
             int resId = getResources().getIdentifier(iconName, "drawable", getPackageName());
             if (resId == 0) resId = getResources().getIdentifier(
@@ -6183,9 +6187,10 @@ public class MainActivity extends Activity {
             }
             // 选中图标本身两态切换（淡线条→实心），原地交叉淡入，不跟着气泡跑
             if (selected && fromIndex >= 0 && fromIndex != selIndex) {
-                final String offName = useNewTab
+                final String offName = handIcons()
+                        ? "hd_" + item[1] + "_off"
+                        : useNewTab
                         ? "tab_new_" + item[1] + "_off"
-                        : style == 2 ? "tab_" + item[1] + "_off"
                         : "tab_t" + themeId() + "_" + item[1] + "_off";
                 final int offId = getResources().getIdentifier(offName, "drawable", getPackageName());
                 final int onId = resId;
@@ -9349,11 +9354,11 @@ public class MainActivity extends Activity {
         inputBar.setPadding(dp(10), dp(6), dp(10), dp(8));
 
         ImageView voice = new ImageView(this);
-        voice.setImageResource(R.drawable.icon_voice);
+        voice.setImageResource(handIcons() ? R.drawable.hd_voice : R.drawable.icon_voice);
         voice.setPadding(dp(4), dp(4), dp(4), dp(4));
         voice.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         voice.setOnClickListener(v -> toast("语音功能还没长出来，先打字陪我聊嘛"));
-        if (glassTheme()) { voice.setBackground(glassState(19, 140)); voice.setColorFilter(GLASS_DEEP); }
+        if (glassTheme()) { voice.setBackground(glassState(19, 140)); if (!handIcons()) voice.setColorFilter(GLASS_DEEP); }
         inputBar.addView(voice);
 
         input = new EditText(this);
@@ -9371,21 +9376,21 @@ public class MainActivity extends Activity {
 
 
         ImageView emoji = new ImageView(this);
-        emoji.setImageResource(R.drawable.icon_emoji);
+        emoji.setImageResource(handIcons() ? R.drawable.hd_emoji : R.drawable.icon_emoji);
         emoji.setPadding(dp(4), dp(4), dp(4), dp(4));
         emoji.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         emoji.setOnClickListener(v -> toggleEmojiPanel(c));
         emojiButtonView = emoji;
-        if (glassTheme()) { emoji.setBackground(glassState(19, 140)); emoji.setColorFilter(GLASS_DEEP); }
+        if (glassTheme()) { emoji.setBackground(glassState(19, 140)); if (!handIcons()) emoji.setColorFilter(GLASS_DEEP); }
         inputBar.addView(emoji);
 
         ImageView plus = new ImageView(this);
-        plus.setImageResource(R.drawable.icon_plus);
+        plus.setImageResource(handIcons() ? R.drawable.hd_plus : R.drawable.icon_plus);
         plus.setPadding(dp(4), dp(4), dp(4), dp(4));
         plus.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         plus.setOnClickListener(v -> togglePlusPanel(c));
         plusButtonView = plus;
-        if (glassTheme()) { plus.setBackground(glassState(19, 140)); plus.setColorFilter(GLASS_DEEP); }
+        if (glassTheme()) { plus.setBackground(glassState(19, 140)); if (!handIcons()) plus.setColorFilter(GLASS_DEEP); }
         inputBar.addView(plus);
 
         Button send = new Button(this);
@@ -10468,17 +10473,20 @@ public class MainActivity extends Activity {
                     new int[]{Color.argb(222, 255, 255, 255),
                             Color.argb(222, Color.red(GLASS_TINT),
                                     Color.green(GLASS_TINT), Color.blue(GLASS_TINT))});
-            bgd.setCornerRadius(dp(18));
-            bgd.setStroke(Math.max(1, dp(1)), Color.argb(160, 255, 255, 255));
+            int vst = layoutStyle();
+            bgd.setCornerRadius(dp(vst == 3 ? 22 : 18));
+            // v8.26 圆角卡片语音气泡加黑色边框线（怡宝指出没有黑边）
+            bgd.setStroke(Math.max(1, dp(vst == 3 ? 1.4f : 1)),
+                    vst == 3 ? Color.rgb(32, 32, 36) : Color.argb(160, 255, 255, 255));
             bubble.setBackground(bgd);
             bubble.setElevation(dp(1));
         } else bubble.setBackground(round(Color.WHITE, 8));
         bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
 
         ImageView icon = new ImageView(this);
-        icon.setImageResource(R.drawable.icon_voice);
+        icon.setImageResource(handIcons() ? R.drawable.hd_voice : R.drawable.icon_voice);
         icon.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
-        if (glassTheme()) icon.setColorFilter(GLASS_DEEP);
+        if (glassTheme() && !handIcons()) icon.setColorFilter(GLASS_DEEP);
         bubble.addView(icon);
 
         // 声波小条，播放时跳动
@@ -10493,7 +10501,7 @@ public class MainActivity extends Activity {
         int[] heights = {8, 14, 18, 12, 7};
         for (int i = 0; i < bars.length; i++) {
             View bar = new View(this);
-            bar.setBackground(round(glassTheme() ? GLASS_DEEP : GREY, 999));
+            bar.setBackground(round(layoutStyle() == 3 ? Color.rgb(32,32,36) : glassTheme() ? GLASS_DEEP : GREY, 999));
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(3), dp(heights[i]));
             bp.rightMargin = dp(4);
             bar.setLayoutParams(bp);
@@ -15413,7 +15421,7 @@ public class MainActivity extends Activity {
         row.setPadding(dp(glassTheme() ? rowHPad() : 16), dp(rowVPad(16)), dp(glassTheme() ? rowHPad() : 16), dp(rowVPad(16)));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
-        if (glassTheme()) icon.setColorFilter(GLASS_DEEP);
+        if (glassTheme() && !handIcons()) icon.setColorFilter(GLASS_DEEP);
         icon.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
         row.addView(icon);
         TextView t = tv(title, 17, TEXT, false);
@@ -15446,7 +15454,7 @@ public class MainActivity extends Activity {
         row.setPadding(dp(glassTheme() ? rowHPad() : 16), dp(rowVPad(16)), dp(glassTheme() ? rowHPad() : 16), dp(rowVPad(16)));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
-        if (glassTheme()) icon.setColorFilter(GLASS_DEEP);
+        if (glassTheme() && !handIcons()) icon.setColorFilter(GLASS_DEEP);
         icon.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
         row.addView(icon);
         TextView t = tv(title, 17, TEXT, false);
