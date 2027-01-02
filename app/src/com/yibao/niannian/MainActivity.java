@@ -218,12 +218,18 @@ public class MainActivity extends Activity {
         View backdrop = glassBackdrop(top, radiusDp);
         if (backdrop == null) return content;
         FrameLayout wrap = new FrameLayout(this);
+        // v8.16 修白屏：wrap 必须定高。v8.15 没给 wrap/content 定 LayoutParams，
+        // FrameLayout 默认子项 MATCH_PARENT 高，wrap 被撑满整屏把列表挤没（只剩标题居中）。
+        wrap.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(top ? 50 : 56)));
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         blp.setMargins(dp(ml), dp(mt), dp(mr), dp(mb));
         backdrop.setLayoutParams(blp);
         wrap.addView(backdrop);
         content.setBackground(null); // 玻璃色已在毛玻璃层里，避免双层发白
+        content.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         wrap.addView(content);
         wrap.setElevation(dp(elevationDp));
         return wrap;
