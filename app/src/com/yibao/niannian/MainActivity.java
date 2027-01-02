@@ -5963,8 +5963,11 @@ public class MainActivity extends Activity {
             boolean selected = item[0].equals(active);
             int color = selected ? (glassTheme() ? GLASS_DEEP : TEXT) : GREY;
             ImageView icon = new ImageView(this);
-            // v8.17 小猫两态图标（图片模型生成）：未选中趴下灰猫，选中站起黑白猫举爪
-            String iconName = "tab_cat_" + item[1] + (selected ? "_on" : "_off");
+            // v8.18 恢复原图标（微信小猫头/通讯录幽灵/发现星球/我星星，按主题选），
+            // 只在原基础上加居中/液态玻璃/选中变化，不换图标
+            String iconName = themeId() > 0
+                    ? "tab_t" + themeId() + "_" + item[1] + (selected ? "_on" : "_off")
+                    : "tab_" + item[1] + (selected ? "_on" : "_off");
             int resId = getResources().getIdentifier(iconName, "drawable", getPackageName());
             icon.setImageResource(resId);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -6015,7 +6018,7 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 iconWrap.addView(bubble, 0);
             }
-            // v8.17 选中态变化：选中图标实心(_on)+放大回弹，气泡从上一个选中项滑过来；
+            // v8.18 选中态变化：原图标选中态(_on)+放大回弹，气泡从上一个选中项滑过来；
             // 未选中图标/文字变淡。全部 ≤400ms，克制。
             if (!selected) { icon.setAlpha(0.85f); label.setAlpha(0.75f); }
             if (selected && fromIndex >= 0 && fromIndex != selIndex) {
