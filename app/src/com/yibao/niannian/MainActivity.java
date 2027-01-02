@@ -164,20 +164,27 @@ public class MainActivity extends Activity {
     private Drawable glassInset(float radius, int alpha, int hDp, int vDp) {
         return new InsetDrawable(glassState(radius, alpha), dp(hDp), dp(vDp), dp(hDp), dp(vDp));
     }
-    private Drawable glassBar() {
-        // v8.15：顶/底栏同款三段折射渐变 + 顶部高光带 + 底部内阴影线
+    private Drawable glassBar() { return glassBar(0); }
+    private Drawable glassBar(float radiusDp) {
+        // v8.17 底栏液态玻璃：降低不透明度让毛玻璃透出来，三段折射渐变
+        // + 斜向高光 + 底部内阴影 + 白色高光描边，圆角与栏外形一致
         GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(205, 255, 255, 255),
-                        Color.argb(190, Color.red(GLASS_TINT), Color.green(GLASS_TINT), Color.blue(GLASS_TINT)),
-                        Color.argb(195, Color.red(BG), Color.green(BG), Color.blue(BG))});
-        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(90, 255, 255, 255), Color.argb(0, 255, 255, 255)});
+                new int[]{Color.argb(165, 255, 255, 255),
+                        Color.argb(140, Color.red(GLASS_TINT), Color.green(GLASS_TINT), Color.blue(GLASS_TINT)),
+                        Color.argb(155, Color.red(BG), Color.green(BG), Color.blue(BG))});
+        fill.setCornerRadius(dp(radiusDp));
+        fill.setStroke(Math.max(1, dp(1)), Color.argb(200, 255, 255, 255));
+        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.argb(120, 255, 255, 255), Color.argb(35, 255, 255, 255),
+                        Color.argb(0, 255, 255, 255)});
+        sheen.setCornerRadius(dp(radiusDp));
         GradientDrawable shade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{Color.argb(0, 60, 75, 90), Color.argb(0, 60, 75, 90),
-                        Color.argb(30, 60, 75, 90)});
+                        Color.argb(38, 60, 75, 90)});
+        shade.setCornerRadius(dp(radiusDp));
         LayerDrawable layer = new LayerDrawable(new Drawable[]{fill, sheen, shade});
-        layer.setLayerInset(1, 0, 0, 0, dp(18));
-        layer.setLayerInset(2, 0, dp(10), 0, 0);
+        layer.setLayerInset(1, dp(1), dp(1), dp(1), dp(14));
+        layer.setLayerInset(2, dp(1), dp(10), dp(1), dp(1));
         return layer;
     }
     /** v8.15 毛玻璃背景层：Android 12+ 对静态背景图裁切层做一次 RenderEffect 模糊
@@ -196,7 +203,7 @@ public class MainActivity extends Activity {
                 ? new InsetDrawable(bg, 0, 0, 0, -(dm.heightPixels - barH))
                 : new InsetDrawable(bg, 0, -(dm.heightPixels - barH), 0, 0);
         View layer = new View(this);
-        layer.setBackground(new LayerDrawable(new Drawable[]{cropped, glassBar()}));
+        layer.setBackground(new LayerDrawable(new Drawable[]{cropped, glassBar(radiusDp)}));
         float r = dp(14);
         layer.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
                 r, r, Shader.TileMode.CLAMP));
@@ -590,6 +597,7 @@ public class MainActivity extends Activity {
     private Contact profileReturnContact; // 群信息页进成员资料，返回时恢复群为 current
     private String chatInfoOrigin = "chat"; // chat/chatlist/contacts/search：群头像从列表进群信息，返回回列表
     private String currentTab = "wechat";
+    private int prevTabIndex = -1; // v8.17 底栏气泡滑动：记住上次选中项
     private String searchOriginTab = "wechat";
     private View openSwipeContent; // 聊天列表当前左滑展开的行
     private View openSwipeActions; // 该行底下的三按钮（平时 INVISIBLE，防玻璃卡透色）
@@ -5937,29 +5945,42 @@ public class MainActivity extends Activity {
             tabs.setElevation(dp(6));
         } else tabs.setBackground(themed() ? topBackground() : new ColorDrawable(Color.rgb(247,247,247)));
         tabs.setPadding(0, dp(4), 0, dp(6));
+        tabs.setGravity(Gravity.CENTER_VERTICAL);
+        tabs.setClipChildren(false); tabs.setClipToPadding(false); // 气泡滑动不被裁
         String[][] items = {{"wechat", "chat", "微信"}, {"contacts", "contacts", "通讯录"},
                 {"discover", "discover", "发现"}, {"me", "me", "我"}};
-        for (String[] item : items) {
+        int selIndex = 0;
+        for (int i = 0; i < items.length; i++) if (items[i][0].equals(active)) selIndex = i;
+        final int fromIndex = prevTabIndex;
+        prevTabIndex = selIndex;
+        for (int idx = 0; idx < items.length; idx++) {
+            String[] item = items[idx];
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER);
+            cell.setClipChildren(false); cell.setClipToPadding(false);
             cell.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             boolean selected = item[0].equals(active);
             int color = selected ? (glassTheme() ? GLASS_DEEP : TEXT) : GREY;
             ImageView icon = new ImageView(this);
-            // 液态玻璃每变体有自己色调的底栏图标（t7灰蓝/t8冰蓝/t9雾紫/t10薄荷/t11黑白）
-            String iconName = themed()
-                    ? "tab_t" + themeId() + "_" + item[1] + (selected ? "_on" : "_off")
-                    : "tab_" + item[1] + (selected ? "_on" : "_off");
+            // v8.17 小猫两态图标（图片模型生成）：未选中趴下灰猫，选中站起黑白猫举爪
+            String iconName = "tab_cat_" + item[1] + (selected ? "_on" : "_off");
             int resId = getResources().getIdentifier(iconName, "drawable", getPackageName());
             icon.setImageResource(resId);
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(26), dp(26));
-            ip.gravity = Gravity.CENTER_HORIZONTAL;
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            // v8.17 修图标不居中：iconWrap 是 FrameLayout，必须用 FrameLayout.LayoutParams
+            // + Gravity.CENTER；旧代码用 LinearLayout.LayoutParams，gravity 被忽略，
+            // 图标默认贴左上角，在选中气泡里明显偏左上。
+            FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(30), dp(30));
+            ip.gravity = Gravity.CENTER;
             icon.setLayoutParams(ip);
             TextView label = tv(item[2], 11, color, selected);
             label.setGravity(Gravity.CENTER);
+            label.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             FrameLayout iconWrap = new FrameLayout(this);
-            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(34), dp(30));
+            iconWrap.setClipChildren(false); iconWrap.setClipToPadding(false);
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(36), dp(32));
             wp.gravity = Gravity.CENTER_HORIZONTAL;
             iconWrap.setLayoutParams(wp);
             iconWrap.addView(icon);
@@ -5985,9 +6006,33 @@ public class MainActivity extends Activity {
                 dot.setLayoutParams(bp);
                 iconWrap.addView(dot);
             }
-            // v8.15 选中药丸：图标后垫一层液态玻璃小药丸，不改任何位置/尺寸
-            if (selected && glassTheme())
-                iconWrap.setBackground(glassDrawable(15, 150));
+            // v8.17 选中气泡：独立玻璃气泡层垫在图标后，滑动时只滑气泡、图标原地回弹
+            View bubble = null;
+            if (selected && glassTheme()) {
+                bubble = new View(this);
+                bubble.setBackground(glassDrawable(16, 170));
+                bubble.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                iconWrap.addView(bubble, 0);
+            }
+            // v8.17 选中态变化：选中图标实心(_on)+放大回弹，气泡从上一个选中项滑过来；
+            // 未选中图标/文字变淡。全部 ≤400ms，克制。
+            if (!selected) { icon.setAlpha(0.85f); label.setAlpha(0.75f); }
+            if (selected && fromIndex >= 0 && fromIndex != selIndex) {
+                final int shift = fromIndex - selIndex;
+                icon.setScaleX(0.72f); icon.setScaleY(0.72f);
+                final View bub = bubble;
+                iconWrap.post(() -> {
+                    int cellW = cell.getWidth();
+                    if (bub != null && cellW > 0) {
+                        bub.setTranslationX(shift * cellW);
+                        bub.animate().translationX(0).setDuration(320)
+                                .setInterpolator(EASE).start();
+                    }
+                    icon.animate().scaleX(1f).scaleY(1f).setDuration(340)
+                            .setInterpolator(POP).start();
+                });
+            }
             cell.addView(iconWrap);
             cell.addView(label);
             springPress(cell);
