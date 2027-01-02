@@ -5965,16 +5965,20 @@ public class MainActivity extends Activity {
             ImageView icon = new ImageView(this);
             // v8.18 恢复原图标（微信小猫头/通讯录幽灵/发现星球/我星星，按主题选），
             // 只在原基础上加居中/液态玻璃/选中变化，不换图标
-            String iconName = themeId() > 0
-                    ? "tab_t" + themeId() + "_" + item[1] + (selected ? "_on" : "_off")
-                    : "tab_" + item[1] + (selected ? "_on" : "_off");
+            // v8.20 怡宝素材图标：扁猫脸/兔子/猫爪/爱心蝴蝶结，同为黑白贴纸风最统一，
+            // 不与原蓝灰图标混搭（线条颜色都打架）；玻璃主题与默认主题用新素材，
+            // 其他主题保留各自原图标。单态+淡/实对比，姿势两态等图片模型恢复再做。
+            boolean useNewTab = glassTheme() || themeId() == 0;
+            String iconName = useNewTab
+                    ? "tab_new_" + item[1] + (selected ? "_on" : "_off")
+                    : "tab_t" + themeId() + "_" + item[1] + (selected ? "_on" : "_off");
             int resId = getResources().getIdentifier(iconName, "drawable", getPackageName());
             icon.setImageResource(resId);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             // v8.17 修图标不居中：iconWrap 是 FrameLayout，必须用 FrameLayout.LayoutParams
             // + Gravity.CENTER；旧代码用 LinearLayout.LayoutParams，gravity 被忽略，
             // 图标默认贴左上角，在选中气泡里明显偏左上。
-            FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(30), dp(30));
+            FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(34), dp(34));
             ip.gravity = Gravity.CENTER;
             icon.setLayoutParams(ip);
             TextView label = tv(item[2], 11, color, selected);
@@ -5983,7 +5987,7 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             FrameLayout iconWrap = new FrameLayout(this);
             iconWrap.setClipChildren(false); iconWrap.setClipToPadding(false);
-            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(36), dp(32));
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(44), dp(36));
             wp.gravity = Gravity.CENTER_HORIZONTAL;
             iconWrap.setLayoutParams(wp);
             iconWrap.addView(icon);
@@ -6025,9 +6029,9 @@ public class MainActivity extends Activity {
             if (selected && fromIndex >= 0 && fromIndex != selIndex) {
                 final int shift = fromIndex - selIndex;
                 final View bub = bubble;
-                final String offName = themeId() > 0
-                        ? "tab_t" + themeId() + "_" + item[1] + "_off"
-                        : "tab_" + item[1] + "_off";
+                final String offName = useNewTab
+                        ? "tab_new_" + item[1] + "_off"
+                        : "tab_t" + themeId() + "_" + item[1] + "_off";
                 final int offId = getResources().getIdentifier(offName, "drawable", getPackageName());
                 final int onId = resId;
                 if (offId != 0) icon.setImageResource(offId);
