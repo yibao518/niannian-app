@@ -10779,22 +10779,51 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 用系统 SpeechRecognizer 转录音文件（API 33+ 音频源）；不支持就回空。 */
+    /** 用系统 SpeechRecognizer 转录音文件。
+     *  v8.29 修根源：录音是 AAC 的 m4a，EXTRA_AUDIO_SOURCE 却声明成原始
+     *  PCM，识别器拿到的是压缩字节当噪音，必然没结果。先解码成真正的
+     *  PCM16 单声道 16kHz（两头垫静音防短句被切），再喂识别器；
+     *  部分结果兜底，失败自动重试一次（第二次偏好离线）。 */
     private void transcribeVoiceFile(File f, java.util.function.Consumer<String> done) {
         if (android.os.Build.VERSION.SDK_INT < 33
                 || !android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
             done.accept("");
             return;
         }
+        new Thread(() -> {
+            File pcm = null;
+            try {
+                pcm = decodeToPcm16k(f);
+            } catch (Exception ignored) {}
+            final File pcmFile = pcm;
+            runOnUiThread(() -> {
+                if (pcmFile == null) { done.accept(""); return; }
+                recognizePcm(pcmFile, 0, text -> {
+                    try { pcmFile.delete(); } catch (Exception ignored) {}
+                    done.accept(text);
+                });
+            });
+        }).start();
+    }
+
+    /** 第 attempt 次识别 PCM 文件；空结果且 attempt==0 时重试一次。 */
+    private void recognizePcm(File pcm, int attempt,
+                              java.util.function.Consumer<String> done) {
         try {
             final android.speech.SpeechRecognizer sr =
                     android.speech.SpeechRecognizer.createSpeechRecognizer(this);
             final boolean[] finished = {false};
+            final String[] partial = {""};
             java.util.function.Consumer<String> finish = t -> {
                 if (finished[0]) return;
                 finished[0] = true;
                 try { sr.destroy(); } catch (Exception ignored) {}
-                done.accept(t == null ? "" : t);
+                String text = t == null ? "" : t.trim();
+                if (text.isEmpty()) text = partial[0].trim();
+                if (text.isEmpty() && attempt == 0) {
+                    voiceRecHandler.postDelayed(
+                            () -> recognizePcm(pcm, 1, done), 350);
+                } else done.accept(text);
             };
             sr.setRecognitionListener(new android.speech.RecognitionListener() {
                 public void onReadyForSpeech(android.os.Bundle p) {}
@@ -10808,26 +10837,133 @@ public class MainActivity extends Activity {
                             android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
                     finish.accept(list == null || list.isEmpty() ? "" : list.get(0));
                 }
-                public void onPartialResults(android.os.Bundle p) {}
+                public void onPartialResults(android.os.Bundle p) {
+                    java.util.ArrayList<String> list = p.getStringArrayList(
+                            android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (list != null && !list.isEmpty()
+                            && list.get(0) != null && !list.get(0).trim().isEmpty())
+                        partial[0] = list.get(0);
+                }
                 public void onEvent(int t, android.os.Bundle p) {}
             });
             Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
             intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
-            intent.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            if (attempt == 1)
+                intent.putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
             android.os.ParcelFileDescriptor pfd = android.os.ParcelFileDescriptor.open(
-                    f, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+                    pcm, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
             intent.putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE, pfd);
             intent.putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
             intent.putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,
                     android.media.AudioFormat.ENCODING_PCM_16BIT);
-            intent.putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 44100);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000);
             sr.startListening(intent);
             voiceRecHandler.postDelayed(() -> finish.accept(""), 15000);
         } catch (Exception e) {
-            done.accept("");
+            if (attempt == 0) recognizePcm(pcm, 1, done);
+            else done.accept("");
         }
+    }
+
+    /** m4a(AAC) 解码为 PCM16 单声道 16kHz 裸文件，两头各垫 0.4 秒静音。 */
+    private File decodeToPcm16k(File src) throws Exception {
+        android.media.MediaExtractor ex = new android.media.MediaExtractor();
+        ex.setDataSource(src.getAbsolutePath());
+        int track = -1;
+        android.media.MediaFormat fmt = null;
+        for (int i = 0; i < ex.getTrackCount(); i++) {
+            android.media.MediaFormat f = ex.getTrackFormat(i);
+            String mime = f.getString(android.media.MediaFormat.KEY_MIME);
+            if (mime != null && mime.startsWith("audio/")) { track = i; fmt = f; break; }
+        }
+        if (track < 0) { ex.release(); return null; }
+        ex.selectTrack(track);
+        int inRate = fmt.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE);
+        int inCh = fmt.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT);
+        android.media.MediaCodec codec = android.media.MediaCodec.createDecoderByType(
+                fmt.getString(android.media.MediaFormat.KEY_MIME));
+        codec.configure(fmt, null, null, 0);
+        codec.start();
+        java.io.ByteArrayOutputStream pcmOut = new java.io.ByteArrayOutputStream();
+        android.media.MediaCodec.BufferInfo info = new android.media.MediaCodec.BufferInfo();
+        boolean inputDone = false, outputDone = false;
+        long deadline = System.currentTimeMillis() + 20000;
+        while (!outputDone && System.currentTimeMillis() < deadline) {
+            if (!inputDone) {
+                int inIdx = codec.dequeueInputBuffer(10000);
+                if (inIdx >= 0) {
+                    java.nio.ByteBuffer inBuf = codec.getInputBuffer(inIdx);
+                    int size = ex.readSampleData(inBuf, 0);
+                    if (size < 0) {
+                        codec.queueInputBuffer(inIdx, 0, 0, 0,
+                                android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        inputDone = true;
+                    } else {
+                        codec.queueInputBuffer(inIdx, 0, size,
+                                ex.getSampleTime(), 0);
+                        ex.advance();
+                    }
+                }
+            }
+            int outIdx = codec.dequeueOutputBuffer(info, 10000);
+            if (outIdx >= 0) {
+                java.nio.ByteBuffer outBuf = codec.getOutputBuffer(outIdx);
+                byte[] chunk = new byte[info.size];
+                outBuf.position(info.offset);
+                outBuf.get(chunk);
+                pcmOut.write(chunk);
+                codec.releaseOutputBuffer(outIdx, false);
+                if ((info.flags & android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0)
+                    outputDone = true;
+            } else if (outIdx == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                android.media.MediaFormat of = codec.getOutputFormat();
+                if (of.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE))
+                    inRate = of.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE);
+                if (of.containsKey(android.media.MediaFormat.KEY_CHANNEL_COUNT))
+                    inCh = of.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT);
+            }
+        }
+        codec.stop(); codec.release(); ex.release();
+        byte[] raw = pcmOut.toByteArray();
+        if (raw.length < 3200) return null;
+        // 下混单声道 + 线性重采样到 16kHz
+        int frames = raw.length / (2 * Math.max(1, inCh));
+        short[] mono = new short[frames];
+        for (int i = 0; i < frames; i++) {
+            int sum = 0;
+            for (int ch = 0; ch < inCh; ch++) {
+                int off = (i * inCh + ch) * 2;
+                sum += (short) ((raw[off] & 0xff) | (raw[off + 1] << 8));
+            }
+            mono[i] = (short) (sum / Math.max(1, inCh));
+        }
+        int outFrames = (int) ((long) frames * 16000 / Math.max(1, inRate));
+        int pad = 6400; // 0.4 秒静音
+        File out = new File(getCacheDir(),
+                "asr_" + System.currentTimeMillis() + ".pcm");
+        java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
+        byte[] silence = new byte[pad * 2];
+        fos.write(silence);
+        byte[] buf = new byte[8192];
+        int bi = 0;
+        for (int i = 0; i < outFrames; i++) {
+            double pos = (double) i * inRate / 16000.0;
+            int i0 = Math.min(frames - 1, (int) pos);
+            int i1 = Math.min(frames - 1, i0 + 1);
+            double frac = pos - i0;
+            short v = (short) (mono[i0] * (1 - frac) + mono[i1] * frac);
+            buf[bi++] = (byte) (v & 0xff);
+            buf[bi++] = (byte) ((v >> 8) & 0xff);
+            if (bi >= buf.length) { fos.write(buf); bi = 0; }
+        }
+        if (bi > 0) fos.write(buf, 0, bi);
+        fos.write(silence);
+        fos.close();
+        return out;
     }
 
     /** 怡宝的语音条气泡（右侧）：点按播放/停止、时长、转文字。 */
@@ -11014,6 +11150,7 @@ public class MainActivity extends Activity {
             if (speechRec != null) { speechRec.destroy(); speechRec = null; }
             speechRec = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
             speechListening = true;
+            final String[] dictPartial = {""};
             showSpeechOverlay();
             speechRec.setRecognitionListener(new android.speech.RecognitionListener() {
                 public void onReadyForSpeech(android.os.Bundle p) {
@@ -11026,8 +11163,15 @@ public class MainActivity extends Activity {
                     if (speechTextView != null) speechTextView.setText("识别中…");
                 }
                 public void onError(int error) {
+                    String salvaged = dictPartial[0].trim();
                     stopDictation();
-                    if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH
+                    if (!salvaged.isEmpty() && input != null) {
+                        String old = input.getText().toString();
+                        input.setText(old + salvaged);
+                        input.setSelection(input.getText().length());
+                        showKeyboard();
+                    }
+                    else if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH
                             || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
                         toast("没听清，再点一次语音输入试试");
                     else if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
@@ -11051,8 +11195,10 @@ public class MainActivity extends Activity {
                 public void onPartialResults(android.os.Bundle p) {
                     java.util.ArrayList<String> list = p.getStringArrayList(
                             android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (list != null && !list.isEmpty() && speechTextView != null)
-                        speechTextView.setText(list.get(0));
+                    if (list != null && !list.isEmpty() && list.get(0) != null) {
+                        if (!list.get(0).trim().isEmpty()) dictPartial[0] = list.get(0);
+                        if (speechTextView != null) speechTextView.setText(list.get(0));
+                    }
                 }
                 public void onEvent(int t, android.os.Bundle p) {}
             });
@@ -11062,6 +11208,10 @@ public class MainActivity extends Activity {
             intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
             intent.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             intent.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            intent.putExtra(android.speech.RecognizerIntent
+                    .EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500);
+            intent.putExtra(android.speech.RecognizerIntent
+                    .EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200);
             speechRec.startListening(intent);
         } catch (Exception e) {
             stopDictation();
