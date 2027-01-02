@@ -198,7 +198,7 @@ public class MainActivity extends Activity {
         if (glassBgCache == null) return null;
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         BitmapDrawable bg = new BitmapDrawable(getResources(), glassBgCache);
-        int barH = dp(top ? 50 : 64);
+        int barH = dp(top ? 50 : 68);
         Drawable cropped = top
                 ? new InsetDrawable(bg, 0, 0, 0, -(dm.heightPixels - barH))
                 : new InsetDrawable(bg, 0, -(dm.heightPixels - barH), 0, 0);
@@ -228,7 +228,7 @@ public class MainActivity extends Activity {
         // v8.16 修白屏：wrap 必须定高。v8.15 没给 wrap/content 定 LayoutParams，
         // FrameLayout 默认子项 MATCH_PARENT 高，wrap 被撑满整屏把列表挤没（只剩标题居中）。
         wrap.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(top ? 50 : 56)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(top ? 50 : 68)));
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         blp.setMargins(dp(ml), dp(mt), dp(mr), dp(mb));
@@ -970,16 +970,19 @@ public class MainActivity extends Activity {
         bar.setPadding(dp(10), dp(6), dp(10), dp(6));
         TextView left = tv(back ? "‹" : "", 28, TEXT, false);
         left.setGravity(Gravity.CENTER);
+        left.setIncludeFontPadding(false);
         left.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
         if (glassTheme() && back) left.setBackground(glassState(19, 135));
         if (back) { springPress(left); left.setOnClickListener(v -> goBack()); }
         bar.addView(left);
         TextView t = tv(title, 17, TEXT, true);
         t.setGravity(Gravity.CENTER);
+        t.setIncludeFontPadding(false);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.addView(t);
-        TextView right = tv(rightText == null ? "" : rightText, 22, TEXT, false);
+        TextView right = tv(rightText == null ? "" : rightText, 20, TEXT, false);
         right.setGravity(Gravity.CENTER);
+        right.setIncludeFontPadding(false);
         right.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
         if (glassTheme() && rightText != null && !rightText.isEmpty())
             right.setBackground(glassState(19, 135));
@@ -1405,7 +1408,7 @@ public class MainActivity extends Activity {
             search.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 18));
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
-            sp.setMargins(dp(14), dp(2), dp(14), dp(8));
+            sp.setMargins(dp(14), dp(6), dp(14), dp(14));
             search.setLayoutParams(sp);
             search.setOnClickListener(v -> showSearch("wechat"));
             root.addView(search);
@@ -1430,7 +1433,7 @@ public class MainActivity extends Activity {
             csearch.setBackground(glassTheme() ? glassState(18, 185) : round(Color.WHITE, 18));
             LinearLayout.LayoutParams csp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
-            csp.setMargins(dp(14), dp(2), dp(14), dp(8));
+            csp.setMargins(dp(14), dp(6), dp(14), dp(14));
             csearch.setLayoutParams(csp);
             csearch.setOnClickListener(v -> showSearch("contacts"));
             root.addView(csearch);
@@ -5445,18 +5448,18 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         if (glassTheme()) {
             row.setBackground(glassInset(16, isPinned(c) ? 230 : 200, 12, 3));
-            row.setElevation(dp(2));
+            row.setElevation(dp(1));
         } else if (isPinned(c)) row.setBackgroundColor(Color.rgb(247, 247, 247));
         // padding 必须在 setBackground 之后：InsetDrawable 的内缩会覆盖先设的 padding，
         // 之前时间文字正好贴卡右缘被裁（v7.29 截图）。右=内缩12+14，左同。
-        row.setPadding(dp(glassTheme() ? 26 : 14), dp(9), dp(glassTheme() ? 26 : 14), dp(9));
+        row.setPadding(dp(glassTheme() ? 24 : 14), dp(7), dp(glassTheme() ? 30 : 16), dp(7));
 
         FrameLayout avatarWrap = new FrameLayout(this);
         avatarWrap.setClipChildren(false);
         avatarWrap.setClipToPadding(false);
-        avatarWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(56)));
-        ImageView rowAvatar = avatarView(c, 52);
-        FrameLayout.LayoutParams avp = new FrameLayout.LayoutParams(dp(52), dp(52));
+        avatarWrap.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(52)));
+        ImageView rowAvatar = avatarView(c, 48);
+        FrameLayout.LayoutParams avp = new FrameLayout.LayoutParams(dp(48), dp(48));
         avp.gravity = Gravity.CENTER;
         avatarWrap.addView(rowAvatar, avp);
         int unread = unreadOf(c);
@@ -5499,15 +5502,15 @@ public class MainActivity extends Activity {
 
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.VERTICAL);
-        mid.setPadding(dp(12), 0, dp(8), 0);
+        mid.setPadding(dp(10), 0, dp(10), 0);
         mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         String rowName = displayName(c);
         if (isGroup(c) && prefs.getBoolean("group_fold", false))
             rowName += "  [已折叠]";
-        mid.addView(tv(rowName, 17, TEXT, false));
+        mid.addView(tv(rowName, 16, TEXT, false));
         TextView last = tv(lastMessage(c), 14, GREY, false);
         last.setSingleLine(true);
-        last.setPadding(0, dp(3), 0, 0);
+        last.setPadding(0, dp(2), 0, 0);
         mid.addView(last);
         row.addView(mid);
         LinearLayout rightCol = new LinearLayout(this);
@@ -5607,7 +5610,7 @@ public class MainActivity extends Activity {
         else if (content.getBackground() == null) content.setBackgroundColor(cardColor());
         // 重设背景会把行 padding 覆盖成 InsetDrawable 内缩值（12/3），头像贴卡左缘、
         // 时间贴卡右缘（v7.33 截图）。背景设完必须把内容 padding 重新设回去。
-        content.setPadding(dp(glassTheme() ? 26 : 14), dp(9), dp(glassTheme() ? 26 : 14), dp(9));
+        content.setPadding(dp(glassTheme() ? 24 : 14), dp(7), dp(glassTheme() ? 30 : 16), dp(7));
         wrap.addView(content);
         final float[] down = new float[2];
         final boolean[] dragging = new boolean[1];
@@ -5894,7 +5897,7 @@ public class MainActivity extends Activity {
                     row.setOrientation(LinearLayout.HORIZONTAL);
                     row.setGravity(Gravity.CENTER_VERTICAL);
                     if (glassTheme()) { row.setBackground(glassInset(16, 200, 12, 3)); row.setElevation(dp(2)); }
-                    row.setPadding(dp(glassTheme() ? 26 : 14), dp(9), dp(glassTheme() ? 26 : 14), dp(9));
+                    row.setPadding(dp(glassTheme() ? 24 : 14), dp(7), dp(glassTheme() ? 30 : 16), dp(7));
                     row.addView(avatarView(c, 44));
                     LinearLayout mid = new LinearLayout(this);
                     mid.setOrientation(LinearLayout.VERTICAL);
@@ -5941,10 +5944,10 @@ public class MainActivity extends Activity {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         if (glassTheme()) {
-            tabs.setBackground(new InsetDrawable(glassDrawable(26, 215), dp(14), dp(4), dp(14), dp(8)));
-            tabs.setElevation(dp(6));
+            tabs.setBackground(new InsetDrawable(glassDrawable(26, 215), dp(14), dp(4), dp(14), dp(10)));
+            tabs.setElevation(dp(3));
         } else tabs.setBackground(themed() ? topBackground() : new ColorDrawable(Color.rgb(247,247,247)));
-        tabs.setPadding(0, dp(4), 0, dp(6));
+        tabs.setPadding(dp(8), dp(6), dp(8), dp(12));
         tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.setClipChildren(false); tabs.setClipToPadding(false); // 气泡滑动不被裁
         String[][] items = {{"wechat", "chat", "微信"}, {"contacts", "contacts", "通讯录"},
@@ -5978,16 +5981,19 @@ public class MainActivity extends Activity {
             // v8.17 修图标不居中：iconWrap 是 FrameLayout，必须用 FrameLayout.LayoutParams
             // + Gravity.CENTER；旧代码用 LinearLayout.LayoutParams，gravity 被忽略，
             // 图标默认贴左上角，在选中气泡里明显偏左上。
-            FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(34), dp(34));
+            FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(30), dp(30));
             ip.gravity = Gravity.CENTER;
             icon.setLayoutParams(ip);
             TextView label = tv(item[2], 11, color, selected);
             label.setGravity(Gravity.CENTER);
-            label.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            label.setIncludeFontPadding(false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(3);
+            label.setLayoutParams(lp);
             FrameLayout iconWrap = new FrameLayout(this);
             iconWrap.setClipChildren(false); iconWrap.setClipToPadding(false);
-            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(44), dp(36));
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(40), dp(32));
             wp.gravity = Gravity.CENTER_HORIZONTAL;
             iconWrap.setLayoutParams(wp);
             iconWrap.addView(icon);
@@ -6013,19 +6019,26 @@ public class MainActivity extends Activity {
                 dot.setLayoutParams(bp);
                 iconWrap.addView(dot);
             }
-            // v8.17 选中气泡：独立玻璃气泡层垫在图标后，滑动时只滑气泡、图标原地回弹
+            // v8.21 选中气泡包住图标+文字成整体（旧版气泡只包图标，文字被挤在气泡外下面）；
+            // inner 是气泡本体，滑动时整块滑过去。
+            LinearLayout inner = new LinearLayout(this);
+            inner.setOrientation(LinearLayout.VERTICAL);
+            inner.setGravity(Gravity.CENTER);
+            inner.setClipChildren(false); inner.setClipToPadding(false);
+            inner.setPadding(dp(4), dp(5), dp(4), dp(6));
+            LinearLayout.LayoutParams inp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            inp.setMargins(dp(5), 0, dp(5), 0);
+            inner.setLayoutParams(inp);
             View bubble = null;
             if (selected && glassTheme()) {
-                bubble = new View(this);
-                bubble.setBackground(glassDrawable(16, 170));
-                bubble.setLayoutParams(new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                iconWrap.addView(bubble, 0);
+                inner.setBackground(glassDrawable(18, 175));
+                bubble = inner;
             }
             // v8.19 选中变化（不是放大）：图标本身两态切换——未选中淡线条(_off)，
             // 选中实心深色(_on)，切换时交叉淡入+左右摆一下像姿势变了；
             // 气泡从上一个选中项滑过来，文字加粗。全部 ≤400ms。
-            if (!selected) { icon.setAlpha(0.8f); label.setAlpha(0.75f); }
+            if (!selected) { icon.setAlpha(0.92f); label.setAlpha(0.9f); }
             if (selected && fromIndex >= 0 && fromIndex != selIndex) {
                 final int shift = fromIndex - selIndex;
                 final View bub = bubble;
@@ -6049,13 +6062,14 @@ public class MainActivity extends Activity {
                                     () -> icon.setImageResource(onId), 110)).start();
                 });
             }
-            cell.addView(iconWrap);
-            cell.addView(label);
+            inner.addView(iconWrap);
+            inner.addView(label);
+            cell.addView(inner);
             springPress(cell);
             cell.setOnClickListener(v -> showTab(item[0]));
             tabs.addView(cell);
         }
-        if (glassTheme()) return wrapGlassBar(tabs, false, 26, 14, 4, 14, 8, 6);
+        if (glassTheme()) return wrapGlassBar(tabs, false, 26, 14, 4, 14, 10, 3);
         return tabs;
     }
 
@@ -6190,7 +6204,7 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         if (glassTheme()) { row.setBackground(glassInset(16, 200, 12, 3)); row.setElevation(dp(2)); }
-        row.setPadding(dp(glassTheme() ? 26 : 14), dp(9), dp(glassTheme() ? 26 : 14), dp(9));
+        row.setPadding(dp(glassTheme() ? 24 : 14), dp(7), dp(glassTheme() ? 30 : 16), dp(7));
         TextView iconView = tv(icon, 20, Color.WHITE, true);
         iconView.setGravity(Gravity.CENTER);
         iconView.setBackground(round(TEXT, 12));
