@@ -6018,13 +6018,20 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 iconWrap.addView(bubble, 0);
             }
-            // v8.18 选中态变化：原图标选中态(_on)+放大回弹，气泡从上一个选中项滑过来；
-            // 未选中图标/文字变淡。全部 ≤400ms，克制。
-            if (!selected) { icon.setAlpha(0.85f); label.setAlpha(0.75f); }
+            // v8.19 选中变化（不是放大）：图标本身两态切换——未选中淡线条(_off)，
+            // 选中实心深色(_on)，切换时交叉淡入+左右摆一下像姿势变了；
+            // 气泡从上一个选中项滑过来，文字加粗。全部 ≤400ms。
+            if (!selected) { icon.setAlpha(0.8f); label.setAlpha(0.75f); }
             if (selected && fromIndex >= 0 && fromIndex != selIndex) {
                 final int shift = fromIndex - selIndex;
-                icon.setScaleX(0.72f); icon.setScaleY(0.72f);
                 final View bub = bubble;
+                final String offName = themeId() > 0
+                        ? "tab_t" + themeId() + "_" + item[1] + "_off"
+                        : "tab_" + item[1] + "_off";
+                final int offId = getResources().getIdentifier(offName, "drawable", getPackageName());
+                final int onId = resId;
+                if (offId != 0) icon.setImageResource(offId);
+                icon.setAlpha(0.55f); icon.setRotation(-7f);
                 iconWrap.post(() -> {
                     int cellW = cell.getWidth();
                     if (bub != null && cellW > 0) {
@@ -6032,8 +6039,10 @@ public class MainActivity extends Activity {
                         bub.animate().translationX(0).setDuration(320)
                                 .setInterpolator(EASE).start();
                     }
-                    icon.animate().scaleX(1f).scaleY(1f).setDuration(340)
-                            .setInterpolator(POP).start();
+                    icon.animate().alpha(1f).rotation(0f).setDuration(300)
+                            .setInterpolator(EASE)
+                            .withStartAction(() -> icon.postDelayed(
+                                    () -> icon.setImageResource(onId), 110)).start();
                 });
             }
             cell.addView(iconWrap);

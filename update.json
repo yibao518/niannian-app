@@ -1,1 +1,1 @@
-{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.18：底栏恢复原来的四个图标，只在原基础上做图标气泡居中、底栏液态玻璃、点哪个哪个放大回弹气泡滑过去。覆盖安装，记录不丢，不要卸载。", "versionCode": 179, "versionName": "8.18"}
+{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.19：底栏选中是图标本身变化不是放大——未选中淡线条、选中实心深色，切换交叉淡入摆一下，气泡滑动居中液态玻璃保留。覆盖安装，记录不丢，不要卸载。", "versionCode": 180, "versionName": "8.19"}
