@@ -669,6 +669,29 @@ public class MainActivity extends Activity {
     private String commentPickReplyToName = "";
     private String commentPickDraft = "";
     private String commentPickImageUri = "";
+    // v8.28 怡宝要的两个语音：按住说话发语音条 + 语音输入转文字
+    private boolean voiceMode = false;
+    private TextView holdTalkBtn;
+    private View sendButtonView;
+    private FrameLayout chatMsgFrame;
+    private android.media.MediaRecorder voiceRecorder;
+    private File voiceRecFile;
+    private long voiceRecStartMs;
+    private boolean voiceRecCancel;
+    private View voiceRecOverlay;
+    private TextView voiceRecHint;
+    private TextView voiceRecTime;
+    private View[] voiceRecBars;
+    private final android.os.Handler voiceRecHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable voiceRecTick;
+    private android.speech.SpeechRecognizer speechRec;
+    private boolean speechListening;
+    private View speechOverlay;
+    private TextView speechTextView;
+    private String pendingVoiceAction = "";
+    private android.media.MediaPlayer userVoicePlayer;
+    private String playingUserVoicePath = "";
     private boolean emojiPanelOpen = false;
     private View emojiPanelView;
     private View emojiButtonView;
@@ -1319,7 +1342,12 @@ public class MainActivity extends Activity {
             });
         }
     }
-    @Override protected void onPause() { super.onPause(); appForeground = false; }
+    @Override protected void onPause() {
+        super.onPause(); appForeground = false;
+        // 离开前台立刻停录音/识别，绝不后台偷录
+        if (voiceRecorder != null) finishVoiceRecording(current, true);
+        if (speechListening) stopDictation();
+    }
 
     private void notifyMessage(Contact c, String text) { notifyMessage(c, text, null); }
 
@@ -7186,7 +7214,7 @@ public class MainActivity extends Activity {
         if (glassTheme()) panel.setBackground(glassBar()); else panel.setBackgroundColor(Color.rgb(247,247,247));
         panel.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
         panel.setPadding(dp(18), dp(20), dp(18), dp(10));
-        String[][] items = {{"◎","拍摄"},{"▦","相册"},{"✎","让他画一张"}};
+        String[][] items = {{"◎","拍摄"},{"▦","相册"},{"✎","让他画一张"},{"◉","语音输入"}};
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (String[] it : items) {
@@ -7205,7 +7233,11 @@ public class MainActivity extends Activity {
             cell.addView(label);
             cell.setOnClickListener(v -> {
                 closeChatPanels();
-                if ("拍摄".equals(it[1])) showCaptureSheet(c);
+                if ("语音输入".equals(it[1])) {
+                    if (voiceMode) toggleVoiceMode();
+                    if (ensureMicPermission("dictate")) startDictation();
+                }
+                else if ("拍摄".equals(it[1])) showCaptureSheet(c);
                 else if ("相册".equals(it[1])) {
                     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -8416,6 +8448,29 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions,
                                            int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 2003) {
+            boolean ok = grantResults.length > 0
+                    && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            String act = pendingVoiceAction; pendingVoiceAction = "";
+            if (ok) {
+                if ("dictate".equals(act)) startDictation();
+                else toast("好啦，按住「按住 说话」就能发语音");
+            } else {
+                new AlertDialog.Builder(this)
+                        .setTitle("没拿到麦克风权限")
+                        .setMessage("不允许也没关系，打字照常聊。想发语音时，"
+                                + "去系统设置里给念念打开麦克风权限就行。")
+                        .setNegativeButton("先打字", null)
+                        .setPositiveButton("去设置", (d, w) -> {
+                            try {
+                                startActivity(new Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:" + getPackageName())));
+                            } catch (Exception ignored) {}
+                        }).show();
+            }
+            return;
+        }
         if (requestCode != 2002) return;
         boolean ok = grantResults.length > 0;
         for (int r : grantResults)
@@ -9222,6 +9277,7 @@ public class MainActivity extends Activity {
         msgScroll.addView(msgBox);
         // 学 Telegram/WhatsApp：往上翻看旧消息时右下角出「回到底部」钮
         FrameLayout msgFrame = new FrameLayout(this);
+        chatMsgFrame = msgFrame;
         msgFrame.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         msgFrame.addView(msgScroll);
@@ -9315,7 +9371,12 @@ public class MainActivity extends Activity {
                     } else if ("user".equals(o.optString("role"))) {
                         bubbleMsgIndex = i; bubbleMsgTime = t;
                         setBubbleQuote(quoteOf(o));
-                        addBubble(true, stripLegacyQuote(o.optString("content")), false);
+                        if (o.optBoolean("voice", false)
+                                && !o.optString("voiceFile", "").isEmpty())
+                            addUserVoiceBubble(o.optString("content"),
+                                    o.optString("voiceFile"),
+                                    o.optInt("voiceDur", 0));
+                        else addBubble(true, stripLegacyQuote(o.optString("content")), false);
                         boolean read = false;
                         for (int j = i + 1; j < h.length(); j++) {
                             JSONObject n = h.optJSONObject(j);
@@ -9357,7 +9418,12 @@ public class MainActivity extends Activity {
         voice.setImageResource(handIcons() ? R.drawable.hd_voice : R.drawable.icon_voice);
         voice.setPadding(dp(4), dp(4), dp(4), dp(4));
         voice.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-        voice.setOnClickListener(v -> toast("语音功能还没长出来，先打字陪我聊嘛"));
+        voice.setOnClickListener(v -> toggleVoiceMode());
+        voice.setOnLongClickListener(v -> {
+            if (voiceMode) toggleVoiceMode();
+            if (ensureMicPermission("dictate")) startDictation();
+            return true;
+        });
         if (glassTheme()) { voice.setBackground(glassState(19, 140)); if (!handIcons()) voice.setColorFilter(GLASS_DEEP); }
         inputBar.addView(voice);
 
@@ -9369,6 +9435,39 @@ public class MainActivity extends Activity {
         input.setPadding(dp(12), dp(8), dp(12), dp(8));
         input.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         inputBar.addView(input);
+        holdTalkBtn = tv("按住 说话", 15, TEXT, true);
+        holdTalkBtn.setGravity(Gravity.CENTER);
+        holdTalkBtn.setBackground(glassTheme() ? glassDrawable(22, 215) : round(Color.WHITE, 6));
+        holdTalkBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                0, dp(40), 1));
+        holdTalkBtn.setVisibility(View.GONE);
+        holdTalkBtn.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                    if (!ensureMicPermission("talk")) return true;
+                    startVoiceRecording(c);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (voiceRecorder != null) {
+                        boolean cancel = e.getY() < -dp(56);
+                        if (cancel != voiceRecCancel) {
+                            voiceRecCancel = cancel;
+                            updateVoiceRecHint();
+                        }
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    finishVoiceRecording(c, voiceRecCancel);
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    finishVoiceRecording(c, true);
+                    return true;
+            }
+            return false;
+        });
+        inputBar.addView(holdTalkBtn);
+        if (voiceMode) { input.setVisibility(View.GONE); holdTalkBtn.setVisibility(View.VISIBLE); }
         input.setOnClickListener(v -> { if (emojiPanelOpen || plusPanelOpen) closeChatPanels(); });
         // 学微信/Telegram：每个聊天单独存草稿，退出再进来还在
         String draft = prefs.getString("draft_" + c.id, "");
@@ -9408,11 +9507,12 @@ public class MainActivity extends Activity {
         send.setLayoutParams(new LinearLayout.LayoutParams(dp(60), dp(38)));
         send.setOnClickListener(v -> sendMessage());
         send.setVisibility(View.GONE);
+        sendButtonView = send;
         inputBar.addView(send);
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence cs, int a, int b, int c) {}
             public void onTextChanged(CharSequence cs, int a, int b, int c) {
-                boolean has = cs.toString().trim().length() > 0;
+                boolean has = cs.toString().trim().length() > 0 && !voiceMode;
                 send.setVisibility(has ? View.VISIBLE : View.GONE);
                 plus.setVisibility(has ? View.GONE : View.VISIBLE);
                 // 群聊里刚打完 @：弹成员选择，选中自动补名字
@@ -10423,6 +10523,598 @@ public class MainActivity extends Activity {
             playingVoiceIcon.setScaleX(1f);
             playingVoiceIcon.setScaleY(1f);
             playingVoiceIcon = null;
+        }
+    }
+
+    // ---------- v8.28 怡宝的语音：按住说话发语音条 + 语音输入转文字 ----------
+    // 录音只在她按住按钮/点语音输入时进行，松手/识别结束立刻停，不偷录。
+    // 语音条文件存 App 私有目录 voice_msgs/，不上传；转文字走手机系统
+    // 语音识别（SpeechRecognizer，中文），识别不到如实说，不假装听懂。
+
+    private void toggleVoiceMode() {
+        voiceMode = !voiceMode;
+        if (input == null || holdTalkBtn == null) return;
+        closeChatPanels();
+        if (voiceMode) {
+            hideKeyboard();
+            input.setVisibility(View.GONE);
+            holdTalkBtn.setVisibility(View.VISIBLE);
+            if (sendButtonView != null) sendButtonView.setVisibility(View.GONE);
+            if (plusButtonView != null) plusButtonView.setVisibility(View.VISIBLE);
+            if (!prefs.getBoolean("voice_mode_hinted", false)) {
+                prefs.edit().putBoolean("voice_mode_hinted", true).apply();
+                toast("按住说话发语音，上滑取消；长按左边麦克风是语音输入转文字");
+            }
+        } else {
+            holdTalkBtn.setVisibility(View.GONE);
+            input.setVisibility(View.VISIBLE);
+            boolean has = input.getText().toString().trim().length() > 0;
+            if (sendButtonView != null)
+                sendButtonView.setVisibility(has ? View.VISIBLE : View.GONE);
+            if (plusButtonView != null)
+                plusButtonView.setVisibility(has ? View.GONE : View.VISIBLE);
+            showKeyboard();
+        }
+    }
+
+    /** 麦克风权限：首次先说清只在她主动说话时录，不偷录，再申请。 */
+    private boolean ensureMicPermission(String action) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
+        pendingVoiceAction = action;
+        if (!prefs.getBoolean("mic_explained", false)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("念念要用麦克风啦")
+                    .setMessage("只在你按住说话、或者点语音输入的时候录，"
+                            + "松手就停，不会偷偷录你。\n\n"
+                            + "语音条只存在你自己手机里；转文字用的是手机系统自带的语音识别。")
+                    .setNegativeButton("先不用", (d, w) -> pendingVoiceAction = "")
+                    .setPositiveButton("好，去允许", (d, w) -> {
+                        prefs.edit().putBoolean("mic_explained", true).apply();
+                        requestPermissions(new String[]{
+                                android.Manifest.permission.RECORD_AUDIO}, 2003);
+                    }).show();
+        } else {
+            requestPermissions(new String[]{
+                    android.Manifest.permission.RECORD_AUDIO}, 2003);
+        }
+        return false;
+    }
+
+    private void startVoiceRecording(Contact c) {
+        if (voiceRecorder != null) return;
+        stopUserVoicePlay();
+        try {
+            File dir = new File(getFilesDir(), "voice_msgs");
+            if (!dir.exists()) dir.mkdirs();
+            voiceRecFile = new File(dir, "v_" + System.currentTimeMillis() + ".m4a");
+            android.media.MediaRecorder r = android.os.Build.VERSION.SDK_INT >= 31
+                    ? new android.media.MediaRecorder(this)
+                    : new android.media.MediaRecorder();
+            r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
+            r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+            r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
+            r.setAudioSamplingRate(44100);
+            r.setAudioEncodingBitRate(64000);
+            r.setAudioChannels(1);
+            r.setMaxDuration(60000);
+            r.setOutputFile(voiceRecFile.getAbsolutePath());
+            r.prepare();
+            r.start();
+            voiceRecorder = r;
+            voiceRecStartMs = System.currentTimeMillis();
+            voiceRecCancel = false;
+            if (holdTalkBtn != null) holdTalkBtn.setText("松开 发送");
+            showVoiceRecOverlay();
+            voiceRecTick = new Runnable() {
+                @Override public void run() {
+                    if (voiceRecorder == null) return;
+                    long sec = (System.currentTimeMillis() - voiceRecStartMs) / 1000;
+                    if (voiceRecTime != null) voiceRecTime.setText(sec + "″");
+                    if (voiceRecBars != null) {
+                        int amp = 0;
+                        try { amp = voiceRecorder.getMaxAmplitude(); } catch (Exception ignored) {}
+                        float level = Math.min(1f, amp / 12000f);
+                        for (int i = 0; i < voiceRecBars.length; i++) {
+                            float s = 0.35f + level * (0.65f * (float) Math.abs(
+                                    Math.sin(System.currentTimeMillis() / 140.0 + i * 1.3)));
+                            voiceRecBars[i].setScaleY(Math.max(0.2f, s));
+                        }
+                    }
+                    if (sec >= 60) { finishVoiceRecording(c, false); return; }
+                    voiceRecHandler.postDelayed(this, 120);
+                }
+            };
+            voiceRecHandler.post(voiceRecTick);
+        } catch (Exception e) {
+            voiceRecorder = null;
+            toast("录音没起来，检查一下麦克风权限");
+        }
+    }
+
+    private void showVoiceRecOverlay() {
+        hideVoiceRecOverlay();
+        if (chatMsgFrame == null) return;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setBackground(round(Color.argb(215, 30, 30, 34), 20));
+        card.setPadding(dp(28), dp(22), dp(28), dp(18));
+        LinearLayout wave = new LinearLayout(this);
+        wave.setOrientation(LinearLayout.HORIZONTAL);
+        wave.setGravity(Gravity.CENTER);
+        voiceRecBars = new View[7];
+        int[] hs = {14, 26, 38, 46, 38, 26, 14};
+        for (int i = 0; i < voiceRecBars.length; i++) {
+            View bar = new View(this);
+            bar.setBackground(round(Color.WHITE, 999));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(4), dp(hs[i]));
+            bp.leftMargin = dp(3); bp.rightMargin = dp(3);
+            bar.setLayoutParams(bp);
+            voiceRecBars[i] = bar;
+            wave.addView(bar);
+        }
+        card.addView(wave);
+        voiceRecTime = tv("0″", 15, Color.WHITE, true);
+        voiceRecTime.setGravity(Gravity.CENTER);
+        voiceRecTime.setPadding(0, dp(10), 0, 0);
+        card.addView(voiceRecTime);
+        voiceRecHint = tv("松开发送 · 上滑取消", 13, Color.rgb(210, 210, 210), false);
+        voiceRecHint.setGravity(Gravity.CENTER);
+        voiceRecHint.setPadding(0, dp(4), 0, 0);
+        card.addView(voiceRecHint);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        card.setLayoutParams(lp);
+        voiceRecOverlay = card;
+        chatMsgFrame.addView(card);
+    }
+
+    private void updateVoiceRecHint() {
+        if (voiceRecHint != null)
+            voiceRecHint.setText(voiceRecCancel ? "松开取消" : "松开发送 · 上滑取消");
+        if (holdTalkBtn != null)
+            holdTalkBtn.setText(voiceRecCancel ? "松开 取消" : "松开 发送");
+    }
+
+    private void hideVoiceRecOverlay() {
+        if (voiceRecOverlay != null && voiceRecOverlay.getParent() != null)
+            ((ViewGroup) voiceRecOverlay.getParent()).removeView(voiceRecOverlay);
+        voiceRecOverlay = null; voiceRecHint = null; voiceRecTime = null;
+        voiceRecBars = null;
+    }
+
+    private void finishVoiceRecording(Contact c, boolean cancel) {
+        if (holdTalkBtn != null) holdTalkBtn.setText("按住 说话");
+        if (voiceRecorder == null) { hideVoiceRecOverlay(); return; }
+        if (voiceRecTick != null) voiceRecHandler.removeCallbacks(voiceRecTick);
+        long durMs = System.currentTimeMillis() - voiceRecStartMs;
+        boolean ok = true;
+        try { voiceRecorder.stop(); } catch (Exception e) { ok = false; }
+        try { voiceRecorder.release(); } catch (Exception ignored) {}
+        voiceRecorder = null;
+        hideVoiceRecOverlay();
+        File f = voiceRecFile; voiceRecFile = null;
+        if (cancel) {
+            if (f != null) f.delete();
+            toast("取消啦");
+            return;
+        }
+        if (!ok || f == null || !f.exists() || durMs < 700) {
+            if (f != null) f.delete();
+            toast("说话时间太短啦，按住多说一会");
+            return;
+        }
+        int durSec = Math.max(1, (int) Math.round(durMs / 1000.0));
+        sendUserVoice(c, f, durSec);
+    }
+
+    /** 发出怡宝的语音条：先落盘显示，再尝试系统识别转文字给对方听懂。 */
+    private void sendUserVoice(Contact c, File f, int durSec) {
+        QuoteRef sentQuote = quoteText.isEmpty() ? null
+                : new QuoteRef(quoteSenderId, quoteSenderName, quoteText,
+                        quoteMsgTime, quoteMsgIndex);
+        clearQuote();
+        JSONArray h = history(c.id);
+        final long sentTime = System.currentTimeMillis();
+        try {
+            JSONObject o = new JSONObject();
+            o.put("role", "user");
+            o.put("content", "[语音消息 " + durSec + "秒]");
+            o.put("voice", true);
+            o.put("voiceFile", f.getAbsolutePath());
+            o.put("voiceDur", durSec);
+            o.put("time", sentTime);
+            putQuote(o, sentQuote);
+            h.put(o);
+        } catch (Exception ignored) {}
+        saveHistory(c.id, h);
+        final int sentIndex = h.length() - 1;
+        bubbleMsgIndex = sentIndex; bubbleMsgTime = sentTime;
+        setBubbleQuote(sentQuote);
+        addUserVoiceBubble("[语音消息 " + durSec + "秒]", f.getAbsolutePath(), durSec);
+        addReadLabel(false, true);
+        // 转文字：系统识别能转就把文字补进这条消息，对方按文字回；
+        // 转不出也不假装，上下文里就是一条语音消息。
+        transcribeVoiceFile(f, transcript -> {
+            String textForReply = transcript == null || transcript.trim().isEmpty()
+                    ? "[语音消息 " + durSec + "秒]" : transcript.trim();
+            if (!textForReply.startsWith("[语音消息")) {
+                JSONArray hh = history(c.id);
+                for (int i = 0; i < hh.length(); i++) {
+                    JSONObject o = hh.optJSONObject(i);
+                    if (o != null && o.optLong("time", 0) == sentTime
+                            && o.optBoolean("voice", false)) {
+                        try { o.put("content", textForReply); } catch (Exception ignored) {}
+                        break;
+                    }
+                }
+                saveHistory(c.id, hh);
+            }
+            replyToUserVoice(c, textForReply, sentIndex, sentTime, sentQuote);
+        });
+    }
+
+    private void replyToUserVoice(Contact c, String text, int sentIndex,
+                                  long sentTime, QuoteRef sentQuote) {
+        if (isGroup(c)) { groupReply(c, text, sentQuote); return; }
+        TextView typing = addBubble(false, "正在输入…", true);
+        new Thread(() -> {
+            synchronized (replyLock(c.id)) {
+                JSONArray ctx = contextUpTo(c.id, sentIndex, sentTime);
+                String reply;
+                try {
+                    if (hasApi(c)) reply = callApi(c, ctx, "");
+                    else {
+                        recordReplyDiag(c, "本地兜底", noApiReason(c));
+                        reply = localReply(c, text, ctx, "");
+                    }
+                } catch (Exception e) {
+                    recordReplyDiag(c, "本地/报错兜底", classifyApiError(e));
+                    reply = "唔，API 那边没接通（" + shortError(e) + "）。";
+                }
+                deliverPaced(c, reply, typing, null, false);
+            }
+        }).start();
+    }
+
+    /** 用系统 SpeechRecognizer 转录音文件（API 33+ 音频源）；不支持就回空。 */
+    private void transcribeVoiceFile(File f, java.util.function.Consumer<String> done) {
+        if (android.os.Build.VERSION.SDK_INT < 33
+                || !android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
+            done.accept("");
+            return;
+        }
+        try {
+            final android.speech.SpeechRecognizer sr =
+                    android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+            final boolean[] finished = {false};
+            java.util.function.Consumer<String> finish = t -> {
+                if (finished[0]) return;
+                finished[0] = true;
+                try { sr.destroy(); } catch (Exception ignored) {}
+                done.accept(t == null ? "" : t);
+            };
+            sr.setRecognitionListener(new android.speech.RecognitionListener() {
+                public void onReadyForSpeech(android.os.Bundle p) {}
+                public void onBeginningOfSpeech() {}
+                public void onRmsChanged(float rms) {}
+                public void onBufferReceived(byte[] b) {}
+                public void onEndOfSpeech() {}
+                public void onError(int error) { finish.accept(""); }
+                public void onResults(android.os.Bundle results) {
+                    java.util.ArrayList<String> list = results.getStringArrayList(
+                            android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    finish.accept(list == null || list.isEmpty() ? "" : list.get(0));
+                }
+                public void onPartialResults(android.os.Bundle p) {}
+                public void onEvent(int t, android.os.Bundle p) {}
+            });
+            Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
+            android.os.ParcelFileDescriptor pfd = android.os.ParcelFileDescriptor.open(
+                    f, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE, pfd);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 44100);
+            sr.startListening(intent);
+            voiceRecHandler.postDelayed(() -> finish.accept(""), 15000);
+        } catch (Exception e) {
+            done.accept("");
+        }
+    }
+
+    /** 怡宝的语音条气泡（右侧）：点按播放/停止、时长、转文字。 */
+    private void addUserVoiceBubble(String text, String path, int durSec) {
+        final int msgIndex = bubbleMsgIndex;
+        final long msgTime = bubbleMsgTime;
+        final String qName = bubbleQuoteName, qText = bubbleQuoteText;
+        final long qTime = bubbleQuoteTime;
+        final int qIndex = bubbleQuoteIndex;
+        bubbleMsgIndex = -1; bubbleMsgTime = 0;
+        setBubbleQuote(null);
+        final int dur = Math.max(1, durSec);
+        final boolean hasTranscript = text != null && !text.startsWith("[语音消息");
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.bottomMargin = dp(12);
+        row.setLayoutParams(rp);
+        if (msgTime > 0) row.setTag("msg:" + msgTime + ":" + msgIndex);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.END);
+
+        LinearLayout bubble = new LinearLayout(this);
+        bubble.setOrientation(LinearLayout.HORIZONTAL);
+        bubble.setGravity(Gravity.CENTER_VERTICAL);
+        int width = dp(96) + Math.min(dp(110), dur * dp(9));
+        bubble.setLayoutParams(new LinearLayout.LayoutParams(
+                width, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (glassTheme()) {
+            GradientDrawable bgd = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{GLASS_BUBBLE_TOP, GLASS_BUBBLE_BOT});
+            int vst = layoutStyle();
+            bgd.setCornerRadius(dp(vst == 3 ? 22 : 18));
+            bgd.setStroke(Math.max(1, dp(vst == 3 ? 1.4f : 1)),
+                    vst == 3 ? Color.rgb(32, 32, 36) : Color.argb(160, 255, 255, 255));
+            bubble.setBackground(bgd);
+            bubble.setElevation(dp(1));
+        } else bubble.setBackground(round(BUBBLE_ME, 8));
+        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+        TextView durTv = tv(dur + "″", 15, TEXT, false);
+        bubble.addView(durTv);
+        LinearLayout wave = new LinearLayout(this);
+        wave.setOrientation(LinearLayout.HORIZONTAL);
+        wave.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        wp.leftMargin = dp(8); wp.rightMargin = dp(8);
+        wave.setLayoutParams(wp);
+        final View[] bars = new View[5];
+        int[] heights = {7, 12, 18, 14, 8};
+        for (int i = 0; i < bars.length; i++) {
+            View bar = new View(this);
+            bar.setBackground(round(layoutStyle() == 3 ? Color.rgb(32,32,36)
+                    : glassTheme() ? GLASS_DEEP : GREY, 999));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(3), dp(heights[i]));
+            bp.leftMargin = dp(4);
+            bar.setLayoutParams(bp);
+            bars[i] = bar;
+            wave.addView(bar);
+        }
+        bubble.addView(wave);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(handIcons() ? R.drawable.hd_voice : R.drawable.icon_voice);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
+        if (glassTheme() && !handIcons()) icon.setColorFilter(GLASS_DEEP);
+        bubble.addView(icon);
+
+        final TextView transcript = tv(hasTranscript ? text
+                : "没转出文字（手机系统识别没给结果），点气泡可以重听", 14, TEXT, false);
+        transcript.setPadding(dp(10), dp(8), dp(10), dp(8));
+        transcript.setBackground(round(Color.argb(242, 255, 255, 255), 10));
+        transcript.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.70f));
+        LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trp.topMargin = dp(5);
+        transcript.setLayoutParams(trp);
+        transcript.setVisibility(View.GONE);
+        final TextView toggleText = tv("转文字", 12, Color.rgb(90, 90, 90), false);
+        toggleText.setPadding(dp(10), dp(5), dp(10), dp(5));
+        toggleText.setBackground(round(Color.argb(200, 240, 240, 240), 999));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(5);
+        toggleText.setLayoutParams(tlp);
+        toggleText.setOnClickListener(v -> {
+            boolean show = transcript.getVisibility() != View.VISIBLE;
+            transcript.setVisibility(show ? View.VISIBLE : View.GONE);
+            toggleText.setText(show ? "收起文字" : "转文字");
+        });
+
+        bubble.setOnClickListener(v -> toggleUserVoicePlay(path, bars, icon));
+        bubble.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(this)
+                    .setTitle("语音消息")
+                    .setItems(new String[]{"转文字", "删除"}, (d, which) -> {
+                        if (which == 0) toggleText.performClick();
+                        else deleteMessageAt(msgIndex, msgTime, text);
+                    }).show();
+            return true;
+        });
+
+        col.addView(bubble);
+        if (qText != null && !qText.isEmpty())
+            col.addView(wrapWithQuote(new View(this), true, qName, qText, qTime, qIndex));
+        col.addView(toggleText);
+        col.addView(transcript);
+        row.addView(col);
+        ImageView av = avatarView(R.drawable.avatar_yibao, 40);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(40), dp(40));
+        ap.leftMargin = dp(8);
+        av.setLayoutParams(ap);
+        row.addView(av);
+        msgBox.addView(row);
+        scrollBottom();
+    }
+
+    private void toggleUserVoicePlay(String path, View[] bars, ImageView icon) {
+        if (path != null && path.equals(playingUserVoicePath) && userVoicePlayer != null) {
+            stopUserVoicePlay();
+            return;
+        }
+        stopUserVoicePlay();
+        File f = path == null ? null : new File(path);
+        if (f == null || !f.exists()) { toast("这条语音文件不见了"); return; }
+        try {
+            userVoicePlayer = new android.media.MediaPlayer();
+            userVoicePlayer.setDataSource(path);
+            userVoicePlayer.setOnCompletionListener(mp -> stopUserVoicePlay());
+            userVoicePlayer.prepare();
+            userVoicePlayer.start();
+            playingUserVoicePath = path;
+            final int[] tick = {0};
+            Runnable anim = new Runnable() {
+                @Override public void run() {
+                    if (userVoicePlayer == null
+                            || !path.equals(playingUserVoicePath)) return;
+                    tick[0]++;
+                    for (int i = 0; i < bars.length; i++) {
+                        float s = 0.55f + 0.45f * (float) Math.abs(
+                                Math.sin((tick[0] + i * 1.7) * 0.9));
+                        bars[i].setScaleY(s);
+                    }
+                    icon.setAlpha(tick[0] % 2 == 0 ? 1f : 0.45f);
+                    voiceRecHandler.postDelayed(this, 180);
+                }
+            };
+            voiceRecHandler.post(anim);
+        } catch (Exception e) {
+            stopUserVoicePlay();
+            toast("这条语音放不出来");
+        }
+    }
+
+    private void stopUserVoicePlay() {
+        if (userVoicePlayer != null) {
+            try { userVoicePlayer.stop(); } catch (Exception ignored) {}
+            try { userVoicePlayer.release(); } catch (Exception ignored) {}
+            userVoicePlayer = null;
+        }
+        playingUserVoicePath = "";
+    }
+
+    /** 语音输入转文字：系统识别，实时显示，识别完填进输入框（不自动发）。 */
+    private void startDictation() {
+        if (speechListening) return;
+        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("这台手机没有语音识别服务")
+                    .setMessage("系统语音识别在这台手机上不可用，语音输入转不了文字。"
+                            + "按住说话发语音条不受影响，照常能用。")
+                    .setPositiveButton("知道啦", null).show();
+            return;
+        }
+        closeChatPanels();
+        hideKeyboard();
+        try {
+            if (speechRec != null) { speechRec.destroy(); speechRec = null; }
+            speechRec = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+            speechListening = true;
+            showSpeechOverlay();
+            speechRec.setRecognitionListener(new android.speech.RecognitionListener() {
+                public void onReadyForSpeech(android.os.Bundle p) {
+                    if (speechTextView != null) speechTextView.setText("在听啦，说吧…");
+                }
+                public void onBeginningOfSpeech() {}
+                public void onRmsChanged(float rms) {}
+                public void onBufferReceived(byte[] b) {}
+                public void onEndOfSpeech() {
+                    if (speechTextView != null) speechTextView.setText("识别中…");
+                }
+                public void onError(int error) {
+                    stopDictation();
+                    if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH
+                            || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                        toast("没听清，再点一次语音输入试试");
+                    else if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+                        toast("麦克风权限没开，语音输入用不了");
+                    else toast("语音识别没成功（" + error + "），先打字吧");
+                }
+                public void onResults(android.os.Bundle results) {
+                    java.util.ArrayList<String> list = results.getStringArrayList(
+                            android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    String text = list == null || list.isEmpty() ? "" : list.get(0);
+                    stopDictation();
+                    if (text != null && !text.trim().isEmpty() && input != null) {
+                        String old = input.getText().toString();
+                        String merged = old.isEmpty() ? text.trim()
+                                : old + (old.endsWith(" ") ? "" : "") + text.trim();
+                        input.setText(merged);
+                        input.setSelection(merged.length());
+                        showKeyboard();
+                    } else toast("没听清，再点一次语音输入试试");
+                }
+                public void onPartialResults(android.os.Bundle p) {
+                    java.util.ArrayList<String> list = p.getStringArrayList(
+                            android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (list != null && !list.isEmpty() && speechTextView != null)
+                        speechTextView.setText(list.get(0));
+                }
+                public void onEvent(int t, android.os.Bundle p) {}
+            });
+            Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            speechRec.startListening(intent);
+        } catch (Exception e) {
+            stopDictation();
+            toast("语音识别没起来，先打字吧");
+        }
+    }
+
+    private void showSpeechOverlay() {
+        hideSpeechOverlay();
+        if (chatMsgFrame == null) return;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setBackground(round(Color.argb(215, 30, 30, 34), 20));
+        card.setPadding(dp(28), dp(22), dp(28), dp(18));
+        ImageView mic = new ImageView(this);
+        mic.setImageResource(handIcons() ? R.drawable.hd_voice : R.drawable.icon_voice);
+        mic.setColorFilter(Color.WHITE);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        mlp.gravity = Gravity.CENTER_HORIZONTAL;
+        mic.setLayoutParams(mlp);
+        card.addView(mic);
+        speechTextView = tv("在听啦，说吧…", 15, Color.WHITE, false);
+        speechTextView.setGravity(Gravity.CENTER);
+        speechTextView.setPadding(0, dp(10), 0, 0);
+        speechTextView.setMaxWidth(dp(260));
+        card.addView(speechTextView);
+        TextView cancel = tv("点这里取消", 13, Color.rgb(210, 210, 210), false);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(dp(16), dp(10), dp(16), dp(4));
+        cancel.setOnClickListener(v -> stopDictation());
+        card.addView(cancel);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        card.setLayoutParams(lp);
+        speechOverlay = card;
+        chatMsgFrame.addView(card);
+    }
+
+    private void hideSpeechOverlay() {
+        if (speechOverlay != null && speechOverlay.getParent() != null)
+            ((ViewGroup) speechOverlay.getParent()).removeView(speechOverlay);
+        speechOverlay = null; speechTextView = null;
+    }
+
+    private void stopDictation() {
+        speechListening = false;
+        hideSpeechOverlay();
+        if (speechRec != null) {
+            try { speechRec.stopListening(); } catch (Exception ignored) {}
+            try { speechRec.destroy(); } catch (Exception ignored) {}
+            speechRec = null;
         }
     }
 

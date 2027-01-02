@@ -1,1 +1,1 @@
-{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.27：线条小猫主题换手绘线条图标两态（未选中线条、选中实心），底栏、发现页、聊天输入栏统一。覆盖安装，记录不丢，不要卸载。", "versionCode": 188, "versionName": "8.27"}
+{"apkUrl": "https://raw.githubusercontent.com/yibao518/niannian-app/main/niannian.apk.b64", "notes": "念念 v8.28：怡宝也能发语音啦。点输入栏左边麦克风切到「按住 说话」，按住录音、松开发送、上滑取消，语音条点按播放、能转文字；加号面板新增「语音输入」，说话转文字填进输入框。录音只在你按住/点语音输入时进行，不偷录。覆盖安装，记录不丢，不要卸载。", "versionCode": 189, "versionName": "8.28"}
