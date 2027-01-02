@@ -117,9 +117,9 @@ public class MainActivity extends Activity {
     private int layoutStyle() {
         switch (themeId()) { case 12: return 1; case 13: return 2; case 14: return 3; case 15: return 4; default: return 0; }
     }
-    // v8.26 手绘线条图标两态（照怡宝参考风格自绘）：简约线条/圆角卡片统一用，
+    // v8.27 手绘线条图标两态（照怡宝参考风格自绘）：线条小猫主题用（怡宝纠正），简约线条/圆角卡片保留，
     // 未选中线条、选中实心，同轮廓同尺寸，切换不跳。
-    private boolean handIcons() { int st = layoutStyle(); return st == 2 || st == 3; }
+    private boolean handIcons() { int st = layoutStyle(); return st == 2 || st == 3 || st == 4; }
     private int cardInsetH() { switch (layoutStyle()) { case 1: return 20; case 2: return 0; case 3: return 16; case 4: return 14; default: return 14; } }
     private int cardInsetV() { switch (layoutStyle()) { case 1: return 6; case 2: return 0; case 3: return 5; case 4: return 4; default: return 3; } }
     private float cardRadius() { switch (layoutStyle()) { case 1: return 26; case 2: return 0; case 3: return 28; case 4: return 18; default: return 16; } }
@@ -6133,7 +6133,7 @@ public class MainActivity extends Activity {
             boolean selected = item[0].equals(active);
             int color = selected ? (glassTheme() ? GLASS_DEEP : TEXT) : GREY;
             ImageView icon = new ImageView(this);
-            // 图标按布局：线条小猫/玻璃/默认用怡宝素材（扁猫脸/兔子/猫爪/爱心蝴蝶结）；
+            // 图标按布局：线条小猫用手绘两态；玻璃/默认用怡宝素材（扁猫脸/兔子/猫爪/爱心蝴蝶结）；
             // 简约线条用原线条图标；其余主题保留各自原图标。选中实心、未选中线条。
             boolean useNewTab = style == 4 || (glassTheme() && style != 2 && style != 3) || themeId() == 0;
             String iconName = handIcons()
