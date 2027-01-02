@@ -90,6 +90,16 @@ public class MainActivity extends Activity {
     private static int GLASS_BUBBLE_TOP = Color.rgb(207, 226, 240);
     private static int GLASS_BUBBLE_BOT = Color.rgb(178, 205, 228);
 
+    // ---- v8.15 手感调校：统一缓动 cubic-bezier(0.22,1,0.36,1) ----
+    // 点击/滑动/切换/落位全走这一条曲线，单次时长全部 ≤400ms，去机械匀速；
+    // 只有按下松开的回弹（springPress/爱心/开关）保留小幅 Overshoot，那是回弹本身。
+    // 例外：唱片匀速旋转、双猫呼吸是无限循环环境动画，不属于单次动画，保持原样。
+    private static final android.view.animation.Interpolator EASE =
+            new android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f);
+    private static final android.view.animation.Interpolator POP =
+            new android.view.animation.OvershootInterpolator(1.7f);
+    private static final long DUR_PRESS = 90, DUR_FAST = 160, DUR_PAGE = 240, DUR_MAX = 380;
+
     private int themeId() {
         if (prefs == null) return 0;
         if (!prefs.contains("theme_id"))
@@ -122,15 +132,26 @@ public class MainActivity extends Activity {
     // ---- 灰蓝液态玻璃（主题7）：半透明填充+高光描边+内侧亮边模拟玻璃，
     // 原生无真背景模糊，靠波点底纹透出+柔和投影营造雾感，不假装真模糊。
     private Drawable glassDrawable(float radius, int alpha) {
+        // v8.15 折射感：上亮→玻璃色→下沿略深的三段渐变，模拟光穿过玻璃的明暗转折；
+        // 斜向高光（左上入光）+ 底部内阴影（下沿压暗）+ 顶部亮描边，静态绘制零逐帧开销。
+        int tr = Color.red(GLASS_TINT), tg = Color.green(GLASS_TINT), tb = Color.blue(GLASS_TINT);
         GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(alpha, 255, 255, 255), Color.argb(alpha, Color.red(GLASS_TINT), Color.green(GLASS_TINT), Color.blue(GLASS_TINT))});
+                new int[]{Color.argb(alpha, 255, 255, 255),
+                        Color.argb(alpha, tr, tg, tb),
+                        Color.argb(alpha, Math.max(0, tr - 14), Math.max(0, tg - 12), Math.max(0, tb - 10))});
         fill.setCornerRadius(dp(radius));
-        fill.setStroke(Math.max(1, dp(1)), Color.argb(170, 255, 255, 255));
-        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(120, 255, 255, 255), Color.argb(0, 255, 255, 255)});
+        fill.setStroke(Math.max(1, dp(1)), Color.argb(190, 255, 255, 255));
+        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.argb(110, 255, 255, 255), Color.argb(28, 255, 255, 255),
+                        Color.argb(0, 255, 255, 255)});
         sheen.setCornerRadius(dp(radius));
-        LayerDrawable layer = new LayerDrawable(new Drawable[]{fill, sheen});
+        GradientDrawable innerShade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.argb(0, 60, 75, 90), Color.argb(0, 60, 75, 90),
+                        Color.argb(26, 60, 75, 90)});
+        innerShade.setCornerRadius(dp(radius));
+        LayerDrawable layer = new LayerDrawable(new Drawable[]{fill, sheen, innerShade});
         layer.setLayerInset(1, dp(1), dp(1), dp(1), dp(6));
+        layer.setLayerInset(2, dp(1), dp(4), dp(1), dp(1));
         return layer;
     }
     private Drawable glassState(float radius, int alpha) {
@@ -144,11 +165,68 @@ public class MainActivity extends Activity {
         return new InsetDrawable(glassState(radius, alpha), dp(hDp), dp(vDp), dp(hDp), dp(vDp));
     }
     private Drawable glassBar() {
+        // v8.15：顶/底栏同款三段折射渐变 + 顶部高光带 + 底部内阴影线
         GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(200, 255, 255, 255),
-                        Color.argb(185, Color.red(BG), Color.green(BG), Color.blue(BG))});
-        fill.setStroke(Math.max(1, dp(1)), Color.argb(150, 255, 255, 255));
-        return fill;
+                new int[]{Color.argb(205, 255, 255, 255),
+                        Color.argb(190, Color.red(GLASS_TINT), Color.green(GLASS_TINT), Color.blue(GLASS_TINT)),
+                        Color.argb(195, Color.red(BG), Color.green(BG), Color.blue(BG))});
+        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.argb(90, 255, 255, 255), Color.argb(0, 255, 255, 255)});
+        GradientDrawable shade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.argb(0, 60, 75, 90), Color.argb(0, 60, 75, 90),
+                        Color.argb(30, 60, 75, 90)});
+        LayerDrawable layer = new LayerDrawable(new Drawable[]{fill, sheen, shade});
+        layer.setLayerInset(1, 0, 0, 0, dp(18));
+        layer.setLayerInset(2, 0, dp(10), 0, 0);
+        return layer;
+    }
+    /** v8.15 毛玻璃背景层：Android 12+ 对静态背景图裁切层做一次 RenderEffect 模糊
+     *  （只糊顶/底栏那一小条、GPU 缓存，不逐帧糊全屏）；低版本/非玻璃主题返回 null，
+     *  调用方降级为上面的半透明渐变。top=true 顶栏（贴屏幕顶），false 底栏（贴屏幕底）。
+     *  背景图与页面共用同一张预渲染缓存，负 inset 把它对齐到屏幕坐标再模糊，
+     *  透过半透明玻璃色就是折射毛玻璃感；版面位置/尺寸一律不动。 */
+    private View glassBackdrop(boolean top, float radiusDp) {
+        if (!glassTheme() || android.os.Build.VERSION.SDK_INT < 31) return null;
+        pageBackground(); // 确保 glassBgCache 已按当前变体/尺寸预渲染
+        if (glassBgCache == null) return null;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        BitmapDrawable bg = new BitmapDrawable(getResources(), glassBgCache);
+        int barH = dp(top ? 50 : 64);
+        Drawable cropped = top
+                ? new InsetDrawable(bg, 0, 0, 0, -(dm.heightPixels - barH))
+                : new InsetDrawable(bg, 0, -(dm.heightPixels - barH), 0, 0);
+        View layer = new View(this);
+        layer.setBackground(new LayerDrawable(new Drawable[]{cropped, glassBar()}));
+        float r = dp(14);
+        layer.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
+                r, r, Shader.TileMode.CLAMP));
+        if (radiusDp > 0) {
+            final float rad = dp(radiusDp);
+            layer.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View v, Outline o) {
+                    o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), rad);
+                }
+            });
+            layer.setClipToOutline(true);
+        }
+        return layer;
+    }
+    /** 把栏内容包进 FrameLayout：底层毛玻璃（能糊才加）+ 上层原内容。
+     *  糊不了（低版本）时内容自带半透明渐变背景，效果降级不缺位。 */
+    private View wrapGlassBar(LinearLayout content, boolean top, float radiusDp,
+                              int ml, int mt, int mr, int mb, float elevationDp) {
+        View backdrop = glassBackdrop(top, radiusDp);
+        if (backdrop == null) return content;
+        FrameLayout wrap = new FrameLayout(this);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        blp.setMargins(dp(ml), dp(mt), dp(mr), dp(mb));
+        backdrop.setLayoutParams(blp);
+        wrap.addView(backdrop);
+        content.setBackground(null); // 玻璃色已在毛玻璃层里，避免双层发白
+        wrap.addView(content);
+        wrap.setElevation(dp(elevationDp));
+        return wrap;
     }
     private static int mix(int a, int b, float t) {
         return Color.rgb(
@@ -869,7 +947,7 @@ public class MainActivity extends Activity {
         return iv;
     }
 
-    private LinearLayout topBar(String title, boolean back, View.OnClickListener rightClick, String rightText) {
+    private View topBar(String title, boolean back, View.OnClickListener rightClick, String rightText) {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -880,7 +958,7 @@ public class MainActivity extends Activity {
         left.setGravity(Gravity.CENTER);
         left.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
         if (glassTheme() && back) left.setBackground(glassState(19, 135));
-        if (back) left.setOnClickListener(v -> goBack());
+        if (back) { springPress(left); left.setOnClickListener(v -> goBack()); }
         bar.addView(left);
         TextView t = tv(title, 17, TEXT, true);
         t.setGravity(Gravity.CENTER);
@@ -891,8 +969,9 @@ public class MainActivity extends Activity {
         right.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
         if (glassTheme() && rightText != null && !rightText.isEmpty())
             right.setBackground(glassState(19, 135));
-        if (rightClick != null) right.setOnClickListener(rightClick);
+        if (rightClick != null) { springPress(right); right.setOnClickListener(rightClick); }
         bar.addView(right);
+        if (glassTheme()) return wrapGlassBar(bar, true, 0, 0, 0, 0, 0, 4);
         return bar;
     }
 
@@ -902,8 +981,8 @@ public class MainActivity extends Activity {
         // 页面过渡克制弹簧：轻微上移+淡入落位，不改版面（v8.13）
         root.setAlpha(0.92f);
         root.setTranslationY(dp(6));
-        root.animate().alpha(1f).translationY(0).setDuration(240)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(0.9f))
+        root.animate().alpha(1f).translationY(0).setDuration(DUR_PAGE)
+                .setInterpolator(EASE)
                 .start();
     }
 
@@ -5438,7 +5517,7 @@ public class MainActivity extends Activity {
         if (openSwipeContent == null) return;
         final View content = openSwipeContent, actions = openSwipeActions;
         openSwipeContent = null; openSwipeActions = null;
-        content.animate().translationX(0).setDuration(160)
+        content.animate().translationX(0).setDuration(DUR_FAST).setInterpolator(EASE)
                 .withEndAction(() -> { if (actions != null) actions.setVisibility(View.INVISIBLE); })
                 .start();
     }
@@ -5565,7 +5644,7 @@ public class MainActivity extends Activity {
                 ((ViewGroup) list.getParent()).setClipChildren(false);
             // 不用 bringToFront：它会改 LinearLayout 子顺序；靠 elevation 抬到邻居之上
             outerRef[0].setElevation(dp(8));
-            outerRef[0].animate().scaleX(1.02f).scaleY(1.02f).setDuration(120).start();
+            outerRef[0].animate().scaleX(1.02f).scaleY(1.02f).setDuration(120).setInterpolator(EASE).start();
             list.requestDisallowInterceptTouchEvent(true); // 拖动中不让 ScrollView 抢滚动
             try {
                 android.os.Vibrator vib = (android.os.Vibrator)
@@ -5607,8 +5686,8 @@ public class MainActivity extends Activity {
                                 else if (dragFrom[0] > target && i >= target && i < dragFrom[0])
                                     shift = h;
                                 list.getChildAt(i).animate().translationY(shift)
-                                        .setDuration(160)
-                                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                                        .setDuration(DUR_FAST)
+                                        .setInterpolator(EASE)
                                         .start();
                             }
                         }
@@ -5646,8 +5725,8 @@ public class MainActivity extends Activity {
                             int from = dragFrom[0], to = cancel ? from : dragTarget[0];
                             // 落位动画到目标槽位，结束才真正换位一次
                             outerRef[0].animate().translationY((to - from) * (float) h)
-                                    .scaleX(1f).scaleY(1f).setDuration(160)
-                                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                                    .scaleX(1f).scaleY(1f).setDuration(DUR_FAST)
+                                    .setInterpolator(EASE)
                                     .withEndAction(() -> {
                                         for (int i = 0; i < list.getChildCount(); i++) {
                                             list.getChildAt(i).animate().cancel();
@@ -5667,10 +5746,10 @@ public class MainActivity extends Activity {
                     if (dragging[0]) {
                         boolean open = content.getTranslationX() < -dp(70);
                         if (open) {
-                            content.animate().translationX(-dp(192)).setDuration(160).start();
+                            content.animate().translationX(-dp(192)).setDuration(DUR_FAST).setInterpolator(EASE).start();
                             openSwipeContent = content; openSwipeActions = actions;
                         } else {
-                            content.animate().translationX(0).setDuration(160)
+                            content.animate().translationX(0).setDuration(DUR_FAST).setInterpolator(EASE)
                                     .withEndAction(() -> actions.setVisibility(View.INVISIBLE))
                                     .start();
                             if (openSwipeContent == content) {
@@ -5844,7 +5923,7 @@ public class MainActivity extends Activity {
         }, 120);
     }
 
-    private LinearLayout bottomTabs(String active) {
+    private View bottomTabs(String active) {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         if (glassTheme()) {
@@ -5900,12 +5979,16 @@ public class MainActivity extends Activity {
                 dot.setLayoutParams(bp);
                 iconWrap.addView(dot);
             }
+            // v8.15 选中药丸：图标后垫一层液态玻璃小药丸，不改任何位置/尺寸
+            if (selected && glassTheme())
+                iconWrap.setBackground(glassDrawable(15, 150));
             cell.addView(iconWrap);
             cell.addView(label);
             springPress(cell);
             cell.setOnClickListener(v -> showTab(item[0]));
             tabs.addView(cell);
         }
+        if (glassTheme()) return wrapGlassBar(tabs, false, 26, 14, 4, 14, 8, 6);
         return tabs;
     }
 
@@ -5929,6 +6012,7 @@ public class MainActivity extends Activity {
             icon.setLayoutParams(new LinearLayout.LayoutParams(dp(42), ViewGroup.LayoutParams.WRAP_CONTENT));
             row.addView(icon);
             row.addView(tv(item[1], 16, Color.WHITE, false));
+            springPress(row);
             row.setOnClickListener(v -> {
                 pop.dismiss();
                 if ("发起群聊".equals(item[1])) showGroupCreate();
@@ -5941,6 +6025,11 @@ public class MainActivity extends Activity {
         }
         pop.setElevation(dp(8));
         pop.showAsDropDown(anchor, -dp(150), dp(4));
+        // v8.15 菜单弹出微动画：以右上角（＋按钮方向）为轴缩放淡入，180ms
+        menu.setPivotX(dp(190)); menu.setPivotY(0);
+        menu.setScaleX(0.92f); menu.setScaleY(0.92f); menu.setAlpha(0f);
+        menu.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(180)
+                .setInterpolator(EASE).start();
     }
 
     private void loadCustomContacts() {
@@ -7321,7 +7410,7 @@ public class MainActivity extends Activity {
                                     shift = -dragWidths.get(dragFrom[0]);
                                 else if (dragFrom[0] > target && k >= target && k < dragFrom[0])
                                     shift = dragWidths.get(dragFrom[0]);
-                                tabViews.get(k).animate().translationX(shift).setDuration(130).start();
+                                tabViews.get(k).animate().translationX(shift).setDuration(130).setInterpolator(EASE).start();
                             }
                         }
                         // 边缘持续自动滚动：手指停在边缘也滚，滚动量补偿进
@@ -7918,10 +8007,12 @@ public class MainActivity extends Activity {
             cell.setOnLongClickListener(v -> { previewSticker(c, name); return true; });
             cell.setOnTouchListener((v, e) -> {
                 if (e.getAction() == android.view.MotionEvent.ACTION_DOWN)
-                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start();
+                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(DUR_PRESS)
+                            .setInterpolator(EASE).start();
                 else if (e.getAction() == android.view.MotionEvent.ACTION_UP
                         || e.getAction() == android.view.MotionEvent.ACTION_CANCEL)
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(180)
+                            .setInterpolator(POP).start();
                 return false;
             });
             row.addView(cell);
@@ -9351,7 +9442,11 @@ public class MainActivity extends Activity {
         bubble.setPadding(dp(12), dp(8), dp(12), dp(8));
         bubble.setLineSpacing(0, 1.15f);
         bubble.setMaxWidth(dp(262));
-        if (typing) bubble.setTextColor(GREY);
+        if (typing) {
+            bubble.setTextColor(GREY);
+            if (text != null && (text.startsWith("正在输入") || text.startsWith("画画中")))
+                animateTypingDots(bubble, text.replaceAll("[…·]+$", ""));
+        }
 
         View bubbleView = bubble;
         if (!typing && current != null && text != null) {
@@ -9380,7 +9475,8 @@ public class MainActivity extends Activity {
                     heart.setVisibility(on ? View.VISIBLE : View.GONE);
                     if (on) {
                         heart.setScaleX(0.4f); heart.setScaleY(0.4f);
-                        heart.animate().scaleX(1f).scaleY(1f).setDuration(180).start();
+                        heart.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                                .setInterpolator(POP).start();
                     }
                     lastTap[0] = 0;
                 } else lastTap[0] = now;
@@ -12924,8 +13020,8 @@ public class MainActivity extends Activity {
                 final long fFail = s.optLong("fail");
                 android.animation.ValueAnimator va =
                         android.animation.ValueAnimator.ofFloat(0f, 1f);
-                va.setDuration(650);
-                va.setInterpolator(new android.view.animation.DecelerateInterpolator());
+                va.setDuration(DUR_MAX);
+                va.setInterpolator(EASE);
                 va.addUpdateListener(a -> {
                     float f = (float) a.getAnimatedValue();
                     StringBuilder b = new StringBuilder();
@@ -13701,6 +13797,7 @@ public class MainActivity extends Activity {
         Switch sw = new Switch(this);
         sw.setChecked(prefs.getBoolean(prefKey, false));
         sw.setOnCheckedChangeListener((v, checked) -> {
+            popSwitch(v);
             prefs.edit().putBoolean(prefKey, checked).apply();
             if ("lab_proactive".equals(prefKey)) {
                 if (checked) ProactiveReceiver.ensureScheduled(this);
@@ -13975,6 +14072,7 @@ public class MainActivity extends Activity {
         syncSwitch.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.rgb(23, 23, 23)));
         syncSwitch.setTrackTintList(android.content.res.ColorStateList.valueOf(Color.rgb(200, 200, 200)));
         syncSwitch.setOnCheckedChangeListener((v, checked) -> {
+            popSwitch(v);
             prefs.edit().putBoolean("sync_enabled", checked).apply();
             syncStatus.setText(SyncClient.statusText(prefs));
         });
@@ -15700,6 +15798,7 @@ public class MainActivity extends Activity {
         more.setGravity(Gravity.CENTER);
         more.setBackground(glassTheme() ? glassDrawable(10, 185) : round(Color.rgb(247, 247, 247), 6));
         more.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(40)));
+        springPress(more);
         more.setOnClickListener(v -> {
             PopupMenu menu = new PopupMenu(this, v);
             menu.getMenu().add(liked ? "取消赞" : "赞");
@@ -17132,15 +17231,35 @@ public class MainActivity extends Activity {
             prefs.edit().putString("chat_manual_order", sb.toString()).apply();
     }
 
+    /** v8.15 开关拨动微弹：拨过去轻轻放大回弹一下，克制版 Animate UI 式反馈。 */
+    private void popSwitch(View sw) {
+        sw.setScaleX(1.12f); sw.setScaleY(1.12f);
+        sw.animate().scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(POP).start();
+    }
+    /** v8.15 加载三点跳动：正在输入/画画中气泡的省略号逐个亮起，
+     *  气泡被摘掉（回复到达）后自动停，不留后台任务。 */
+    private void animateTypingDots(TextView bubble, String base) {
+        final int[] step = {0};
+        final Runnable[] tick = new Runnable[1];
+        tick[0] = () -> {
+            if (!bubble.isAttachedToWindow()) return;
+            step[0] = (step[0] + 1) % 3;
+            bubble.setText(base + "···".substring(0, step[0] + 1));
+            bubble.postDelayed(tick[0], 320);
+        };
+        bubble.postDelayed(tick[0], 320);
+    }
+
     /** 克制弹簧按压：按下微缩、松开带一点回弹（原生动画，无新依赖）。 */
     private void springPress(View v) {
         v.setOnTouchListener((view, e) -> {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN)
-                view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start();
+                view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(DUR_PRESS)
+                        .setInterpolator(EASE).start();
             else if (e.getActionMasked() == MotionEvent.ACTION_UP
                     || e.getActionMasked() == MotionEvent.ACTION_CANCEL)
                 view.animate().scaleX(1f).scaleY(1f).setDuration(220)
-                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f))
+                        .setInterpolator(POP)
                         .start();
             return false;
         });
@@ -17200,8 +17319,10 @@ public class MainActivity extends Activity {
         row.addView(t);
         Switch sw = new Switch(this);
         sw.setChecked(prefs.getBoolean(key, def));
-        sw.setOnCheckedChangeListener((b, checked) ->
-                prefs.edit().putBoolean(key, checked).apply());
+        sw.setOnCheckedChangeListener((b, checked) -> {
+            popSwitch(b);
+            prefs.edit().putBoolean(key, checked).apply();
+        });
         row.addView(sw);
         return row;
     }
@@ -17262,6 +17383,7 @@ public class MainActivity extends Activity {
         Switch sw = new Switch(this);
         sw.setChecked(prefs.getBoolean(key, def));
         sw.setOnCheckedChangeListener((b, checked) -> {
+            popSwitch(b);
             prefs.edit().putBoolean(key, checked).apply();
             if (after != null) after.run();
         });
@@ -18562,8 +18684,9 @@ public class MainActivity extends Activity {
     private void gamePop(View v) {
         if (v == null) return;
         v.setScaleX(0.82f); v.setScaleY(0.82f);
-        v.animate().scaleX(1.07f).scaleY(1.07f).setDuration(110)
-                .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(90).start())
+        v.animate().scaleX(1.07f).scaleY(1.07f).setDuration(110).setInterpolator(EASE)
+                .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(DUR_PRESS)
+                        .setInterpolator(POP).start())
                 .start();
     }
 
@@ -19749,10 +19872,10 @@ public class MainActivity extends Activity {
     }
 
     private void flipCard(View card, View back, View front, boolean showFront) {
-        card.animate().scaleX(0f).setDuration(90).withEndAction(() -> {
+        card.animate().scaleX(0f).setDuration(DUR_PRESS).setInterpolator(EASE).withEndAction(() -> {
             back.setVisibility(showFront ? View.INVISIBLE : View.VISIBLE);
             front.setVisibility(showFront ? View.VISIBLE : View.INVISIBLE);
-            card.animate().scaleX(1f).setDuration(90).start();
+            card.animate().scaleX(1f).setDuration(DUR_PRESS).setInterpolator(EASE).start();
         }).start();
     }
 
